@@ -105,6 +105,49 @@ Rules that always apply:
   the machine running the console. For a remote agent, tell the operator
   how to connect their own CLI and run the console on their machine.
 
+### Wait and read JSON instead of loops and words
+
+Do not poll in a loop with `sleep`, and do not read the words a command
+prints for a person. Run one command that blocks, and read its JSON.
+
+`differently wait` blocks until a condition holds, then exits 0:
+
+```bash
+differently wait cluster prod             # the target's cluster answers kubectl
+differently wait healthy notes            # every service of the stack is ready
+differently wait version notes 1.5.0      # the stack runs that version
+differently wait address notes.acme.com   # HTTPS answers with a valid certificate
+differently wait update notes --since 10m # the updater ran since then, and did not fail
+```
+
+It exits 1 when the condition cannot hold without a person, such as an
+update that failed, and 2 when `--timeout` passed first: waiting again may
+still see it hold. Each condition has a default timeout of 15 to 30
+minutes. It prints a line on standard error when the reading changes, and
+the reason it stopped as its last line there. `differently wait --help`
+lists each condition's states. A session that may not poll
+can still run it, because it is one command.
+
+With `-o json`, `wait`, `status`, `diff`, `apply`, `chart check`,
+`doctor`, `cloud diff`, `cloud apply` and `cloud estimate` print one JSON
+document on standard output, with the words on standard error. Beside its
+own fields each answer has:
+
+| Field | What it holds |
+|---|---|
+| `ok` | true exactly when `exit` is 0 |
+| `exit` | the status the command exits with |
+| `reasons` | `{code, text, subject}`: a code that stays the same between releases, the words, and the stack, target, item or tool it is about |
+| `next` | the commands to run next, ready to paste |
+
+`status` and `cloud estimate` print an array, so each element has `ok`,
+`reasons` and `next`, and the exit status is the whole command's. A
+command in `next` that costs money, such as `differently cloud apply --yes`,
+still needs the person's yes first. In a checkout of the repository,
+`scripts/e2e/gcp-stack.sh PROJECT REGION` runs Task E on Google Cloud the
+same way and asks before each billable step (`aws-stack.sh` and
+`azure-stack.sh` too).
+
 ### Choose what to set up
 
 Ask what the person wants to do, then pick the row. Rows combine: a stack
@@ -149,7 +192,7 @@ in `~/.differently/cache`), and may run without asking:
 `differently --version`, `doctor`, `tools`, `discover`, `installation`,
 `open`, `init`, `fmt`, `chart check`, `diff`, `diff --offline`,
 `cloud diff`, `cloud render`, `cloud estimate`, `cloud inventory`,
-`render`, `status`, `update --check`, `cloud dns diff`,
+`render`, `status`, `wait`, `update --check`, `cloud dns diff`,
 `cloud bootstrap` (it writes files and a link, and creates nothing until
 someone approves the link), `console` and `console --practice`.
 
@@ -627,7 +670,8 @@ billable resources.
    ```
 
    Check: it ends without an error, and a second `differently cloud diff`
-   says `Nothing to do.` for the target.
+   says `Nothing to do.` for the target. When the target gets a cluster,
+   `differently wait cluster prod` exits 0 once kubectl reaches it.
 
 5. Deploy the stack:
 
@@ -652,14 +696,25 @@ billable resources.
    for is printed before the wait.
 
    Check: `apply` ends with the address the application is reached at, and
-   `differently status` exits 0. On a container service, `status` reads
-   what the health job writes every 15 minutes, so the first reading comes
-   after its first run.
+   these exit 0:
+
+   ```bash
+   differently wait healthy notes
+   differently status
+   ```
+
+   `wait healthy` reads the services where they run, as `update` does after
+   an update. On a container service, `status` reads what the health job
+   writes every 15 minutes, so its first reading comes after the job's
+   first run.
 
 6. Point the address at it: the records `apply` prints, or a DNS entry
    ([Task G](#task-g-point-a-domain-at-a-stack)). On Container Apps, run
    `differently apply` again once the records exist, to add the host with
    its certificate.
+
+   Check: `differently wait address notes.acme.com` exits 0 once the
+   address answers over HTTPS with a valid certificate.
 
 The same steps are in the local console: open a project, then
 **Configuration**. Details: [deploy with no
@@ -719,7 +774,11 @@ signed update feed. A stack that has `ci` cannot have it (Task H).
    ```
 
    It says what the updater would do now, what the last update did and why
-   it skips each newer version.
+   it skips each newer version. To wait for the updater's next run inside
+   the window instead of checking again and again, run
+   `differently wait update notes --since 1m`. It exits 1 when that update
+   failed or was rolled back, and `differently wait version notes 1.5.0`
+   waits for one version.
 
 What waits for a person: a version that asks for something new (a need, an
 input or a Secret key), a version that needs downtime, and a version that
@@ -917,6 +976,8 @@ branch, what to run before pushing, and where each part of the code lives.
 | Practice mode | `differently console --practice`: simulated clouds and clusters, nothing created or billed |
 | Setup file | `differently.yaml`, found as git finds a repository: the nearest one above the current folder. `-f` names another |
 | Review, then change | `differently diff` and `apply` for the server and the stacks; `differently cloud diff` and `cloud apply --yes` for the targets; `differently cloud dns diff` and `cloud dns apply` for DNS |
+| Wait without a loop | `differently wait healthy`, `version`, `address`, `update` or `cluster`: exit 0 when it holds, 1 when it cannot, 2 at `--timeout` |
+| Read as data | `-o json`: `ok`, `exit`, `reasons` (`code`, `text`, `subject`) and `next` (commands) beside each command's own fields |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT`, `DIFFERENTLY_SETUP_FILE` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |
 | Default placement | private pools only (`external: never`) |

@@ -305,7 +305,7 @@ https://different-ai.github.io/differently/agents.txt`,
 	flagInstallTools = false
 	root.PersistentFlags().BoolVar(&flagInstallTools, "install-tools", false, "install a missing tofu, terraform or helm with the official command without asking (without a terminal, nothing is installed unless this is set)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), renderCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), statusCmd(), healthCmd(), feedCmd(),
+	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), waitCmd(), renderCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), statusCmd(), healthCmd(), feedCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(), toolsCmd(),
 	)
@@ -322,7 +322,7 @@ var commandGroups = []struct {
 	commands  []string
 }{
 	{"sandboxes", "Use sandboxes:", []string{"run", "sandbox", "templates", "capabilities", "workspace", "storage", "demos", "gateway"}},
-	{"stacks", "Deploy applications from the setup file:", []string{"diff", "apply", "update", "status", "render", "chart", "feed"}},
+	{"stacks", "Deploy applications from the setup file:", []string{"diff", "apply", "update", "status", "wait", "render", "chart", "feed"}},
 	{"installation", "Set up an installation and its clouds:", []string{"console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor"}},
 	{"access", "Keys, projects and operators:", []string{"login", "whoami", "key", "project", "usage", "admin"}},
 }
@@ -348,7 +348,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, hint)
 			}
 		}
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
 }
 
@@ -1279,30 +1279,31 @@ func orgCreate(c context.Context, cl *client.Client, name, firstProject string, 
 
 func doctorCmd() *cobra.Command {
 	return &cobra.Command{Use: "doctor", Short: "Check connectivity, credentials and the tools installed beside the CLI", RunE: func(cmd *cobra.Command, _ []string) error {
+		out := cmd.OutOrStdout()
 		// The tools first: they are on this machine, whatever the server says.
-		printToolChecks(os.Stdout, toolsReport(cmd.Context()))
+		tools := toolsReport(cmd.Context())
+		if flagOutput != "json" {
+			printToolChecks(out, tools)
+		}
 		s := load()
-		c := client.New(s.URL, s.APIKey)
-		var v api.VersionInfo
-		if err := c.Do(ctx(), "GET", "/version", nil, &v); err != nil {
-			return fmt.Errorf("cannot reach %s: %w", s.URL, err)
-		}
-		fmt.Printf("[ok  ] server %s reachable (version %s, installation %s)\n", s.URL, v.Version, v.Installation)
-		var me map[string]any
-		if err := c.Do(ctx(), "GET", "/v1/me", nil, &me); err != nil {
-			fmt.Printf("[FAIL] API key rejected: %v\n", err)
-			return err
-		}
-		fmt.Printf("[ok  ] authenticated as %v (scopes %v)\n", me["keyId"], me["scopes"])
-		var caps struct {
-			Items []struct {
-				Pool, Trust, Health string
-			} `json:"items"`
-		}
-		if err := c.Do(ctx(), "GET", "/v1/capabilities", nil, &caps); err == nil {
-			for _, p := range caps.Items {
-				fmt.Printf("[%s] pool %s (%s): %s\n", map[bool]string{true: "ok  ", false: "warn"}[p.Health == "healthy"], p.Pool, p.Trust, p.Health)
+		a := runDoctor(ctx(), s, tools)
+		if flagOutput == "json" {
+			if err := writeJSON(out, a); err != nil {
+				return err
 			}
+			return a.err()
+		}
+		if a.serverErr != nil {
+			return a.err()
+		}
+		fmt.Fprintf(out, "[ok  ] server %s reachable (version %s, installation %s)\n", s.URL, a.Server.Version, a.Server.Installation)
+		if a.keyErr != nil {
+			fmt.Fprintf(out, "[FAIL] API key rejected: %v\n", a.keyErr)
+			return a.err()
+		}
+		fmt.Fprintf(out, "[ok  ] authenticated as %v (scopes %v)\n", a.Key.ID, a.Key.Scopes)
+		for _, p := range a.Pools {
+			fmt.Fprintf(out, "[%s] pool %s (%s): %s\n", map[bool]string{true: "ok  ", false: "warn"}[p.Health == "healthy"], p.Pool, p.Trust, p.Health)
 		}
 		return nil
 	}}

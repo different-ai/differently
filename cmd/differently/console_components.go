@@ -287,8 +287,7 @@ func (a *localConsole) clusterStatus(w http.ResponseWriter, r *http.Request) {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 			defer cancel()
-			out, err := toolRun(ctx, "kubectl", "--context", infra.infraContext(target), "get", "--raw=/readyz")
-			writeLocalJSON(w, map[string]bool{"reachable": err == nil && strings.TrimSpace(out) == "ok"})
+			writeLocalJSON(w, map[string]bool{"reachable": clusterAnswers(ctx, infra.infraContext(target)) == nil})
 			return
 		}
 	}

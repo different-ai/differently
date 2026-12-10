@@ -882,6 +882,8 @@ while an apply is writing the state can then be stale.`,
 				if stacks := secrets.notCompared(); len(stacks) > 0 {
 					answer["secretsNotCompared"] = stacks
 				}
+				o := diffOutcome(items, stacks, fileArgs(cmd, file), exitCode)
+				answer["ok"], answer["exit"], answer["reasons"], answer["next"] = o.OK, o.Exit, o.Reasons, o.Next
 				if err := enc.Encode(answer); err != nil {
 					return err
 				}
@@ -934,8 +936,10 @@ func checkApplyFile(out io.Writer, path string) error {
 		stacks = len(d.manifest.Stacks)
 	}
 	if flagOutput == "json" {
+		o := outcome(false, nil, []string{commandLine("diff")})
 		return writeJSON(out, map[string]any{"file": path, "valid": true, "pools": len(d.Pools), "templates": len(d.Templates),
-			"policy": d.Policy != nil, "organizations": orgs, "projects": projects, "stacks": stacks})
+			"policy": d.Policy != nil, "organizations": orgs, "projects": projects, "stacks": stacks,
+			"ok": o.OK, "exit": o.Exit, "reasons": o.Reasons, "next": o.Next})
 	}
 	// A stack's chart and cluster are read only by diff and apply.
 	more := ""
@@ -1026,38 +1030,54 @@ changes (docs/stacks/render.md).`,
 				return err
 			}
 			noteOldForm(cmd.ErrOrStderr(), file)
-			if from != "" {
-				return applyFrom(cmd, file, from, acceptDowntime)
-			}
+			// With -o json the words go to standard error and the answer
+			// alone to standard output, once apply has stopped.
+			stdout := cmd.OutOrStdout()
 			var items []planned
+			report := func(done int, code string, err error) error {
+				if flagOutput != "json" {
+					return err
+				}
+				a := applyOutcome(items, done, code, err, fileArgs(cmd, file))
+				if werr := writeJSON(stdout, a); werr != nil {
+					return werr
+				}
+				return err
+			}
+			if flagOutput == "json" {
+				cmd.SetOut(cmd.ErrOrStderr())
+			}
+			if from != "" {
+				return report(-1, "apply-failed", applyFrom(cmd, file, from, acceptDowntime))
+			}
 			if len(stacks) > 0 {
 				items, err = loadStackPlan(ctx(), c, file, stacks)
 			} else {
 				items, err = loadPlan(ctx(), c, file, prune)
 			}
 			if err != nil {
-				return err
+				return report(0, "plan-failed", err)
 			}
 			out := cmd.OutOrStdout()
 			if err := ciApplyProblems(items); err != nil {
-				return err
+				return report(0, "not-for-ci", err)
 			}
 			todo, blocked, _ := pending(items)
 			if blocked > 0 {
 				printPlan(out, items)
-				return fmt.Errorf("%d item(s) in %s cannot be applied; nothing was changed", blocked, file)
+				return report(0, "blocked", fmt.Errorf("%d item(s) in %s cannot be applied; nothing was changed", blocked, file))
 			}
 			if todo == 0 {
 				printPlan(out, items)
 				fmt.Fprintln(out, summary(items, file, prune))
-				return nil
+				return report(0, "", nil)
 			}
 			if err := acceptItemsDowntime(cmd, items, acceptDowntime); err != nil {
-				return err
+				return report(0, "downtime-not-accepted", err)
 			}
 			done, err := runPlan(ctx(), c, items, func(it planned) { printPlan(out, []planned{it}) })
 			if err != nil {
-				return err
+				return report(done, "apply-failed", err)
 			}
 			// What the file does not name, last, so it is not lost among
 			// the changes.
@@ -1071,7 +1091,7 @@ changes (docs/stacks/render.md).`,
 				fmt.Fprintf(out, ", apart from %d item(s) the file does not name", extra)
 			}
 			fmt.Fprintln(out, ".")
-			return nil
+			return report(done, "", nil)
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")

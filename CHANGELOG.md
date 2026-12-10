@@ -6,6 +6,41 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **Agents and scripts wait with one command and read JSON.** In the real
+  runs on Google Cloud (2026-12-04 and 2026-12-10), agents looped with
+  `sleep` waiting for a cluster, an apply, a rollout or an update, read
+  words meant for a person, and put long command sequences together by
+  hand. Some sessions may not poll at all.
+  - `differently wait` blocks until a condition holds, then exits 0. It
+    exits 1 when the condition cannot hold without a person and 2 when
+    `--timeout` passes first. The conditions are `healthy STACK`,
+    `version STACK VERSION`, `address ADDRESS` (HTTPS with a valid
+    certificate), `update STACK [--since]` and `cluster TARGET`. Each
+    reads what another command already reads, the same way: a stack's
+    release and services as `update` reads them while it watches, its
+    update record, and a cluster's `/readyz` as the console asks it. It
+    prints a line on standard error when the reading changes.
+  - With `-o json`, `wait`, `status`, `diff`, `apply`, `chart check`,
+    `doctor`, `cloud diff`, `cloud apply` and `cloud estimate` add `ok`,
+    `exit`, `reasons` (a stable `code`, `text` and `subject`) and `next`
+    (commands to run) beside their own fields. `apply`, `cloud apply` and
+    `doctor` had no JSON before. `apply` and `cloud apply` now print their
+    words on standard error and one answer on standard output. `status` and
+    `cloud estimate` stay arrays, with the fields on each element. Every
+    field they printed before is still there.
+  - `scripts/e2e/gcp-stack.sh PROJECT REGION` is a guarded runbook for a
+    trial: `cloud estimate`, `cloud diff`, `cloud apply`, `wait cluster`,
+    the stack's `diff` and `apply`, `wait healthy`, `wait address`, then
+    `status`. It asks before each billable step, and checks that the
+    setup file has exactly one target with that project and region.
+    `aws-stack.sh` and `azure-stack.sh` do the same. For teardown, it
+    points to `differently remove` and `cloud destroy` when the CLI has
+    them.
+  - The [agents guide](docs/guides/agents.md) and the agent skill teach
+    `wait` and JSON instead of loops.
+
 ### Fixed
 
 - **The local console shows what runs from a setup file no project owns.**
