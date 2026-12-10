@@ -1,5 +1,10 @@
 # Roadmap
 
+> **The priority now is the first stable release.** [The plan for
+> v0.1.0](release/stable-plan.md) has the direction, the matrix of what runs
+> on AWS, Google Cloud and Azure before the tag, and the checklist in order.
+> The phases below are the sandbox work that led here.
+
 | | |
 |---|---|
 | Status date | 2026-10-29 |

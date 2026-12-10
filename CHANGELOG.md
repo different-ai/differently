@@ -6,6 +6,14 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- **The plan for v0.1.0.** [docs/release/stable-plan.md](docs/release/stable-plan.md)
+  sets the direction for the first stable release: lead with sandboxes,
+  design and build for sandboxes and application stacks together, and run
+  every row of its matrix on AWS, Google Cloud and Azure, with OpenWork on
+  Differently, before the tag. `AGENTS.md` names it as the current priority.
+
 ## [0.1.0-rc.11] — release candidate
 
 ### Added
