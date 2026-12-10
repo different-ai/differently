@@ -6,6 +6,18 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **A release candidate's prep pull request takes one command.**
+  `scripts/release-prep.sh vX.Y.Z-rc.N` replaces the version where the 14
+  files that name the current release name it, adds the changelog heading
+  and starts the readiness page's section with the commits merged since the
+  previous tag. A heading such as `### Added` that pull requests repeated
+  under Unreleased becomes one, with every entry in order. It refuses a
+  working tree that is not clean, a branch without the tip of `pre-release`
+  and a version that does not follow the current one. `make
+  release-versions`, and a CI job on every pull request, fail when those
+  files name different releases.
 ### Changed
 
 - The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
@@ -60,6 +72,12 @@ All notable changes are recorded here. The format follows
   reads GKE clusters, Cloud SQL instances and VPC networks directly, keeps
   those with Differently's labels or names, and marks the project's
   coverage partial. `differently cloud inventory` prints the same command.
+- **The website names a new release as soon as it is published.** The site
+  run that merging a release prep pull request starts finished before the
+  release existed, so the website kept the previous release's pages and
+  install guide until someone ran the site workflow by hand, as after rc.8
+  and rc.9. The release workflow now publishes the site once the archives
+  and images are out.
 - **A first Cloud SQL for MySQL on Google Cloud is created.** The recipe
   read the instance's DNS name, which its private zone and verified TLS
   need, through a data source named by the instance. The first plan read
