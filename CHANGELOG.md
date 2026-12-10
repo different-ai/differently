@@ -46,6 +46,10 @@ All notable changes are recorded here. The format follows
     A range that leaves out the installed version, and an installed version
     taken out of the feed, are named.
   - `update -o json` gives `ok`, `reasons` and `next` on each element.
+  - `diff` no longer offers a version an update failed on as what
+    `differently update` takes: it says the version is held and that
+    `--retry` tries it again. The console says a window that is open now,
+    and until when, instead of when it next opens.
   Found on GKE on 2026-12-10, and in a kind run of each update pattern
   ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
 

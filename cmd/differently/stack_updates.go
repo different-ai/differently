@@ -306,6 +306,15 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		v := strings.TrimPrefix(installed, "v")
 		if newest != "" && chart.VersionBefore(v, newest) {
 			line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s: differently update takes it", r, v, newest, source)
+			// A version an update failed on is not what update takes.
+			if st != nil && slices.Contains(st.Held, newest) {
+				held := setOf(st.Held)
+				take := r.Newest(slices.DeleteFunc(slices.Clone(available), func(a string) bool { return held[a] }))
+				line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s, and it is held because an update to it failed: differently update --retry %s tries it again", r, v, newest, source, name)
+				if take != "" && chart.VersionBefore(v, take) {
+					line += fmt.Sprintf(", and differently update takes %s", take)
+				}
+			}
 		}
 		return v, digests[v], line, nil
 	}

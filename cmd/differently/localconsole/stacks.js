@@ -461,7 +461,7 @@ export function stacksEditor(box, hooks = {}) {
     const channels = ["stable", "beta"].includes(up.channel) ? ["stable", "beta"] : ["stable", "beta", up.channel];
     return `<section class="stack-updates"><h3>Updates</h3>${waiting}
       <label class="check"><input type="checkbox" data-updates="auto" checked> Keep it up to date</label>
-      <p>New versions in <code>${esc(s.version)}</code> are installed in this window: <strong>${esc(up.window)}</strong>.${up.next ? ` It next opens ${esc(up.next)}.` : ""}</p>
+      <p>New versions in <code>${esc(s.version)}</code> are installed in this window: <strong>${esc(up.window)}</strong>.${up.openUntil ? ` It is open now, until ${esc(up.openUntil)}.` : up.next ? ` It next opens ${esc(up.next)}.` : ""}</p>
       ${up.breaking ? `<div class="notice">The range <code>${esc(s.version)}</code> also takes <code>${esc(up.breaking)}</code> and later. A <code>^</code> range stops before <code>${esc(up.breaking)}</code> because it may change how the application works; this one installs it without you whenever its chart allows the update.
         ${s.chart?.version ? `<button type="button" data-act="updates-caret" data-version="^${esc(s.chart.version)}">Keep to ^${esc(s.chart.version)}</button>` : ""}</div>` : ""}
       <p class="tag">${esc(signed)}</p>

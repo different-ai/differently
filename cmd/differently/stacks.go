@@ -486,7 +486,7 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 // keptInstalled says whether resolveStackRange kept the installed version
 // while the range allows a newer one, from the line it wrote.
 func keptInstalled(versionLine string) bool {
-	return strings.Contains(versionLine, " (installed); ") && strings.HasSuffix(versionLine, ": differently update takes it")
+	return strings.Contains(versionLine, " (installed); ") && strings.Contains(versionLine, " is the newest it allows, from ")
 }
 
 // errChartContract is a chart version that does not meet the chart

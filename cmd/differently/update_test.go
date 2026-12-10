@@ -368,6 +368,12 @@ func TestAnUpdateThatDoesNotStayHealthy(t *testing.T) {
 			if _, _, err := runCLI(t, "", "update", "-f", file, "--due", "--retry"); err == nil {
 				t.Fatal("the updater never retries a held version")
 			}
+			// diff, for a change to the entry, does not offer the held
+			// version as what update takes.
+			moved := setup(t, strings.Replace(rangedStack("^1.4.0", p.updatesBlock("      runner: external\n      watch: 1m\n")), "notes.acme.com", "notes.example.org", 1))
+			if diff, _, _ := runCLI(t, "", "diff", "-f", moved); !strings.Contains(diff, "version: ^1.4.0 is 1.4.2 (installed); 1.5.0 is the newest it allows, from the signed feed, and it is held because an update to it failed: differently update --retry notes tries it again\n") {
+				t.Errorf("diff after a rollback:\n%s", diff)
+			}
 			// A person retries it once it is fixed: it is taken, and no longer held.
 			if out := mustCLI(t, "update", "-f", file, "--retry"); f.version != "1.5.0" || len(f.record(t).Held) != 0 {
 				t.Fatalf("retry to %s, held %v:\n%s", f.version, f.record(t).Held, out)

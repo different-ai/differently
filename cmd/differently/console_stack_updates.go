@@ -30,8 +30,10 @@ type consoleStackUpdates struct {
 	Zone    string   `json:"timeZone"`
 	// Window is the window in words.
 	Window string `json:"window"`
-	// Next is when the window next opens.
-	Next string `json:"next,omitempty"`
+	// Next is when the window next opens; OpenUntil, when it is open now,
+	// is when it closes.
+	Next      string `json:"next,omitempty"`
+	OpenUntil string `json:"openUntil,omitempty"`
 	// Feed is the signed feed the stack would trust, "" when there is none.
 	Feed string `json:"feed,omitempty"`
 	// Pinned says the setup file names the keys, not the chart.
@@ -186,7 +188,14 @@ func consoleUpdatesOf(e consoleStackEntry, chartFeed, at string) consoleStackUpd
 	}
 	out.Start = fmt.Sprintf("%02d:%02d", win.Hour, win.Minute)
 	out.Hours, out.Zone, out.Window = win.Hours, win.Location.String(), win.String()
-	out.Next = win.Next(time.Now()).Format("Mon 2 Jan 15:04 MST")
+	now := timeNow()
+	out.Next = win.Next(now).Format("Mon 2 Jan 15:04 MST")
+	if open, until := win.Open(now); open {
+		out.OpenUntil = until.Format("15:04 MST")
+		if until.In(win.Location).YearDay() != now.In(win.Location).YearDay() {
+			out.OpenUntil = until.Format("Mon 2 Jan 15:04 MST")
+		}
+	}
 	return out
 }
 

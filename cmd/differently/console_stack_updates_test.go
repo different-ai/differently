@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 )
 
@@ -127,6 +129,23 @@ func TestTheUpdatesSwitchWritesTheUpdatesBlock(t *testing.T) {
 			t.Errorf("%s at %s: breaking %q, want %q", c.version, c.at, got, c.want)
 		}
 	}
+
+	// Inside its window the page says it is open, and until when; outside
+	// it, when it next opens.
+	oldNow := timeNow
+	t.Cleanup(func() { timeNow = oldNow })
+	entry := consoleStackEntry{Name: "openwork"}
+	entry.Stack.Version, entry.Stack.Release = "^0.18.46", "oci://ghcr.io/different-ai/charts/openwork-ee"
+	entry.Stack.Updates = &chart.StackUpdates{Auto: true, Window: &chart.UpdateWindow{Days: []string{"thu"}, Start: "03:50", Hours: 1}}
+	timeNow = func() time.Time { return time.Date(2026, 12, 10, 3, 55, 0, 0, time.UTC) } // a Thursday
+	if up := consoleUpdatesOf(entry, "", "0.18.46"); up.OpenUntil != "04:50 UTC" {
+		t.Errorf("inside the window: open until %q, next %q", up.OpenUntil, up.Next)
+	}
+	timeNow = func() time.Time { return time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC) }
+	if up := consoleUpdatesOf(entry, "", "0.18.46"); up.OpenUntil != "" || up.Next != "Thu 17 Dec 03:50 UTC" {
+		t.Errorf("after the window: open until %q, next %q", up.OpenUntil, up.Next)
+	}
+	timeNow = oldNow
 
 	// A chart from a folder has no switch: updates follow an oci:// release.
 	c, base, _ = stackConsole(t, strings.Replace(stackSetup, "oci://ghcr.io/different-ai/charts/openwork-ee", "./charts/openwork", 1), &sampleStackEngine{})
