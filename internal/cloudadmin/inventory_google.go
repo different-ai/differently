@@ -79,9 +79,9 @@ func (m *Manager) googleResources(ctx context.Context, project, account string) 
 		case len(read) == 0:
 			message += " Could not read " + joinList(failed) + " directly either."
 		case len(failed) == 0:
-			message += " Read " + joinList(read) + " directly instead, so other resources are not shown."
+			message += " Only " + joinList(read) + " were read, each from its own API; other resources are not shown."
 		default:
-			message += " Read " + joinList(read) + " directly instead, so other resources are not shown. Could not read " + joinList(failed) + "."
+			message += " Only " + joinList(read) + " were read, each from its own API; other resources are not shown. Could not read " + joinList(failed) + " either."
 		}
 		return found, &scopeProblem{message: message, blocker: blocker, partial: len(read) > 0}
 	}
