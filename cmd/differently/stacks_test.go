@@ -349,7 +349,47 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			for k, v := range it.StringData {
 				s[k] = v
 			}
-			f.secrets[id], f.notes[id] = s, it.Metadata.Annotations
+			// As kubectl apply does: the whole object it was given, values
+			// included, kept for the next apply to compare with.
+			notes := map[string]string{lastAppliedAnnotation: string(raw.Items[i])}
+			for k, v := range it.Metadata.Annotations {
+				notes[k] = v
+			}
+			f.secrets[id], f.notes[id] = s, notes
+		}
+		return nil
+	case name == "kubectl" && strings.Contains(command, " patch secret "):
+		// A merge patch: a null takes a key or annotation away.
+		id := flag(args, "--namespace") + "/" + args[slices.Index(args, "secret")+1]
+		var patch struct {
+			Metadata struct {
+				Annotations map[string]*string `json:"annotations"`
+			} `json:"metadata"`
+			Data map[string]*string `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(flag(args, "-p")), &patch); err != nil {
+			return err
+		}
+		if f.secrets[id] == nil {
+			return errors.New(`Error from server (NotFound): secrets "` + id + `" not found`)
+		}
+		for k, v := range patch.Data {
+			if v == nil {
+				delete(f.secrets[id], k)
+				continue
+			}
+			b, _ := base64.StdEncoding.DecodeString(*v)
+			f.secrets[id][k] = string(b)
+		}
+		if f.notes[id] == nil {
+			f.notes[id] = map[string]string{}
+		}
+		for k, v := range patch.Metadata.Annotations {
+			if v == nil {
+				delete(f.notes[id], k)
+				continue
+			}
+			f.notes[id][k] = *v
 		}
 		return nil
 	case name == "kubectl" && strings.Contains(command, " rollout status "):

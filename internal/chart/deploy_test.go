@@ -671,6 +671,39 @@ func TestLostKeys(t *testing.T) {
 	}
 }
 
+// The record of what Differently wrote tells a key a later description no
+// longer reads from one someone else put there: a written key is stale, a
+// generated one is kept, and one in neither record is left and named apart.
+func TestStaleKeys(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"), platform.Cluster)
+	full := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e")}
+	if got := strings.Join(Written(p.Keys, full), ","); got != "DATABASE_URL" {
+		t.Errorf("written = %q: only what comes from the needs, inputs and supplied credentials", got)
+	}
+	// What an earlier version wrote: SMTP_HOST from an input, SMTP_PASS
+	// supplied, OLD_TOKEN generated, and HAND_KEY put there by a person.
+	held := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e"),
+		"SMTP_HOST": []byte("smtp"), "SMTP_PASS": []byte("p"), "OLD_TOKEN": []byte("t"), "HAND_KEY": []byte("h")}
+	written := []string{"DATABASE_URL", "SMTP_HOST", "SMTP_PASS", "GONE_ALREADY"}
+	made := []string{"ENCRYPTION_KEY", "OLD_TOKEN", "SESSION_SECRET"}
+	stale, kept := Stale(p.Keys, held, written, made)
+	if strings.Join(stale, ",") != "SMTP_HOST,SMTP_PASS" || strings.Join(kept, ",") != "OLD_TOKEN" {
+		t.Errorf("stale %v, kept %v", stale, kept)
+	}
+	if got := strings.Join(Unread(p.Keys, held, written, made), ","); got != "HAND_KEY" {
+		t.Errorf("unread = %q", got)
+	}
+	// With no record, nothing is stale: every key the description does not
+	// read is someone else's until Differently has written down its own.
+	if stale, kept := Stale(p.Keys, held, nil, nil); len(stale)+len(kept) != 0 {
+		t.Errorf("stale %v, kept %v with no record", stale, kept)
+	}
+	if got := strings.Join(Unread(p.Keys, held), ","); got != "HAND_KEY,OLD_TOKEN,SMTP_HOST,SMTP_PASS" {
+		t.Errorf("unread with no record = %q", got)
+	}
+}
+
 // A container service runs nothing beside the application: a trial there
 // takes managed needs, which the recipes size at their smallest tier for
 // the evaluation profile, and a container is refused with the reason. On a

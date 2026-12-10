@@ -158,7 +158,7 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 	// of the keys generated in it. The main one also records which key
 	// each sandboxes need was given.
 	have := map[string]map[string][]byte{}
-	made := map[string][]string{}
+	made, written := map[string][]string{}, map[string][]string{}
 	var annotations map[string]string
 	for i, secret := range w.dep.AllSecrets() {
 		data, notes, err := r.secret(ctx, secret.Name)
@@ -172,7 +172,7 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 			return nil, err
 		}
 		have[secret.Name] = data
-		made[secret.Name] = madeKeys(notes)
+		made[secret.Name], written[secret.Name] = madeKeys(notes), writtenKeys(notes)
 		if i == 0 {
 			annotations = notes
 		}
@@ -290,6 +290,7 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 			return nil, err
 		default:
 			details = append(details, secretLines...)
+			details = append(details, w.staleLines(have, written, made)...)
 		}
 	}
 	details = append(details, w.needs.keyLines()...)

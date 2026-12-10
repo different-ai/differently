@@ -64,6 +64,13 @@ type stackWork struct {
 	// their keys are made, not lost.
 	newSecrets    map[string]bool
 	sourceChanged bool
+	// stale are the stack's Secrets that hold keys Differently wrote and
+	// the description no longer reads, as the last Apply left them.
+	// holdStale keeps them there after the rollout: update sets it, since
+	// a rollback runs the old version, which reads them, and removes them
+	// once the new version stayed healthy (removeStaleKeys).
+	stale     []stackSecret
+	holdStale bool
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
 	// sandboxes is the stack's sandboxes needs, nil when it has none and
@@ -1132,15 +1139,30 @@ func readSecret(ctx context.Context, kube, namespace, name string) (map[string][
 // chart version adds.
 const madeAnnotation = "differently.dev/generated-keys"
 
-// madeKeys reads that record from a Secret's annotations.
+// writtenAnnotation is the record, on each of a stack's Secrets on a
+// cluster, of the keys Differently wrote there from the description
+// (chart.Written): the keys it takes away once a later description no
+// longer reads them. A key in neither record is someone else's and stays.
+const writtenAnnotation = "differently.dev/written-keys"
+
+// madeKeys reads the record of generated keys from a Secret's annotations.
 func madeKeys(notes map[string]string) []string {
-	var made []string
-	for _, k := range strings.Split(notes[madeAnnotation], ",") {
+	return recordedKeys(notes[madeAnnotation])
+}
+
+// writtenKeys reads the record of written keys.
+func writtenKeys(notes map[string]string) []string {
+	return recordedKeys(notes[writtenAnnotation])
+}
+
+func recordedKeys(record string) []string {
+	var keys []string
+	for _, k := range strings.Split(record, ",") {
 		if k = strings.TrimSpace(k); k != "" {
-			made = append(made, k)
+			keys = append(keys, k)
 		}
 	}
-	return made
+	return keys
 }
 
 // readSecretObject is readSecret with the Secret's annotations.
@@ -1334,14 +1356,11 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 			continue
 		}
 		object := secretObject(p.Namespace, secret.name, w.name, secret.data, secret.made...)
+		// Always, even empty: the annotation being there says the record
+		// is kept, so a key it does not name is not one Differently wrote.
+		annotate(object, writtenAnnotation, strings.Join(secret.written, ","))
 		if secret.keyIDs != "" {
-			meta := object["metadata"].(map[string]any)
-			annotations, _ := meta["annotations"].(map[string]any)
-			if annotations == nil {
-				annotations = map[string]any{}
-			}
-			annotations[sandboxKeysAnnotation] = secret.keyIDs
-			meta["annotations"] = annotations
+			annotate(object, sandboxKeysAnnotation, secret.keyIDs)
 		}
 		if len(secret.differs) > 0 || secret.created {
 			say("Writing Secret %s (%s)", secret.name, strings.Join(secret.differs, ", "))
@@ -1358,6 +1377,14 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 		return w.helmUpgrade(ctx, connections, changed, snapshots, say)
 	}}).run(ctx); err != nil {
 		return err
+	}
+	// The keys the description no longer reads go once the services run
+	// without them, or, in an update, once they stayed healthy.
+	w.stale = staleSecrets(secrets)
+	if !w.holdStale {
+		if err := w.removeStaleKeys(ctx); err != nil {
+			return err
+		}
 	}
 	// A gateway a bucket no longer uses goes once the services run without
 	// it.
@@ -1382,6 +1409,12 @@ type stackSecret struct {
 	// key IDs (sandboxKeysAnnotation), "" for none.
 	made   []string
 	keyIDs string
+	// written is the record of the keys written from the description
+	// (writtenAnnotation), with stale ones until they are taken away;
+	// stale are those the description no longer reads. Only the cluster
+	// keeps the record so far (keepsWritten).
+	written []string
+	stale   []string
 	// write says the platform must write it: a value, the record or the
 	// key IDs changed, or it is new.
 	write bool
@@ -1505,6 +1538,19 @@ func (w *stackWork) applySecrets(ctx context.Context, r stackReader, afterNeeds 
 		// key's ID, which is not a secret.
 		out := stackSecret{name: secret.Name, data: data, differs: differs, created: have == nil, made: chart.Made(secret.Keys, data)}
 		recorded := !slices.Equal(out.made, madeKeys(notes))
+		if w.keepsWritten() {
+			var kept []string
+			out.stale, kept = chart.Stale(secret.Keys, data, writtenKeys(notes), madeKeys(notes))
+			out.written = slices.Compact(slices.Sorted(slices.Values(append(chart.Written(secret.Keys, data), out.stale...))))
+			_, has := notes[writtenAnnotation]
+			if !has && have != nil {
+				w.sayUnread(secret, have, notes, say)
+			}
+			recorded = recorded || !has || !slices.Equal(out.written, writtenKeys(notes))
+			if len(kept) > 0 {
+				say("Keeping %s in Secret %s: generated here, and Differently never takes away a generated value, though the description no longer reads it", strings.Join(kept, ", "), secret.Name)
+			}
+		}
 		if i == 0 && w.sandboxes != nil {
 			if len(keyIDs) > 0 {
 				b, err := json.Marshal(keyIDs)
