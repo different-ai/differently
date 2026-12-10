@@ -138,8 +138,8 @@ func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, erro
 		case strings.Contains(text, "not found") || strings.Contains(text, "404"):
 			return false, nil
 		case strings.Contains(text, "403") || strings.Contains(text, "does not have"):
-			return false, refuse("Sign in as someone who may use it, or remove it if it is not yours to keep.",
-				"The state bucket %s exists and this sign-in may not use it, or it belongs to another project.", bucket)
+			message, fix := tfrun.StateBucketRefusal("gcp", bucket, req.Target.Account, text)
+			return false, refuse(fix, "%s", message)
 		}
 		return false, gcpProblem(req, text, err)
 	default:
@@ -154,8 +154,8 @@ func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, erro
 	case strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "NoSuchBucket"):
 		return false, nil
 	case strings.Contains(text, "403") || strings.Contains(text, "Forbidden"):
-		return false, refuse("Sign in to the account that owns it, or remove it if it is not yours to keep.",
-			"The state bucket %s exists and this sign-in may not use it, or it belongs to another account.", bucket)
+		message, fix := tfrun.StateBucketRefusal("aws", bucket, req.Target.Account, text)
+		return false, refuse(fix, "%s", message)
 	}
 	return false, awsProblem(req, text, err)
 }

@@ -473,6 +473,10 @@ func TestAKubernetesRefusalNamesTheRoleThatLiftsIt(t *testing.T) {
 		{"a service account", errors.New(`deployments.apps is forbidden: User "system:serviceaccount:team-c:runner" cannot get resource "deployments" in API group "apps" in the namespace "team-c"`), false, []string{
 			"Kubernetes user system:serviceaccount:team-c:runner may not get deployments.apps in namespace team-c.",
 			"kubectl create rolebinding differently-team-c-runner-view --clusterrole=view --serviceaccount=team-c:runner --namespace=team-c"}},
+		{"GKE's Cloud IAM hint", errors.New(`roles.rbac.authorization.k8s.io is forbidden: User "dev-runner@acme-prod.iam.gserviceaccount.com" cannot create resource "roles" in API group "rbac.authorization.k8s.io" in the namespace "notes": requires one of ["container.roles.create"] permission(s) in Cloud IAM or a Kubernetes RBAC role`), true, []string{
+			"Kubernetes user dev-runner@acme-prod.iam.gserviceaccount.com may not create roles.rbac.authorization.k8s.io in namespace notes.",
+			`GKE also allows it through Cloud IAM, with one of the permissions ["container.roles.create"] on the project.`,
+			"--user=dev-runner@acme-prod.iam.gserviceaccount.com --namespace=notes"}},
 		{"the cluster scope", errors.New(`Error from server (Forbidden): clusterroles.rbac.authorization.k8s.io "x" is forbidden: User "alice" cannot get resource "clusterroles" in API group "rbac.authorization.k8s.io" at the cluster scope`), true, []string{
 			"Kubernetes user alice may not get clusterroles.rbac.authorization.k8s.io, which belong to no namespace",
 			"A cluster admin does this step"}},

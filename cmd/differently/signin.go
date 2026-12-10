@@ -581,9 +581,14 @@ func kubeAccess(ctx context.Context, err error, writes bool) error {
 	if group != "" {
 		what += "." + group
 	}
+	// GKE names the Cloud IAM permission that would allow it too.
+	iam := ""
+	if g := gkeRequires.FindStringSubmatch(err.Error()); g != nil {
+		iam = fmt.Sprintf(" GKE also allows it through Cloud IAM, with one of the permissions %s on the project.", g[1])
+	}
 	if namespace == "" {
 		return &signInError{
-			Problem: fmt.Sprintf("Kubernetes user %s may not %s %s, which belong to no namespace, so no role in a namespace allows it.", user, verb, what),
+			Problem: fmt.Sprintf("Kubernetes user %s may not %s %s, which belong to no namespace, so no role in a namespace allows it.%s", user, verb, what, iam),
 			Then:    fmt.Sprintf("A cluster admin does this step: run the command again from a kubectl context that may %s %s (a cluster admin's), or ask one for a ClusterRole that allows it.", verb, what),
 		}
 	}
@@ -608,9 +613,15 @@ func kubeAccess(ctx context.Context, err error, writes bool) error {
 		e.Problem += fmt.Sprintf(" Reading a stack takes the built-in view role in %s.", namespace)
 		e.Commands = []string{fmt.Sprintf("kubectl create rolebinding %s-view --clusterrole=view %s --namespace=%s", binding, subject, namespace)}
 	}
+	e.Problem += iam
 	e.Commands = append(namespaceSteps(ctx, err, namespace, e), e.Commands...)
 	return e
 }
+
+// gkeRequires is the permission list GKE adds to a refusal: requires one
+// of ["container.roles.create"] permission(s) in Cloud IAM or a Kubernetes
+// RBAC role.
+var gkeRequires = regexp.MustCompile(`requires one of (\[[^\]]*\]) permission\(s\)`)
 
 // namespaceSteps are the commands that make the namespace a refusal named,
 // before a role is bound in it, when it is missing or when the refused

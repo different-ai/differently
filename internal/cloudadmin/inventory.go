@@ -118,7 +118,7 @@ func (m *Manager) Scan(ctx context.Context) Inventory {
 	for _, provider := range []string{"Azure", "AWS", "GCP"} {
 		ids, err := m.scopes(ctx, provider, googleAccount)
 		if err != nil || len(ids) == 0 {
-			problem := "No accessible scopes returned."
+			problem := noScopes(provider, googleAccount)
 			if err != nil {
 				problem = map[string]string{"Azure": "Could not list subscriptions. Check az login.", "AWS": "Could not read the AWS account. Check aws configure or aws sso login.", "GCP": "Could not list projects. Check gcloud auth login and project access."}[provider]
 			}
@@ -284,4 +284,23 @@ func (m *Manager) azureResources(ctx context.Context, sub string) ([]Resource, e
 		return out, errors.New(strings.Join(problems, " "))
 	}
 	return out, nil
+}
+
+// noScopes says why a signed-in cloud returned nothing to scan, and the
+// role that lets the account see a project or subscription.
+func noScopes(provider, googleAccount string) string {
+	switch provider {
+	case "GCP":
+		who, member := "This account", "user:ACCOUNT"
+		if googleAccount != "" {
+			who, member = googleAccount, "user:"+googleAccount
+			if strings.HasSuffix(googleAccount, ".gserviceaccount.com") {
+				member = "serviceAccount:" + googleAccount
+			}
+		}
+		return fmt.Sprintf("%s can see no project: listing one needs resourcemanager.projects.get on it, which roles/browser gives. A project's owner runs gcloud projects add-iam-policy-binding PROJECT --member=%s --role=roles/browser. Searching its resources then needs roles/cloudasset.viewer there too.", who, member)
+	case "Azure":
+		return "This account can see no enabled subscription. A subscription's owner gives it the Reader role there (az role assignment create --role Reader --scope /subscriptions/ID --assignee ACCOUNT), or sign in with az login to an account that has one."
+	}
+	return "No account was returned to scan."
 }

@@ -168,7 +168,14 @@ alone when:
 - the state is locked by another run, or was written by the other tool
   (a state written by `tofu` is refused by `terraform`, and the reverse);
 - a bucket with the state bucket's name exists and this sign-in may not use
-  it (on AWS and Google Cloud);
+  it (on AWS and Google Cloud). The refusal names the account and the
+  permission the cloud's CLI quoted. It also gives the roles on that one
+  bucket that read the state and hold its lock: on Google Cloud,
+  `roles/storage.objectUser` and `roles/storage.legacyBucketReader`, with
+  the `gcloud storage buckets add-iam-policy-binding` command for the
+  project's owner; on AWS, `s3:ListBucket` and `s3:GetObject`,
+  `s3:PutObject`, `s3:DeleteObject`. The bucket holds the target's state,
+  so it is never removed;
 - on AWS, the aws CLI is signed in to another account than the target's
   `account` (the generated provider block also names the account, so the
   tool itself refuses another one).

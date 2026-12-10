@@ -66,6 +66,16 @@ All notable changes are recorded here. The format follows
     exist, or that the context cannot tell, and then starts with the
     command that makes it. `differently cloud ingress` no longer cuts the
     refusal to 100 characters.
+  - GKE's own hint, the Cloud IAM permissions that would also allow a
+    refused Kubernetes request, is kept in that message.
+  - A state bucket the sign-in may not use names the refused account and
+    the permission the cloud quoted, and gives the roles on that one
+    bucket and the command the project's owner runs. The old advice to
+    remove the bucket is gone: it holds the target's state.
+  - `differently cloud inventory` with an account that sees no Google
+    Cloud project says that listing one needs `roles/browser` and
+    searching it `roles/cloudasset.viewer`, instead of "No accessible
+    scopes returned."
   - `diff` renders the chart with the stack's values and refuses a stack
     whose ClusterRole, CustomResourceDefinition or other cluster-wide
     object the context may not create (`kubectl auth can-i`), before
