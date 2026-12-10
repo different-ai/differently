@@ -295,7 +295,7 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 	if installed != "" && r.Contains(installed) {
 		v := strings.TrimPrefix(installed, "v")
 		if newest != "" && chart.VersionBefore(v, newest) {
-			line = newerVersionLine(r, v, available, st.Held, source)
+			line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s: differently update takes it", r, v, newest, source)
 		}
 		return v, digests[v], line, nil
 	}
@@ -309,23 +309,6 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		return "", "", "", fmt.Errorf("version: no version of %s in %s is in the range %s (%s)", s.Release, source, r, known)
 	}
 	return newest, digests[newest], fmt.Sprintf("version: %s resolves to %s, the newest it allows, from %s", r, newest, source), nil
-}
-
-// newerVersionLine says that a range allows a version newer than the one
-// installed, and which one differently update takes: never one an earlier
-// update failed on, which is held until --retry.
-func newerVersionLine(r *chart.Range, installed string, available, held []string, source string) string {
-	newest := r.Newest(available)
-	isHeld := setOf(held)
-	if !isHeld[strings.TrimPrefix(newest, "v")] {
-		return fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s: differently update takes it", r, installed, newest, source)
-	}
-	line := fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s, and is held because an update to it failed (differently update --retry tries it again)", r, installed, newest, source)
-	free := slices.DeleteFunc(slices.Clone(available), func(a string) bool { return isHeld[strings.TrimPrefix(a, "v")] })
-	if next := r.Newest(free); next != "" && chart.VersionBefore(installed, strings.TrimPrefix(next, "v")) {
-		return line + "; differently update takes " + next
-	}
-	return line
 }
 
 // feedVersions are the versions a signed feed offers a stack, on its

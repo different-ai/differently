@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/different-ai/differently/internal/chart"
 )
 
 // What Helm 4 answered on kind after an update that was rolled back and a
@@ -72,28 +70,5 @@ func TestChartSourceStopsWhereTheHistoryDoes(t *testing.T) {
 	history[0].Description = "Rollback to 8"
 	if s := chartSource(history, history[1]); s != "" {
 		t.Errorf("a loop of rollbacks: %q", s)
-	}
-}
-
-// diff names the newest version a range allows, but never as the one
-// differently update takes when an update to it failed: that one is held
-// until --retry, and update takes the newest that is not held.
-func TestTheVersionLineLeavesHeldVersionsOut(t *testing.T) {
-	r, err := chart.ParseRange("^1.0.0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	available := []string{"1.0.0", "1.1.0", "1.4.0", "1.4.1", "2.0.0"}
-	for _, c := range []struct {
-		held []string
-		want string
-	}{
-		{nil, "version: ^1.0.0 is 1.0.0 (installed); 1.4.1 is the newest it allows, from the signed feed: differently update takes it"},
-		{[]string{"1.4.1"}, "version: ^1.0.0 is 1.0.0 (installed); 1.4.1 is the newest it allows, from the signed feed, and is held because an update to it failed (differently update --retry tries it again); differently update takes 1.4.0"},
-		{[]string{"1.1.0", "1.4.0", "1.4.1"}, "version: ^1.0.0 is 1.0.0 (installed); 1.4.1 is the newest it allows, from the signed feed, and is held because an update to it failed (differently update --retry tries it again)"},
-	} {
-		if got := newerVersionLine(r, "1.0.0", available, c.held, "the signed feed"); got != c.want {
-			t.Errorf("held %v:\n got  %s\n want %s", c.held, got, c.want)
-		}
 	}
 }
