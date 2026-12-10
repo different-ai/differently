@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.10] — release candidate
+
 ### Added
 
 - **What each command needs.** A new page, `docs/guides/permissions.md`,
