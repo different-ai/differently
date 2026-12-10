@@ -242,6 +242,14 @@ kubectl, each checked against its publisher's sha256 when it is built.
 Turning `auto` off, or changing `runner` to `external`, removes these
 objects at the next apply.
 
+An updater without its rights fails only in its Job's log, so `differently
+diff` also reads the ServiceAccount, the two roles and their bindings. One
+that is missing, or whose rules, role or subjects were changed in the
+cluster, is named ("updater: its Role notes-updater is missing from the
+cluster"), and `apply` puts back what it gives. A kubectl context that may
+not read one of them, such as the ClusterRole for a person whose role
+covers only the namespace, leaves that one uncompared.
+
 The in-cluster updater refuses a stack with a `sandboxes` need, a need
 deployed to Cloudflare or Vercel, or a bucket of your own (`existing`),
 because each of those asks this installation or another service for

@@ -159,6 +159,10 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return f.objects["ConfigMap "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get serviceaccount "):
 		return f.objects["ServiceAccount "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && (strings.Contains(command, " get role ") || strings.Contains(command, " get rolebinding ") ||
+		strings.Contains(command, " get clusterrole ") || strings.Contains(command, " get clusterrolebinding ")):
+		kind := map[string]string{"role": "Role", "rolebinding": "RoleBinding", "clusterrole": "ClusterRole", "clusterrolebinding": "ClusterRoleBinding"}[args[len(args)-5]]
+		return f.objects[kind+" "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get cronjob "):
 		return f.objects["CronJob "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get "+gatewayKinds+" "):
@@ -233,7 +237,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
 			f.labels[it.Kind+" "+id] = it.Metadata.Labels
-			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" || it.Kind == "Deployment" {
+			if slices.Contains([]string{"ConfigMap", "CronJob", "ServiceAccount", "Deployment", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}, it.Kind) {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
 			if it.Kind != "Secret" {

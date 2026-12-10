@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **`diff` sees when the in-cluster updater lost its rights.** A deleted or
+  edited Role, ClusterRole or binding of the updater, or its
+  ServiceAccount, left `diff` saying the stack matched while every run of
+  the updater failed in its Job's log. `diff` now reads those objects and
+  names each one that is missing or whose rules, role or subjects differ,
+  and `apply` puts back what it gives. What the kubectl context may not
+  read is left uncompared.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
