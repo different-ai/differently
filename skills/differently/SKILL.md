@@ -80,6 +80,11 @@ and offer to install the newest release.
   (screens such as `machine`, `projects`, `deployments`, `configuration`,
   `costs`; a project by name or ID) and read `answered` and `found`. Never
   open the console's address in a browser of your own.
+  <!-- Remove this note in the release that ships `differently console show` (the first after v0.1.0-rc.10); do not bump its version. -->
+  Version note: `console show` is newer than `v0.1.0-rc.10`. With that
+  release or an older one, start `differently console` once, keep that
+  command running, and tell the person which screen to open. It prints the
+  session link when it starts, so keep its output out of chat.
 - **Wait with one command, read JSON.** Never poll with `sleep` in a loop
   or read words meant for a person. `differently wait cluster TARGET`,
   `wait healthy STACK`, `wait version STACK VERSION`,
