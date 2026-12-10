@@ -21,7 +21,8 @@ import (
 // A project is an organization's project on the server. A plan is a setup
 // file the console wrote on this machine. The console says a project owns a
 // plan only when it recorded that itself at save time, beside the plan, for a
-// project the server confirmed; every other setup file is listed apart.
+// project the server confirmed; every other setup file is listed apart, with
+// what runs of each of its stacks (console_setup_files.go).
 
 // savedPlan is one plan on this machine, as the Summary and a project show it.
 type savedPlan struct {
@@ -39,7 +40,7 @@ type planList struct {
 	Plans  []savedPlan `json:"plans"`
 	// SetupFiles are setup files this machine knows that are not plans the
 	// console wrote, so nothing says which project they belong to.
-	SetupFiles []string `json:"setupFiles"`
+	SetupFiles []setupFile `json:"setupFiles"`
 }
 
 // planProject reads the project recorded beside a saved plan.
@@ -109,12 +110,12 @@ func (a *localConsole) knownSetupFiles() []string {
 }
 
 func (a *localConsole) planList(ctx context.Context) planList {
-	out := planList{Server: a.serverIdentity(ctx), Plans: []savedPlan{}, SetupFiles: []string{}}
+	out := planList{Server: a.serverIdentity(ctx), Plans: []savedPlan{}, SetupFiles: []setupFile{}}
 	open, _ := a.currentSetupFile()
 	for _, file := range a.knownSetupFiles() {
 		p := describeSaved(file)
 		if p == nil {
-			out.SetupFiles = append(out.SetupFiles, file)
+			out.SetupFiles = append(out.SetupFiles, describeSetupFile(file))
 			continue
 		}
 		p.YAML = ""
@@ -145,6 +146,10 @@ type planObservation struct {
 	Logs string `json:"logs,omitempty"`
 	// Workloads says the replica counts were read.
 	Workloads bool `json:"workloads"`
+	// Version is the chart version that runs, when it was read: Helm's
+	// when the release's latest revision is deployed, or the release a
+	// container service serves.
+	Version string `json:"version,omitempty"`
 	// Reason says why nothing could be read: no-tools, no-context,
 	// unreachable, or platform when the stack runs on a container service
 	// this page cannot read. SignIn names the cloud to sign in to when that
@@ -165,15 +170,8 @@ type planObservation struct {
 }
 
 func cloudSignedIn(ctx context.Context, cloud string) bool {
-	tool, args := "", []string{}
-	switch cloud {
-	case "gcp":
-		tool, args = "gcloud", []string{"auth", "print-access-token", "--quiet"}
-	case "azure":
-		tool, args = "az", []string{"account", "get-access-token", "--query", "expiresOn", "-o", "tsv", "--only-show-errors"}
-	case "aws":
-		tool, args = "aws", []string{"sts", "get-caller-identity", "--query", "Account", "--output", "text", "--no-cli-pager"}
-	default:
+	tool, args := cloudSignInCheck(cloud, "", "", "")
+	if tool == "" {
 		return true
 	}
 	if _, err := toolLook(tool); err != nil {
@@ -219,7 +217,7 @@ func observePlanDetail(ctx context.Context, p environmentPlan) (planObservation,
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	data, err := toolRun(ctx, "helm", "list", "--kube-context", p.Context, "--namespace", p.Namespace, "--filter", "^"+regexp.QuoteMeta(release)+"$", "--deployed", "--failed", "--pending", "--uninstalling", "-o", "json")
-	var releases []struct{ Name, Status string }
+	var releases []struct{ Name, Status, Chart string }
 	if err != nil || json.Unmarshal([]byte(data), &releases) != nil || releases == nil {
 		o.Reason = "unreachable"
 		if p.Cloud != "" && !cloudSignedIn(ctx, p.Cloud) {
@@ -237,6 +235,9 @@ func observePlanDetail(ctx context.Context, p environmentPlan) (planObservation,
 			o.Deployment = r.Status
 		default:
 			o.Deployment = "in-progress"
+		}
+		if r.Status == "deployed" && r.Chart != "" {
+			o.Version = chartVersionOf(r.Chart, "")
 		}
 	}
 	if o.Deployment == "none" {
@@ -372,6 +373,7 @@ func (a *localConsole) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /local/projects/plans", func(w http.ResponseWriter, r *http.Request) {
 		writeLocalJSON(w, a.planList(r.Context()))
 	})
+	a.setupFileRoutes(mux)
 	// Only a plan the list above shows can be observed or opened. The page
 	// names a file; what is read is the server's own entry for it, never the
 	// path the page sent.

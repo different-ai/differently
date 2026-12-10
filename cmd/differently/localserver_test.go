@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/registry"
 )
 
@@ -47,6 +48,9 @@ func TestMain(m *testing.M) {
 	trialLookup = func(context.Context, string) ([]netip.Addr, error) {
 		return nil, errors.New("no test reaches a real resolver")
 	}
+	// No test asks a cloud CLI whether it is signed in: a stack's target is
+	// taken as signed in, unless a test checks the sign-in itself.
+	stackSignIn = func(context.Context, *manifest.Manifest, string) error { return nil }
 	os.Exit(m.Run())
 }
 

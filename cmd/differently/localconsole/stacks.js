@@ -12,13 +12,23 @@
 // Each stack opens on how it runs, chosen for the person with one reason
 // each (console_stack_setup.go), and on what only they can answer. Every
 // other setting of the entry is behind one Customize click.
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+//
+// With hooks.live, as on Installation, each stack also says what runs of it
+// now, read without changing anything (console_setup_files.go) and read
+// again while the page is open.
+import { changing } from "./project-activity.js";
+
+const esc =(v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // hooks, all optional: written() after a setting is written, applying() once
 // an apply has started, fixedWhere: words that replace the target's menu
-// where a project's environment says where it runs.
+// where a project's environment says where it runs, live: show what runs of
+// each stack.
 export function stacksEditor(box, hooks = {}) {
   let state = null;
+  // What runs of each stack, by name, as last read; null until read.
+  let live = null;
+  let liveTimer = 0;
   const opened = new Date();
   // What is open on the page, per stack: an editor, a review, a message.
   const ui = new Map();
@@ -163,7 +173,7 @@ export function stacksEditor(box, hooks = {}) {
         ${(it.notes || []).map((x) => `<div class="tag">${esc(x)}</div>`).join("")}</li>`).join("");
     const head = c.name ? `<p><code>${esc(c.name)} ${esc(c.version)}</code> ${c.met && (c.items || []).every((it) => it.status === "not checked") ? "was not checked against the chart contract: practice mode renders no chart. A normal run checks it." : c.met ? "meets the chart contract." : `<strong class="warn">does not meet the chart contract</strong>, so it cannot be deployed.`}</p>` : "";
     return `<h3>The chart</h3>${head}
-      ${c.problem ? `<div class="notice"><strong>${c.items?.length || c.name ? "Not checked." : "The chart could not be read."}</strong> ${esc(c.problem)}</div>` : ""}
+      ${c.problem ? `<div class="notice"><strong>${c.items?.length || c.name ? "Not checked." : "The chart could not be read."}</strong> ${esc(c.problem)}${c.fix ? ` <span class="stack-fix">${String(c.fix).split("\n").map(esc).join("<br>")}</span>` : ""}</div>` : ""}
       ${list ? `<details class="stack-more" ${c.met ? "" : "open"}><summary>The six items of the contract</summary><ol class="stack-contract">${list}</ol>
         ${c.check ? `<p class="tag">The same report from a terminal: <code>${esc(c.check)}</code></p>` : ""}</details>` : ""}`;
   }
@@ -385,6 +395,7 @@ export function stacksEditor(box, hooks = {}) {
     const busy = s.run?.state === "running";
     return `<article class="stack" data-stack="${esc(s.name)}">
       <h2>${esc(s.name)} <span class="tag">${esc(s.status || "")}</span></h2>
+      ${hooks.live ? `<p class="stack-live" data-live="${esc(s.name)}">${liveLine(s.name)}</p>` : ""}
       ${s.sample ? `<div class="notice"><strong>Sample data.</strong> The recipes, the review and the apply below are made up to try this page, and nothing is created. Changes are still written to the setup file.</div>` : ""}
       ${s.note ? `<div class="notice">${esc(s.note)}</div>` : ""}
       ${s.update ? `<p class="stack-update"><strong>Update available: ${esc(s.update.version)}.</strong> ${esc(s.update.note || "")}
@@ -510,6 +521,35 @@ export function stacksEditor(box, hooks = {}) {
   }
 
   const find = (name) => state.stacks.find((s) => s.name === name);
+
+  // liveLine is what runs of a stack now: the dot and the words a project's
+  // status uses, and the version that runs when it was read.
+  const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  function liveLine(name) {
+    const dot = (tone, text) => `<span class="status" data-tone="${esc(tone)}">${esc(text)}</span>`;
+    if (!live) return dot("wait", "Checking what runs…");
+    if (live.failed) return dot("warn", "Couldn't check what runs just now");
+    const s = live.stacks.get(name);
+    if (!s) return dot("wait", "Checking what runs…");
+    return dot(s.state.tone, s.state.text) + (s.version ? ` <small class="tag">Version ${esc(s.version)}</small>` : "") +
+      ` <small class="tag">Checked ${esc(clock(live.at))}</small>`;
+  }
+
+  // readLive reads what runs of each stack of the open file, draws it in
+  // place so an open editor is left alone, and reads again in ten seconds,
+  // or two while one is changing.
+  async function readLive() {
+    clearTimeout(liveTimer);
+    const file = state?.file;
+    if (!file || state.problem) return;
+    let read = null;
+    try { read = await call("/local/projects/setup-file-status?" + new URLSearchParams({ file })); } catch { /* Said in each line. */ }
+    if (!box.isConnected || state?.file !== file) return;
+    live = read ? { at: read.at, stacks: new Map((read.stacks || []).map((s) => [s.stack, s])) } : { failed: true };
+    for (const line of box.querySelectorAll("[data-live]")) line.innerHTML = liveLine(line.dataset.live);
+    const soon = read?.stacks?.some(changing) || state.stacks.some((s) => s.run?.state === "running");
+    liveTimer = setTimeout(readLive, soon ? 2000 : 10000);
+  }
 
   // write sends one or more keys of a stack's entry to the setup file. A
   // choice that is refused is drawn again as the file has it when redraw
@@ -693,7 +733,8 @@ export function stacksEditor(box, hooks = {}) {
 
   return {
     async open() {
-      try { state = await call("/local/stacks"); show(); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+      try { state = await call("/local/stacks"); show(); } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+      if (hooks.live) readLive();
     },
     // review asks for the review of the file's first stack, as Review does.
     review() {

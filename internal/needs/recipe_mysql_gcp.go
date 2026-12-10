@@ -65,10 +65,14 @@ func init() {
 		},
 		primaryType: "google_sql_database_instance",
 		services:    []string{"sqladmin.googleapis.com", "secretmanager.googleapis.com", "compute.googleapis.com", "dns.googleapis.com"},
-		effects: map[string]Effect{
-			"database_version": EffectRestart,
-			"settings":         EffectRestart, // the tier and availability are inside; the plan cannot tell them from the rest
-		},
+		effects: cloudSQLEffects(map[string]Effect{
+			// Turning binary logs on or off restarts the instance
+			// (https://docs.cloud.google.com/sql/docs/mysql/instance-settings,
+			// .../backup-recovery/configure-pitr), and so does turning
+			// automated backups off (.../backup-recovery/backing-up).
+			"settings.backup_configuration.binary_log_enabled": EffectRestart,
+			"settings.backup_configuration.enabled":            EffectRestart,
+		}),
 		irreversible: []string{
 			"Storage only grows: it can be raised later, never lowered.",
 			"The name of a deleted Cloud SQL instance cannot be used again for a week.",
@@ -131,8 +135,14 @@ func init() {
 				{"gcloud", "sql", "backups", "create", "--instance", c.name, "--description", name, "--project", c.req.Target.Account, "--quiet"},
 			}
 		},
-		restore:    "A backup restores over this instance or into another: `gcloud sql backups restore BACKUP_ID --restore-instance NEW --backup-instance THIS`. Restore into a new instance, check the data, then point the stack at it with `existing:`.",
-		protection: "Cloud SQL's deletion protection, in its API and in Terraform",
+		restore: "A backup restores over this instance or into another: `gcloud sql backups restore BACKUP_ID --restore-instance NEW --backup-instance THIS`. Restore into a new instance, check the data, then point the stack at it with `existing:`.",
+		// Cloud SQL deletes an instance's backups with it unless it is set
+		// to keep them, which keeps its automated backups for their days too.
+		keepSnapshots: func(c renderContext) [][]string {
+			return [][]string{{"gcloud", "sql", "instances", "patch", c.name, "--retain-backups-on-delete", "--project", c.req.Target.Account, "--quiet"}}
+		},
+		restoreRemoved: cloudSQLRestoreRemoved,
+		protection:     "Cloud SQL's deletion protection, in its API and in Terraform",
 	})
 }
 
@@ -168,6 +178,59 @@ func renderCloudSQLName(w *hcl, c renderContext, dnsName string) {
 }
 
 // gcpDays is Cloud SQL's numbering of the days of the week.
+// cloudSQLEffects is what changing each attribute of a Cloud SQL instance
+// does, with the engine's own entries in extra. Cloud SQL applies a change
+// to a setting at once without touching connections unless its page says
+// the instance restarts
+// (https://docs.cloud.google.com/sql/docs/mysql/instance-settings,
+// https://docs.cloud.google.com/sql/docs/postgres/instance-settings), so
+// the settings it names restart and the rest are online. A setting not
+// named here falls back to settings, a restart, so an unknown one is never
+// called safe.
+func cloudSQLEffects(extra map[string]Effect) map[string]Effect {
+	effects := map[string]Effect{
+		// A new major version: .../upgrade-major-db-version-inplace.
+		"database_version": EffectRestart,
+		// Terraform's own guard against deleting the instance; Cloud SQL
+		// never sees it (registry.terraform.io/providers/hashicorp/google,
+		// google_sql_database_instance).
+		"deletion_protection": EffectOnline,
+		"settings":            EffectRestart,
+		// A new machine type or edition restarts the instance
+		// (.../instance-settings, .../editions-intro), and so does turning
+		// high availability on or off (.../configure-ha: reconfiguring the
+		// instance restarts it).
+		"settings.tier":                EffectRestart,
+		"settings.edition":             EffectRestart,
+		"settings.availability_type":   EffectRestart,
+		"settings.location_preference": EffectRestart,
+		"settings.activation_policy":   EffectRestart,
+		"settings.data_cache_config":   EffectRestart,
+		// Changing the final backup restarts the instance
+		// (.../backup-recovery/backing-up).
+		"settings.final_backup_config":      EffectRestart,
+		"settings.retain_backups_on_delete": EffectRestart,
+		"settings.database_flags":           EffectRestart, // some flags restart, and the plan does not say which
+		"settings.ip_configuration":         EffectRestart,
+		// Growing the disk causes no downtime (.../instance-settings);
+		// the rest change no running part of the server.
+		"settings.disk_size":                   EffectOnline,
+		"settings.disk_autoresize":             EffectOnline,
+		"settings.disk_autoresize_limit":       EffectOnline,
+		"settings.deletion_protection_enabled": EffectOnline,
+		"settings.maintenance_window":          EffectOnline,
+		"settings.deny_maintenance_period":     EffectOnline,
+		"settings.password_validation_policy":  EffectOnline,
+		"settings.connector_enforcement":       EffectOnline,
+		"settings.user_labels":                 EffectOnline, // .../label-instance
+		"settings.backup_configuration":        EffectOnline,
+	}
+	for k, e := range extra {
+		effects[k] = e
+	}
+	return effects
+}
+
 var gcpDays = map[string]int{"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}
 
 func renderMySQLGCP(w *hcl, c renderContext) {

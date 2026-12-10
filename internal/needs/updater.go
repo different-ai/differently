@@ -950,21 +950,43 @@ func (e *Engine) objectAt(ctx context.Context, req Request, key, gcsObject strin
 // object with the cloud's CLI, as the updater in the cluster does: no tool,
 // no lock, nothing written.
 func (e *Engine) readStateOutputs(ctx context.Context, req Request) (map[string]json.RawMessage, error) {
+	raw, err := e.readStateObject(ctx, req, "needs")
+	if err != nil {
+		return nil, err
+	}
+	var state struct {
+		Outputs json.RawMessage `json:"outputs"`
+	}
+	var values map[string]json.RawMessage
+	err = json.Unmarshal(raw, &state)
+	if err == nil && len(state.Outputs) > 0 {
+		values, err = valuesOf(state.Outputs, "the state's outputs")
+	}
+	if err != nil || len(values) == 0 {
+		return nil, fmt.Errorf("the state of the needs of stack %s on %s has no outputs: run differently apply", req.Stack, req.Target.Name)
+	}
+	return values, nil
+}
+
+// readStateObject reads one of the stack's states (part "needs" or
+// "updater") from the target's bucket with the cloud's CLI: no tool, no
+// lock, nothing written. The bytes can hold a generated password: callers
+// keep only what they need of them.
+func (e *Engine) readStateObject(ctx context.Context, req Request, part string) ([]byte, error) {
 	bucket := StateBucket(req)
-	var raw []byte
 	switch req.Target.Cloud {
 	case "aws":
-		stdout, stderr, err := e.cli(ctx, req, "aws", "s3", "cp", "s3://"+bucket+"/"+stateKey(req), "-")
+		stdout, stderr, err := e.cli(ctx, req, "aws", "s3", "cp", "s3://"+bucket+"/"+stateKeyFor(req, part), "-")
 		if err != nil {
 			return nil, awsProblem(req, string(stderr), err)
 		}
-		raw = stdout
+		return stdout, nil
 	case "gcp":
-		stdout, stderr, err := e.cli(ctx, req, "gcloud", "storage", "cat", "gs://"+bucket+"/"+gcsPrefixFor(req, "needs")+"/default.tfstate")
+		stdout, stderr, err := e.cli(ctx, req, "gcloud", "storage", "cat", "gs://"+bucket+"/"+gcsPrefixFor(req, part)+"/default.tfstate")
 		if err != nil {
 			return nil, gcpProblem(req, string(stderr), err)
 		}
-		raw = stdout
+		return stdout, nil
 	case "azure":
 		f, err := os.CreateTemp("", "differently-state-")
 		if err != nil {
@@ -973,27 +995,43 @@ func (e *Engine) readStateOutputs(ctx context.Context, req Request) (map[string]
 		f.Close()
 		defer os.Remove(f.Name())
 		if _, stderr, err := e.cli(ctx, req, "az", "storage", "blob", "download", "--account-name", bucket, "--container-name", azureStateContainer,
-			"--name", stateKey(req), "--auth-mode", "login", "--file", f.Name(), "--no-progress", "--overwrite", "--output", "none"); err != nil {
+			"--name", stateKeyFor(req, part), "--auth-mode", "login", "--file", f.Name(), "--no-progress", "--overwrite", "--output", "none"); err != nil {
 			return nil, azureProblem(req, string(stderr), err)
 		}
-		if raw, err = os.ReadFile(f.Name()); err != nil {
-			return nil, err
-		}
-	default:
-		return nil, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)
+		return os.ReadFile(f.Name())
 	}
-	var state struct {
-		Outputs json.RawMessage `json:"outputs"`
+	return nil, refuse("", "There is no state backend yet for cloud %q.", req.Target.Cloud)
+}
+
+// StateResources are the managed resources one of the stack's states
+// holds (part "needs" or "updater"), by address, read from the state
+// object with the cloud's CLI. It needs no chart and runs no tool: what
+// differently remove reads before deciding whether anything is left.
+// exists is false when the bucket or the state is not there.
+func (e *Engine) StateResources(ctx context.Context, req Request, part string) (exists bool, addresses []string, err error) {
+	if exists, err = e.objectExists(ctx, req, part); err != nil || !exists {
+		return exists, nil, err
 	}
-	var values map[string]json.RawMessage
-	err := json.Unmarshal(raw, &state)
-	if err == nil && len(state.Outputs) > 0 {
-		values, err = valuesOf(state.Outputs, "the state's outputs")
+	raw, err := e.readStateObject(ctx, req, part)
+	if err != nil {
+		return true, nil, err
 	}
-	if err != nil || len(values) == 0 {
-		return nil, fmt.Errorf("the state of the needs of stack %s on %s has no outputs: run differently apply", req.Stack, req.Target.Name)
+	if addresses, err = tfrun.StateAddresses(raw); err != nil {
+		return true, nil, fmt.Errorf("the state %s: %w", StateAddress(req, part), err)
 	}
-	return values, nil
+	return true, addresses, nil
+}
+
+// StateAddress is where one of the stack's states is, as a person finds
+// it in the cloud's console or CLI.
+func StateAddress(req Request, part string) string {
+	switch req.Target.Cloud {
+	case "gcp":
+		return "gs://" + StateBucket(req) + "/" + gcsPrefixFor(req, part) + "/default.tfstate"
+	case "azure":
+		return "https://" + StateBucket(req) + ".blob.core.windows.net/" + azureStateContainer + "/" + stateKeyFor(req, part)
+	}
+	return "s3://" + StateBucket(req) + "/" + stateKeyFor(req, part)
 }
 
 // Fingerprint is the sha256 of the files Render would write for the

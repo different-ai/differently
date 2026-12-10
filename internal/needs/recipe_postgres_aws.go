@@ -53,6 +53,11 @@ func init() {
 			{"On delete", "A final snapshot is kept, except in the evaluation profile.", "Removing a stack should not remove its data without a copy."},
 		},
 		primaryType: "aws_db_instance",
+		// https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html:
+		// a new instance class or engine version takes an outage; a new
+		// parameter group needs none, but its static parameters take
+		// effect only after a reboot. Storage, Multi-AZ, the backup days
+		// (the recipe never sets 0) and the window change with no outage.
 		effects: map[string]Effect{
 			"instance_class":          EffectRestart,
 			"engine_version":          EffectRestart,
@@ -113,8 +118,11 @@ func init() {
 				{"aws", "rds", "wait", "db-snapshot-available", "--db-snapshot-identifier", name, "--region", c.req.Target.Location},
 			}
 		},
-		restore:    "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network. Check the data, then point the stack at it with `existing:`.",
-		protection: "RDS deletion protection",
+		restore: "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network. Check the data, then point the stack at it with `existing:`.",
+		// RDS keeps a manual snapshot after the database is deleted.
+		snapshotOutlives: true,
+		restoreRemoved:   rdsRestoreRemoved(false),
+		protection:       "RDS deletion protection",
 	})
 }
 

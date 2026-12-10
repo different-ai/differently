@@ -52,3 +52,20 @@ export function nothingYet({ projects, activity, plans }) {
   if (!projects.length) return true;
   return Boolean(activity) && !plans.length && !projects.some(p => activity.get(p.id));
 }
+
+// The stacks named by setup files no project owns, counted.
+export const looseStacks = ({ setupFiles = [] }) => setupFiles.reduce((n, f) => n + (f.stacks?.length || 0), 0);
+
+// What Summary's Projects section opens on. While no project holds anything
+// (nothingYet), setup files on this machine that name applications come
+// first and a new project is offered after them; the invitation to create a
+// first project is kept for a machine with nothing at all. Otherwise the
+// projects lead.
+export function summaryLead(read) {
+  if (!nothingYet(read)) return "projects";
+  return looseStacks(read) > 0 ? "applications" : "first";
+}
+
+// changing says a stack's state is moving: a deployment in progress, or
+// replicas still becoming ready. A page that shows it reads it again sooner.
+export const changing = s => s?.deployment === "in-progress" || (s?.deployment === "deployed" && s.workloads && s.ready < s.desired);

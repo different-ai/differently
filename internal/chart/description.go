@@ -603,6 +603,15 @@ func (d *Description) Validate(chartVersion string) []string {
 				add("%s: %s", where, problem)
 				break
 			}
+			if s.Field == HasCACertificate {
+				switch {
+				case secret:
+					add("%s: hasCaCertificate is whether a need has certificate authorities, a chart value; a Secret key takes the authorities themselves with field: caCertificate", where)
+				case ok && !databaseTypes[n.Type] && n.Type != "redis":
+					add("%s: %s is %s, which has no certificate authority to trust", where, s.Need, n.Type)
+				}
+				break
+			}
 			if s.Field != "" && !needFields[s.Field] {
 				add("%s: a need does not give %s", where, s.Field)
 			}

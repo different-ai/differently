@@ -219,7 +219,7 @@ func consoleChannel(s string) bool {
 // at: the newest the range allows, from the setup file's feed or the
 // registry's tags. The cluster is not asked, so a stack installed at an
 // older version in the range is shown at the newest.
-func consoleRangeVersion(ctx context.Context, s chart.Stack) (string, error) {
+func consoleRangeVersion(ctx context.Context, name string, s chart.Stack) (string, error) {
 	r, err := chart.ParseRange(s.Version)
 	if err != nil {
 		return "", err
@@ -237,7 +237,7 @@ func consoleRangeVersion(ctx context.Context, s chart.Stack) (string, error) {
 				versions = append(versions, rel.Version)
 			}
 		}
-	} else if versions, err = registryVersions(ctx, s); err != nil {
+	} else if versions, err = registryVersions(ctx, name, s); err != nil {
 		return "", err
 	}
 	v := r.Newest(versions)

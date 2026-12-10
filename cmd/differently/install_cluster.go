@@ -116,7 +116,14 @@ func installAccountLabel(host installHost) string {
 }
 
 func gcpEnableAPI(project, identity string) []string {
-	return []string{"gcloud", "services", "enable", "container.googleapis.com", "--project=" + project, "--account=" + identity, "--quiet"}
+	return gcpEnableService("container.googleapis.com", project, identity)
+}
+
+// gcpEnableService turns on one Google API in a Google Cloud project as the
+// given gcloud account. The install wizard and the Cloud resources page
+// build their steps with it.
+func gcpEnableService(service, project, identity string) []string {
+	return []string{"gcloud", "services", "enable", service, "--project=" + project, "--account=" + identity, "--quiet"}
 }
 
 func azureRegisterProvider(subscription string) []string {

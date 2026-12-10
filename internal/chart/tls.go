@@ -101,10 +101,12 @@ func bundleSource(all *Description, s Source, secret bool) string {
 	switch {
 	case s.Need != "":
 		return "use need or needs, not both"
-	case s.Field != "caCertificate":
+	case secret && s.Field != "caCertificate":
 		return "needs gives one bundle of certificate authorities, so it takes field: caCertificate"
-	case !secret:
-		return "a certificate authority bundle is a file the chart mounts, so it belongs in a Secret's keys"
+	case !secret && s.Field == "caCertificate":
+		return "a certificate authority bundle is a file the chart mounts, so it belongs in a Secret's keys; a chart value takes field: hasCaCertificate, whether the bundle holds any"
+	case !secret && s.Field != HasCACertificate:
+		return "in a chart value, needs takes field: hasCaCertificate, whether the bundle of their authorities holds any"
 	}
 	seen := map[string]bool{}
 	for _, name := range s.Needs {
@@ -120,6 +122,32 @@ func bundleSource(all *Description, s Source, secret bool) string {
 		seen[name] = true
 	}
 	return ""
+}
+
+// HasCACertificate is the field of a chart value that says whether the
+// named needs have certificate authorities of their own: true when their
+// bundle (field caCertificate) holds any. A chart that mounts the bundle
+// only when it has something in it (OpenWork's customCa.enabled) takes it,
+// so an application with no managed database or cache is pointed at no
+// empty file.
+const HasCACertificate = "hasCaCertificate"
+
+// hasAuthorities is that value, known from the plan alone: only a need the
+// cloud runs for the stack has authorities of its own. Every managed
+// database and cache names them, or it is never handed to the application
+// (needs.Connection.CheckVerified); a container or an existing need gives
+// none, and so does one the stack does without.
+func hasAuthorities(src Source, how map[string]NeedUse) bool {
+	names := src.Needs
+	if src.Need != "" {
+		names = []string{src.Need}
+	}
+	for _, n := range names {
+		if how[n].How == Managed {
+			return true
+		}
+	}
+	return false
 }
 
 // caBundle joins certificate authorities into one PEM file, each

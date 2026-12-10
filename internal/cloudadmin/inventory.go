@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -35,11 +34,21 @@ type Coverage struct {
 	Provider string `json:"provider"`
 	Scope    string `json:"scope"`
 	Problem  string `json:"problem,omitempty"`
+	// Partial says some resources were read another way while the scope's
+	// inventory could not be read; Problem says why and what was read.
+	Partial bool `json:"partial,omitempty"`
+	// Blocker names the kind of problem, by what the cloud said, when the
+	// local console explains it or can remove it with a step:
+	// BlockerAPIDisabled or BlockerAccessDenied.
+	Blocker string `json:"blocker,omitempty"`
 }
 type Inventory struct {
 	CheckedAt time.Time  `json:"checkedAt"`
 	Resources []Resource `json:"resources"`
 	Coverage  []Coverage `json:"coverage"`
+	// GoogleAccount is the gcloud account the scan read Google Cloud
+	// projects as. Every gcloud call of the scan names it.
+	GoogleAccount string `json:"googleAccount,omitempty"`
 }
 
 type rawResource struct {
@@ -78,7 +87,7 @@ func (m *Manager) read(ctx context.Context, out any, cli string, args ...string)
 	return json.Unmarshal([]byte(s), out)
 }
 
-func (m *Manager) scopes(ctx context.Context, provider string) ([]string, error) {
+func (m *Manager) scopes(ctx context.Context, provider, googleAccount string) ([]string, error) {
 	var ids []string
 	if provider == "Azure" {
 		err := m.read(ctx, &ids, "az", "account", "list", "--query", "[?state=='Enabled'].id", "-o", "json", "--only-show-errors")
@@ -88,7 +97,7 @@ func (m *Manager) scopes(ctx context.Context, provider string) ([]string, error)
 		return m.awsAccountScope(ctx)
 	}
 	var projects []struct{ ProjectID string }
-	err := m.read(ctx, &projects, "gcloud", "projects", "list", "--filter=lifecycleState:ACTIVE", "--format=json(projectId)", "--quiet")
+	err := m.read(ctx, &projects, "gcloud", gcloudArgs(googleAccount, "projects", "list", "--filter=lifecycleState:ACTIVE", "--format=json(projectId)", "--quiet")...)
 	for _, p := range projects {
 		ids = append(ids, p.ProjectID)
 	}
@@ -102,15 +111,19 @@ func (m *Manager) Scan(ctx context.Context) Inventory {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
+	// The Google Cloud account is read once, before any project, and named
+	// on every gcloud call after it.
+	googleAccount := m.googleAccount(ctx)
+	out.GoogleAccount = googleAccount
 	for _, provider := range []string{"Azure", "AWS", "GCP"} {
-		ids, err := m.scopes(ctx, provider)
+		ids, err := m.scopes(ctx, provider, googleAccount)
 		if err != nil || len(ids) == 0 {
-			problem := "No accessible scopes returned."
+			problem := noScopes(provider, googleAccount)
 			if err != nil {
 				problem = map[string]string{"Azure": "Could not list subscriptions. Check az login.", "AWS": "Could not read the AWS account. Check aws configure or aws sso login.", "GCP": "Could not list projects. Check gcloud auth login and project access."}[provider]
 			}
 			mu.Lock()
-			out.Coverage = append(out.Coverage, Coverage{provider, "", problem})
+			out.Coverage = append(out.Coverage, Coverage{Provider: provider, Problem: problem})
 			mu.Unlock()
 			continue
 		}
@@ -128,11 +141,15 @@ func (m *Manager) Scan(ctx context.Context) Inventory {
 				case "AWS":
 					items, err = m.awsResources(ctx, id)
 				default:
-					items, err = m.googleResources(ctx, id)
+					items, err = m.googleResources(ctx, id, googleAccount)
 				}
 				c := Coverage{Provider: provider, Scope: id}
 				if err != nil {
 					c.Problem = err.Error()
+					var problem *scopeProblem
+					if errors.As(err, &problem) {
+						c.Partial, c.Blocker = problem.partial, problem.blocker
+					}
 				}
 				mu.Lock()
 				out.Resources = append(out.Resources, items...)
@@ -269,33 +286,21 @@ func (m *Manager) azureResources(ctx context.Context, sub string) ([]Resource, e
 	return out, nil
 }
 
-func (m *Manager) googleResources(ctx context.Context, project string) ([]Resource, error) {
-	if !projectID.MatchString(project) {
-		return nil, fmt.Errorf("Invalid project ID.")
-	}
-	var assets []struct {
-		Name, DisplayName, AssetType, Location, State string
-		Labels                                        map[string]string
-	}
-	err := m.read(ctx, &assets, "gcloud", "asset", "search-all-resources", "--scope=projects/"+project, "--project="+project,
-		"--query=labels.managed-by:differently OR labels.differently-installation:* OR labels.dly-installation:* OR name:differently* OR name:dly* OR displayName:differently* OR displayName:dly*",
-		"--read-mask=name,displayName,assetType,location,labels,state", "--format=json", "--quiet")
-	if err != nil {
-		return nil, fmt.Errorf("Could not read Cloud Asset Inventory. Check that the API is enabled and this account can search the project.")
-	}
-	var out []Resource
-	for _, a := range assets {
-		name := path.Base(a.Name)
-		e, i := ownership(rawResource{Name: name, Tags: a.Labels})
-		if e == "" && named(a.DisplayName) {
-			e = nameEvidence
+// noScopes says why a signed-in cloud returned nothing to scan, and the
+// role that lets the account see a project or subscription.
+func noScopes(provider, googleAccount string) string {
+	switch provider {
+	case "GCP":
+		who, member := "This account", "user:ACCOUNT"
+		if googleAccount != "" {
+			who, member = googleAccount, "user:"+googleAccount
+			if strings.HasSuffix(googleAccount, ".gserviceaccount.com") {
+				member = "serviceAccount:" + googleAccount
+			}
 		}
-		if a.DisplayName != "" {
-			name = a.DisplayName
-		}
-		if e != "" && a.Name != "" {
-			out = append(out, Resource{ResourceSpec: ResourceSpec{"GCP", project, a.Name, a.AssetType, a.Location, i, a.State}, Name: name, Evidence: e})
-		}
+		return fmt.Sprintf("%s can see no project: listing one needs resourcemanager.projects.get on it, which roles/browser gives. A project's owner runs gcloud projects add-iam-policy-binding PROJECT --member=%s --role=roles/browser. Searching its resources then needs roles/cloudasset.viewer there too.", who, member)
+	case "Azure":
+		return "This account can see no enabled subscription. A subscription's owner gives it the Reader role there (az role assignment create --role Reader --scope /subscriptions/ID --assignee ACCOUNT), or sign in with az login to an account that has one."
 	}
-	return out, nil
+	return "No account was returned to scan."
 }
