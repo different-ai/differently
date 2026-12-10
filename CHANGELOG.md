@@ -51,6 +51,52 @@ All notable changes are recorded here. The format follows
   The first apply on GKE on 2026-12-10 ran 13.6 minutes and ended with
   "the load balancer has no address yet; run diff again in a minute".
 
+- **Every update report says why a newer version waits, and what to do.**
+  `differently update`, `--check`, `--due` (and the updater's job log),
+  `differently status` and the console's Updates section give each newer
+  version that waits for a person its reason and the steps and command
+  that move it on, in the same words, from the stack's update record.
+  `status` now reads that record on a cluster too. `differently update -o
+  json` and `differently status -o json` give the same under `waiting`
+  (`reason`, `why`, `do`, `command`), so an agent can act on it.
+  - A version whose `stack.yaml` changed the settings the stack gives says
+    what it dropped, what it asks for now and the setup file's change, read
+    by comparing the installed version's description with the new one.
+    OpenWork 0.18.79 traded its mail part's `mailHost`, `mailPort`,
+    `mailUser`, `mailSecure` and `SMTP_PASS` for one key, `EMAIL_URL`, and
+    the updater said only "the chart asks for no such input".
+  - A version that needs downtime says "0.18.79 is ready and needs your OK
+    because it stops the application for its migration (rolling: false)",
+    with `differently update --accept-downtime openwork`.
+  - `differently update --accept-downtime --in-window STACK` accepts that
+    downtime ahead of time: nothing changes now, and the updater takes that
+    version inside the window only while the version, its chart's sha256
+    in the signed feed and every reason still match. Anything else waits
+    for a person again: the updater withdraws an acceptance that no longer
+    matches and says what changed, and `status` and the console never say
+    it is taken. The acceptance is written spent before the update that
+    uses it starts.
+  - `differently update` takes the stack's name as an argument, as
+    `status` does; `--stack` still works.
+  - When the installed version refuses an entry written for a newer one,
+    `diff` and `apply` say that `differently update STACK` crosses to it.
+  - `status` and a person's `update` say when the updater in the cluster
+    reads an older copy of the setup file than the file, and that `apply`
+    refreshes it: apply records a digest of the copy on the updater.
+  - An update says that the chart's sha256 matched the signed feed.
+  - A refused feed says why and what to do: a key the stack does not trust
+    (the author may have rotated), a signature that no longer matches, an
+    older copy, an expired feed. A tampered chart and a chart that fails
+    the contract name the author as the one to tell, and list each item.
+    A range that leaves out the installed version, and an installed version
+    taken out of the feed, are named.
+  - `update -o json` gives `ok`, `reasons` and `next` on each element.
+  - `diff` no longer offers a version an update failed on as what
+    `differently update` takes: it says the version is held and that
+    `--retry` tries it again. The console says a window that is open now,
+    and until when, instead of when it next opens.
+  Found on GKE on 2026-12-10, and in a kind run of each update pattern
+  ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
 - **A trial comes down in two reviewed steps.** `differently remove STACK`
   takes a stack away: a snapshot of each managed database whose cloud
   keeps one past the database (on Cloud SQL after setting the instance to
@@ -117,6 +163,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **An update no longer restarts services Helm just replaced.** After a
+  Secret change, apply and update restarted every workload so it read the
+  new Secret, even one the upgrade had just rolled: a second outage of a
+  few seconds on an update that changed the version. A workload whose pod
+  template the upgrade changed is no longer restarted
+  ([deploy](docs/stacks/deploy.md)).
 - **A key the chart no longer reads leaves the stack's Secret.** After
   OpenWork 0.18.79 moved its mail settings to `EMAIL_URL`, `SMTP_HOST`,
   `SMTP_PASS`, `SMTP_PORT`, `SMTP_SECURE` and `SMTP_USER` stayed in the
@@ -130,7 +182,32 @@ All notable changes are recorded here. The format follows
   generated is kept and named once, and a key in neither record is left. A
   Secret from before the record keeps every key, and the first apply says
   which ones the description does not read and how to take them out.
-  Container services take no key away yet.
+
+- **On Amazon ECS, Cloud Run and Azure Container Apps a key the chart no
+  longer reads goes too, after the rollout.** Each keeps the record of
+  written keys where it keeps the record of generated ones: the stack's
+  Secrets Manager secret on ECS, the release record on Cloud Run and
+  Container Apps. `apply` takes a stale key away once every service runs
+  on its new revision, and `differently update` once the new version
+  stayed healthy. ECS writes a new version of the stack's secret without
+  the key, Container Apps deletes the key's Key Vault secret (the vault
+  keeps it 7 days, and a later version that writes the key again recovers
+  it first), and Cloud Run destroys the key's Secret Manager secret, for
+  good (an apply that targets only that key's secret). Before taking a key
+  away, Differently reads the record again and takes only a key it still
+  names as written and not generated, and only while the services run
+  what that apply rolled out: after another apply or a rollback it leaves
+  the key and the next `apply` decides. A key in no record stays, and so
+  does every key of a Secret the description no longer has. On Cloud Run
+  this also ends a worse loss: the configuration destroyed a key's secret,
+  every version with it, as soon as no container read the key, in the
+  first step of the rollout, before the services had moved, for a
+  generated key as well, and for every key of a Secret the description
+  dropped. A key's secret now stays until Differently takes it away, and a
+  generated key's stays for good. On ECS a change to the records alone no
+  longer restarts the services, and a Secret the description drops keeps
+  its keys in the stack's secret. On Container Apps writing a key again
+  waits briefly when Key Vault is still recovering its deleted secret.
 
 - **A stack applies into a namespace someone else made, with a role that
   covers only that namespace.** Someone given the `edit` or `admin` role in

@@ -30,8 +30,10 @@ type consoleStackUpdates struct {
 	Zone    string   `json:"timeZone"`
 	// Window is the window in words.
 	Window string `json:"window"`
-	// Next is when the window next opens.
-	Next string `json:"next,omitempty"`
+	// Next is when the window next opens; OpenUntil, when it is open now,
+	// is when it closes.
+	Next      string `json:"next,omitempty"`
+	OpenUntil string `json:"openUntil,omitempty"`
 	// Feed is the signed feed the stack would trust, "" when there is none.
 	Feed string `json:"feed,omitempty"`
 	// Pinned says the setup file names the keys, not the chart.
@@ -47,6 +49,68 @@ type consoleStackUpdates struct {
 	// cluster there, in diff's words.
 	Service    string `json:"service,omitempty"`
 	ClusterOff string `json:"clusterOff,omitempty"`
+	// Waiting are the newer versions the last update or check left for a
+	// person, from the stack's update record, as differently status and
+	// differently update -o json give them: why, and what to do. Checked
+	// says when that check ran, Last what the last update did, and
+	// Accepted downtime a person accepted for the updater. All are empty
+	// when the record cannot be reached, as before the first deployment.
+	Waiting  []updateHold `json:"waiting,omitempty"`
+	Checked  string       `json:"checked,omitempty"`
+	Last     string       `json:"last,omitempty"`
+	Accepted string       `json:"accepted,omitempty"`
+}
+
+// stackUpdateReader is an engine that can read a stack's update record
+// where the stack runs: nil, nil when it has none or cannot be reached.
+type stackUpdateReader interface {
+	updateRecord(ctx context.Context, m *manifest.Manifest, e consoleStackEntry, choice *platform.Choice) (*updateStore, error)
+}
+
+// updateRecord reads the record differently update and the updater keep,
+// where the stack's platform keeps it.
+func (c *chartStackEngine) updateRecord(ctx context.Context, m *manifest.Manifest, e consoleStackEntry, choice *platform.Choice) (*updateStore, error) {
+	if m == nil || choice == nil || practiceRun != nil {
+		return nil, nil
+	}
+	p, err := stackPlatformFor(*choice)
+	if err != nil {
+		return nil, err
+	}
+	at, err := p.Locate(ctx, m, e.Name, m.Stacks[e.Name])
+	if err != nil {
+		return nil, err
+	}
+	rec, err := updateRecordAt(m, at)
+	if err != nil {
+		return nil, err
+	}
+	return rec.read(ctx)
+}
+
+// withRecord adds what the stack's update record says waits for a person.
+func (u *consoleStackUpdates) withRecord(st *updateStore, now time.Time) {
+	if st == nil {
+		return
+	}
+	// A version whose downtime a person accepted for the updater is said
+	// once, as accepted, and not asked again: only while the acceptance
+	// is for its chart and every reason it waits for.
+	a := st.DowntimeAccepted
+	for _, h := range st.Waiting {
+		if !a.coversHold(h) {
+			u.Waiting = append(u.Waiting, h)
+		}
+	}
+	if st.Checked != nil && len(u.Waiting) > 0 {
+		u.Checked = sinceWords(now, *st.Checked)
+	}
+	if st.Last != nil {
+		u.Last = sentence(st.Last.line())
+	}
+	if a.stands(st.Waiting) {
+		u.Accepted = a.words()
+	}
 }
 
 // ciKeepsUpdatesOff is why a stack deployed from its repository cannot
@@ -126,7 +190,14 @@ func consoleUpdatesOf(e consoleStackEntry, chartFeed, at string) consoleStackUpd
 	}
 	out.Start = fmt.Sprintf("%02d:%02d", win.Hour, win.Minute)
 	out.Hours, out.Zone, out.Window = win.Hours, win.Location.String(), win.String()
-	out.Next = win.Next(time.Now()).Format("Mon 2 Jan 15:04 MST")
+	now := timeNow()
+	out.Next = win.Next(now).Format("Mon 2 Jan 15:04 MST")
+	if open, until := win.Open(now); open {
+		out.OpenUntil = until.Format("15:04 MST")
+		if until.In(win.Location).YearDay() != now.In(win.Location).YearDay() {
+			out.OpenUntil = until.Format("Mon 2 Jan 15:04 MST")
+		}
+	}
 	return out
 }
 
@@ -245,4 +316,29 @@ func consoleRangeVersion(ctx context.Context, name string, s chart.Stack) (strin
 		return "", fmt.Errorf("no published version of %s is in the range %s", s.Release, r)
 	}
 	return v, nil
+}
+
+// updateRecord makes up what an updater would have left for a person, for
+// a ranged stack with updates.auto: the next version, waiting for an OK to
+// stop the application for its migration. Nothing reads a cluster; the
+// page says the data is made up.
+func (s *sampleStackEngine) updateRecord(_ context.Context, _ *manifest.Manifest, e consoleStackEntry, _ *platform.Choice) (*updateStore, error) {
+	if !chart.IsRange(e.Version) || e.Stack.Updates == nil || !e.Stack.Updates.Auto {
+		return nil, nil
+	}
+	s.mu.Lock()
+	was, ok := s.applied[e.Name]
+	s.mu.Unlock()
+	base := strings.TrimLeft(e.Version, "^~>=v ")
+	if ok {
+		base = was.version
+	}
+	next := nextPatch(base)
+	if next == "" {
+		return nil, nil
+	}
+	checked := time.Now().Add(-2 * time.Hour)
+	h := downtimeHold(holdWordsOf(e.Name, e.Stack, time.Now()), candidate{version: next}, []downtimeReason{{Kind: downtimeMigration,
+		Why: fmt.Sprintf("the chart says its migration is not rolling (update.migration.rolling: false): %s's code does not work on the schema %s migrates to, so the application is down from the migration until %s is ready", base, next, next)}})
+	return &updateStore{Checked: &checked, Next: next, Waiting: []updateHold{h}}, nil
 }

@@ -119,17 +119,17 @@ func Verify(envelope []byte, t Trust) (*Feed, error) {
 		return nil, err
 	}
 	if trimSlash(f.Chart) != trimSlash(t.Chart) {
-		return nil, fmt.Errorf("the feed is for %s, and this stack installs %s", f.Chart, t.Chart)
+		return nil, fmt.Errorf("%w: it is for %s, and this stack installs %s", ErrOtherChart, f.Chart, t.Chart)
 	}
 	now := t.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
 	if f.Expires.IsZero() || !now.Before(f.Expires) {
-		return nil, fmt.Errorf("the feed expired at %s: its author signs it again to keep it current", f.Expires.UTC().Format(time.RFC3339))
+		return nil, fmt.Errorf("%w at %s: its author signs it again to keep it current", ErrExpired, f.Expires.UTC().Format(time.RFC3339))
 	}
 	if f.Sequence < t.Sequence {
-		return nil, fmt.Errorf("the feed is number %d and this stack already accepted number %d: an older feed is never taken, so a stack cannot be held back on an old version", f.Sequence, t.Sequence)
+		return nil, fmt.Errorf("%w: it is number %d and this stack already accepted number %d: an older feed is never taken, so a stack cannot be held back on an old version", ErrOlder, f.Sequence, t.Sequence)
 	}
 	return &f, nil
 }
@@ -155,9 +155,26 @@ func Bucket(seed, version string) int {
 	return int(binary.BigEndian.Uint16(sum[:2]) % 100)
 }
 
-// Candidates are the releases the stack may move to, newest first, and a
-// line for each newer release it may not, with the reason.
-func (f *Feed) Candidates(w Want) (take []Release, skipped []string) {
+// Why a newer release is not a candidate.
+const (
+	SkipYanked  = "yanked"
+	SkipRange   = "range"
+	SkipHeld    = "held"
+	SkipRollout = "rollout"
+)
+
+// Skip is a newer release a stack may not move to, and why.
+type Skip struct {
+	Version string
+	// Reason is one of the Skip constants.
+	Reason string
+	// Text is the reason as a line: "2.0.0: outside the range ^1.4.0".
+	Text string
+}
+
+// Candidates are the releases the stack may move to, newest first, and
+// each newer release it may not, with the reason.
+func (f *Feed) Candidates(w Want) (take []Release, skipped []Skip) {
 	channel := w.Channel
 	if channel == "" {
 		channel = Stable
@@ -179,13 +196,13 @@ func (f *Feed) Candidates(w Want) (take []Release, skipped []string) {
 		case c != Stable && c != channel:
 			continue
 		case r.Yanked:
-			skipped = append(skipped, v+": yanked by its author")
+			skipped = append(skipped, Skip{v, SkipYanked, v + ": yanked by its author"})
 		case w.Range != nil && !w.Range.Contains(v):
-			skipped = append(skipped, fmt.Sprintf("%s: outside the range %s", v, w.Range))
+			skipped = append(skipped, Skip{v, SkipRange, fmt.Sprintf("%s: outside the range %s", v, w.Range)})
 		case w.Held[v]:
-			skipped = append(skipped, v+": held, an earlier update to it failed")
+			skipped = append(skipped, Skip{v, SkipHeld, v + ": held, an earlier update to it failed"})
 		case Bucket(w.Seed, v) >= r.RolloutOf():
-			skipped = append(skipped, fmt.Sprintf("%s: rolling out to %d%% of installations, and not yet to this one", v, r.RolloutOf()))
+			skipped = append(skipped, Skip{v, SkipRollout, fmt.Sprintf("%s: rolling out to %d%% of installations, and not yet to this one", v, r.RolloutOf())})
 		default:
 			take = append(take, r)
 		}

@@ -71,6 +71,12 @@ type stackWork struct {
 	// once the new version stayed healthy (removeStaleKeys).
 	stale     []stackSecret
 	holdStale bool
+	// staleAt is, on a container service, what the platform said of the
+	// rollout when Apply left stale keys: removeStaleKeys takes none away
+	// once another apply or a rollback changed it. cloudRun is what the
+	// last Apply on Cloud Run rolled out, which its removeStaleKeys needs.
+	staleAt  string
+	cloudRun *cloudRunRollout
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
 	// sandboxes is the stack's sandboxes needs, nil when it has none and
@@ -472,16 +478,16 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 		if description != "" {
 			again += " --description " + description
 		}
-		lines := []string{fmt.Sprintf("the chart %s %s does not meet the chart contract (%s):", report.Chart, report.Version, again)}
+		e := &errChartContract{chart: report.Chart, version: report.Version, check: again}
 		for _, it := range report.Items {
 			for _, p := range it.Problems {
-				lines = append(lines, fmt.Sprintf("%d. %s: %s", it.Number, it.Title, p))
+				e.items = append(e.items, fmt.Sprintf("%d. %s: %s", it.Number, it.Title, p))
 			}
 			if it.Status == chart.NotChecked {
-				lines = append(lines, fmt.Sprintf("%d. %s: not checked, %s", it.Number, it.Title, it.Summary))
+				e.items = append(e.items, fmt.Sprintf("%d. %s: not checked, %s", it.Number, it.Title, it.Summary))
 			}
 		}
-		return nil, errors.New(strings.Join(lines, "\n"))
+		return nil, e
 	}
 	b, err := os.ReadFile(report.Description)
 	if err != nil {
@@ -508,9 +514,50 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	w.dep = d.Plan(name, s, on)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
-		return nil, errors.New(strings.Join(problems, "\n"))
+		e := &errPlanProblems{problems: problems, desc: d, version: w.chartVersion}
+		if pin == nil && keptInstalled(w.versionLine) {
+			// diff and apply keep the installed version, and the entry may
+			// be written for the newer one the range allows: only an
+			// update crosses to it.
+			e.hint = []string{w.versionLine,
+				fmt.Sprintf("These are the installed %s's problems with the entry: diff and apply keep the installed version while it is in the range, so an unrelated change never brings a new one. If the entry is written for a newer version, differently update %s installs it, and differently update --check %s says first whether that version takes the entry", w.chartVersion, name, name)}
+		}
+		return nil, e
 	}
 	return w, nil
+}
+
+// keptInstalled says whether resolveStackRange kept the installed version
+// while the range allows a newer one, from the line it wrote.
+func keptInstalled(versionLine string) bool {
+	return strings.Contains(versionLine, " (installed); ") && strings.Contains(versionLine, " is the newest it allows, from ")
+}
+
+// errChartContract is a chart version that does not meet the chart
+// contract: no entry can deploy it, so its author must change it.
+type errChartContract struct {
+	chart, version, check string
+	items                 []string
+}
+
+func (e *errChartContract) Error() string {
+	return strings.Join(append([]string{fmt.Sprintf("the chart %s %s does not meet the chart contract (%s):", e.chart, e.version, e.check)}, e.items...), "\n")
+}
+
+// errPlanProblems is a chart version the stack's entry cannot deploy as
+// written: the planner's problems, one per line, and the description that
+// gave them, so an update can say how the entry must change.
+type errPlanProblems struct {
+	problems []string
+	desc     *chart.Description
+	version  string
+	// hint is what diff and apply add when the version planned is the
+	// installed one and the range allows a newer.
+	hint []string
+}
+
+func (e *errPlanProblems) Error() string {
+	return strings.Join(append(e.problems[:len(e.problems):len(e.problems)], e.hint...), "\n")
 }
 
 // Diff is what readStack does on a cluster once it has the chart: the way
@@ -1191,10 +1238,11 @@ func readSecret(ctx context.Context, kube, namespace, name string) (map[string][
 // chart version adds.
 const madeAnnotation = "differently.dev/generated-keys"
 
-// writtenAnnotation is the record, on each of a stack's Secrets on a
-// cluster, of the keys Differently wrote there from the description
-// (chart.Written): the keys it takes away once a later description no
-// longer reads them. A key in neither record is someone else's and stays.
+// writtenAnnotation is the record, on each of a stack's Secrets, of the
+// keys Differently wrote there from the description (chart.Written): the
+// keys it takes away once a later description no longer reads them. A key
+// in neither record is someone else's and stays. A container service
+// keeps it where it keeps madeAnnotation.
 const writtenAnnotation = "differently.dev/written-keys"
 
 // madeKeys reads the record of generated keys from a Secret's annotations.
@@ -1463,8 +1511,7 @@ type stackSecret struct {
 	keyIDs string
 	// written is the record of the keys written from the description
 	// (writtenAnnotation), with stale ones until they are taken away;
-	// stale are those the description no longer reads. Only the cluster
-	// keeps the record so far (keepsWritten).
+	// stale are those the description no longer reads (keysWritten).
 	written []string
 	stale   []string
 	// write says the platform must write it: a value, the record or the
@@ -1591,17 +1638,9 @@ func (w *stackWork) applySecrets(ctx context.Context, r stackReader, afterNeeds 
 		out := stackSecret{name: secret.Name, data: data, differs: differs, created: have == nil, made: chart.Made(secret.Keys, data)}
 		recorded := !slices.Equal(out.made, madeKeys(notes))
 		if w.keepsWritten() {
-			var kept []string
-			out.stale, kept = chart.Stale(secret.Keys, data, writtenKeys(notes), madeKeys(notes))
-			out.written = slices.Compact(slices.Sorted(slices.Values(append(chart.Written(secret.Keys, data), out.stale...))))
-			_, has := notes[writtenAnnotation]
-			if !has && have != nil {
-				w.sayUnread(secret, have, notes, say)
-			}
-			recorded = recorded || !has || !slices.Equal(out.written, writtenKeys(notes))
-			if len(kept) > 0 {
-				say("Keeping %s in Secret %s: generated here, and Differently never takes away a generated value, though the description no longer reads it", strings.Join(kept, ", "), secret.Name)
-			}
+			var changed bool
+			out.written, out.stale, changed = w.keysWritten(secret, data, have, notes, say)
+			recorded = recorded || changed
 		}
 		if i == 0 && w.sandboxes != nil {
 			if len(keyIDs) > 0 {
@@ -1655,6 +1694,15 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 		args = append(args, "--description", chartSourceDescription+w.stack.Release)
 	}
 	args = append(args, "--wait", "--timeout", "15m")
+	// The pod templates as they are before the upgrade, after the Secrets
+	// were written: a workload the upgrade rolls starts pods that read the
+	// new Secret, and needs no restart after it.
+	var before map[string]string
+	if w.installed != "" && len(changed) > 0 {
+		if services, err := releaseServices(ctx, w.kube, p.Namespace, w.name); err == nil {
+			before = podTemplates(ctx, w.kube, p.Namespace, services)
+		}
+	}
 	switch w.installed {
 	case "":
 		say("Installing %s %s with Helm; the migration runs first", w.name, w.chartVersion)
@@ -1693,6 +1741,23 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 		}
 		if len(services) == 0 {
 			say("The Secret changed and the release has no Deployment, StatefulSet or DaemonSet to restart")
+			return nil
+		}
+		after := podTemplates(ctx, w.kube, p.Namespace, services)
+		var rolled []string
+		services = slices.DeleteFunc(services, func(service string) bool {
+			// Unread or unchanged, it restarts: a pod that kept the old
+			// Secret is worse than a restart.
+			if b, a := before[service], after[service]; b != "" && a != "" && b != a {
+				rolled = append(rolled, service)
+				return true
+			}
+			return false
+		})
+		if len(rolled) > 0 {
+			say("%s started new pods in the update, after the Secret was written, so they read it and are not restarted again", strings.Join(rolled, ", "))
+		}
+		if len(services) == 0 {
 			return nil
 		}
 		say("Restarting %s so they read the new Secret", strings.Join(services, ", "))
@@ -1810,6 +1875,40 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 		return chart.Connection{}, fmt.Errorf("needs.%s.existing (%s): %w", n.Name, n.Existing, err)
 	}
 	return c, nil
+}
+
+// podTemplates is each workload's pod template, as JSON, for one that
+// replaces every pod when it changes: a Deployment, or a StatefulSet or
+// DaemonSet that rolls (not OnDelete, no partition). A workload that
+// cannot be read, or does not roll by itself, is left out.
+func podTemplates(ctx context.Context, kube, namespace string, services []string) map[string]string {
+	out := map[string]string{}
+	for _, service := range services {
+		b, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", service, "-o", "json")
+		if err != nil {
+			continue
+		}
+		var obj struct {
+			Kind string `json:"kind"`
+			Spec struct {
+				Template       json.RawMessage `json:"template"`
+				UpdateStrategy struct {
+					Type          string `json:"type"`
+					RollingUpdate struct {
+						Partition int `json:"partition"`
+					} `json:"rollingUpdate"`
+				} `json:"updateStrategy"`
+			} `json:"spec"`
+		}
+		if json.Unmarshal([]byte(b), &obj) != nil || len(obj.Spec.Template) == 0 {
+			continue
+		}
+		if u := obj.Spec.UpdateStrategy; obj.Kind != "Deployment" && (u.Type == "OnDelete" || u.RollingUpdate.Partition > 0) {
+			continue
+		}
+		out[service] = string(obj.Spec.Template)
+	}
+	return out
 }
 
 // releaseServices names the workloads of a release, as kubectl takes them

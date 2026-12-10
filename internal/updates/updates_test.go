@@ -112,8 +112,8 @@ func TestVerify(t *testing.T) {
 		env  []byte
 		want string
 	}{
-		"untrusted key": {signed(t, testFeed(), otherPriv), "no trusted key signed"},
-		"tampered":      {tampered(signed(t, testFeed(), priv)), "no trusted key signed"},
+		"untrusted key": {signed(t, testFeed(), otherPriv), "no trusted key signed the feed: it is signed by " + KeyID(other) + ", and this stack trusts " + KeyID(pub) + ": the author may have rotated keys"},
+		"tampered":      {tampered(signed(t, testFeed(), priv)), "the signature of " + KeyID(pub) + ", a key this stack trusts, does not match the feed: the feed was changed after it was signed"},
 		"expired":       {signed(t, expired, priv), "expired"},
 		"older":         {signed(t, older, priv), "already accepted number 5"},
 		"another chart": {signed(t, elsewhere, priv), "this stack installs"},
@@ -122,6 +122,18 @@ func TestVerify(t *testing.T) {
 	} {
 		if _, err := Verify(c.env, trust); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+	// Each refusal is told apart, so a person is told what to do.
+	for env, want := range map[string]error{
+		string(signed(t, testFeed(), otherPriv)):      ErrUntrustedKey,
+		string(tampered(signed(t, testFeed(), priv))): ErrBadSignature,
+		string(signed(t, expired, priv)):              ErrExpired,
+		string(signed(t, older, priv)):                ErrOlder,
+		string(signed(t, elsewhere, priv)):            ErrOtherChart,
+	} {
+		if _, err := Verify([]byte(env), trust); !errors.Is(err, want) {
+			t.Errorf("got %v, want %v", err, want)
 		}
 	}
 	if _, err := Verify(signed(t, testFeed(), priv), Trust{Chart: chartRef, Now: now}); err == nil {
@@ -136,10 +148,12 @@ func TestCandidates(t *testing.T) {
 	if got := versionsOf(take); !slices.Equal(got, []string{"1.5.0"}) {
 		t.Fatalf("stable in ^1.4.0: %v (skipped %v)", got, skipped)
 	}
-	if !slices.ContainsFunc(skipped, func(s string) bool { return strings.HasPrefix(s, "2.0.0: outside the range") }) {
+	if !slices.ContainsFunc(skipped, func(s Skip) bool {
+		return s.Reason == SkipRange && strings.HasPrefix(s.Text, "2.0.0: outside the range")
+	}) {
 		t.Errorf("2.0.0 should be named as outside the range: %v", skipped)
 	}
-	if !slices.Contains(skipped, "1.4.3: yanked by its author") {
+	if !slices.Contains(skipped, Skip{"1.4.3", SkipYanked, "1.4.3: yanked by its author"}) {
 		t.Errorf("1.4.3 is newer than 1.4.2 and yanked, and should be named: %v", skipped)
 	}
 

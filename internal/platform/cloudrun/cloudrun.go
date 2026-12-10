@@ -22,6 +22,9 @@
 //     that Cloud Scheduler starts.
 //   - Each key of each Secret is a Secret Manager secret, created here with
 //     no version; its values are written apart, never through Terraform.
+//     The configuration keeps the secret of a key no container reads only
+//     while Settings.Keep names it, and destroys any other: for good,
+//     since Secret Manager keeps no deleted secret, every version gone.
 //   - An image on a registry Cloud Run cannot pull from goes through an
 //     Artifact Registry remote repository in front of that registry.
 //   - A claim one pod writes is a Filestore share over NFS, backed up daily;
@@ -34,6 +37,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"regexp"
@@ -89,6 +93,13 @@ type Settings struct {
 	// read, by its ID. A secret with none reads "latest", which only a
 	// preview made before anything was written does.
 	SecretVersions map[string]string
+	// Keep are keys of Secrets, by the Secret's name, whose secrets stay
+	// whether a container reads them or not: every key whose secret
+	// Differently made, of a Secret the description has or no longer
+	// has, until it takes one away. Without them the configuration would
+	// destroy a key's secret for good, every version with it, as soon as
+	// no container named it, before the services move.
+	Keep map[string][]string
 	// Images are the reference each image of the chart is deployed as,
 	// name@sha256:…, by the reference the chart renders. Cloud Run runs an
 	// image by its digest only: one missing here is refused.
@@ -176,6 +187,9 @@ type Secret struct {
 	Secret, Key string
 	// Registry is the registry whose password it holds instead.
 	Registry string
+	// Kept says only Settings.Keep names it: no container reads it, so
+	// nothing writes it, and the configuration only keeps it.
+	Kept bool
 }
 
 // Volume is where one claim's files are.
@@ -301,6 +315,11 @@ func Translate(p *chart.Portable, s Settings) (*Recipe, error) {
 	t.jobs()
 	t.hosts()
 	t.collect()
+	for _, name := range slices.Sorted(maps.Keys(s.Keep)) {
+		for _, key := range slices.Sorted(slices.Values(s.Keep[name])) {
+			t.keep(name, key)
+		}
+	}
 	t.r.Main = []byte(t.render())
 	if len(t.problems) > 0 {
 		return nil, errors.New(strings.Join(append([]string{"the chart cannot run on Cloud Run as rendered:"}, t.problems...), "\n"))
@@ -659,13 +678,30 @@ func (t *translation) image(rendered string) string {
 
 // secret is the ID of the secret that holds one key of one Secret.
 func (t *translation) secret(name, key string) string {
+	return t.addSecret(name, key, false)
+}
+
+// keep is a key's secret that Settings.Keep names: kept in the
+// configuration, read by no container unless one names it too.
+func (t *translation) keep(name, key string) {
+	t.addSecret(name, key, true)
+}
+
+func (t *translation) addSecret(name, key string, kept bool) string {
 	k := [2]string{name, key}
 	if id, ok := t.secretIDs[k]; ok {
+		if !kept {
+			for i := range t.r.Secrets {
+				if t.r.Secrets[i].ID == id {
+					t.r.Secrets[i].Kept = false
+				}
+			}
+		}
 		return id
 	}
 	id := SecretID(t.s.Stack, name, key)
 	t.secretIDs[k] = id
-	t.r.Secrets = append(t.r.Secrets, Secret{ID: id, Secret: name, Key: key})
+	t.r.Secrets = append(t.r.Secrets, Secret{ID: id, Secret: name, Key: key, Kept: kept})
 	t.apis["secretmanager.googleapis.com"] = true
 	return id
 }
