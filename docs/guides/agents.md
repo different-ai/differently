@@ -199,6 +199,9 @@ commands that take it are in `next`; the stack stays `ok` while the version
 it runs is healthy. `doctor` lists the setup file's sign-ins in `signIns`,
 and each one that fails is a `sign-in-failed` reason, with the commands
 that fix it in `next` when the caller runs them, not a cluster admin.
+When no server answers on this machine, `next` holds
+`differently-server --dev`. That command keeps running, so start it in the
+background. It opens no window.
 `differently version -o json` gives the CLI's version and commit. A
 command in `next` that costs money, such as `differently cloud apply --yes`,
 still needs the person's yes first. In a checkout of the repository,

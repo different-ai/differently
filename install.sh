@@ -173,7 +173,7 @@ main() {
   # by hand, and releases up to v0.1.0-alpha.5 have no "run" at all.
   if "$dir/differently" console --help 2>/dev/null | grep -q DIFFERENTLY_NO_LOCAL_SERVER; then
     say "  differently run -- echo hello    # runs echo in a new sandbox, on a local server it starts for the command"
-    say "  differently console              # opens the local console and keeps a local server running while it is open"
+    say "  differently-server --dev         # keeps a local server running for the other commands, until you stop it"
     say "The local server runs in dev mode. Commands run on this machine as you, with no isolation."
     say ""
     say "Guide: https://different-ai.github.io/differently/docs/guides/quickstart/"

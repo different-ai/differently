@@ -182,7 +182,10 @@ that covers it, and say in the PR what did not run.
   (`AGENT_PAGES`). A new command or option people choose gets a task in the
   agents guide and a line in the skill. Keep the three commands the same in
   the README, the quickstart, the agents guide, the skill and the landing
-  page.
+  page. What the CLI prints after a command stays in the terminal: a hint,
+  a next step and the help's first commands name `differently-server --dev`
+  or another command, never `differently console`. The console is a window
+  that a person or an agent opens on purpose.
 - Concerns people raise: [docs/faq.md](docs/faq.md) and, for images and
   snapshots across providers, [docs/guides/baselines.md](docs/guides/baselines.md)
   (`templates[].images`, `differently templates`, `differently capabilities`).
