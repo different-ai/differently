@@ -321,6 +321,11 @@ func TestAnUpdateThatDoesNotStayHealthy(t *testing.T) {
 			if f.version != "1.4.2" {
 				t.Fatalf("rolled back to %s", f.version)
 			}
+			// The rollback's revision records no chart source; the one it
+			// went back to does.
+			if out, _, _ := runCLI(t, "", "diff", "-f", file); strings.Contains(out, "chart source") {
+				t.Fatalf("diff after the rollback:\n%s", out)
+			}
 			if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "last: 1.4.2 → 1.5.0 rolled back") || !strings.Contains(out, "by a person, with differently update") {
 				t.Fatalf("the last result in --check:\n%s", out)
 			}

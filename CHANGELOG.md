@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **`diff` after a rollback: no second apply, and no held version offered.** `helm
+  rollback`, which an update that does not stay healthy runs, describes the
+  revision it makes as "Rollback to N" and records no chart source. `diff`
+  read the source from that description and showed "chart source:
+  (previous source unrecorded) → …" with one change to apply, even when
+  nothing differed. It now follows the rollback to the revision it went
+  back to and takes that revision's source. Its version line no longer
+  says `differently update` takes a version an update failed on: it says
+  that version is held, that `--retry` tries it again, and which version
+  `update` takes instead, if any.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
