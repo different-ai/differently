@@ -1,0 +1,49 @@
+name: Go with a build cache
+description: >-
+  Installs the Go version go.mod names and restores the module and build
+  caches for one kind of job. Jobs of one kind share a cache; a job that
+  compiles something else (the race detector, another platform) names another
+  kind, so that it finds its own objects instead of the first job's.
+
+  setup-go's own cache has one key for every job of the repository, written
+  once for each go.sum by whichever job ended first, so most jobs compiled
+  from nothing. Here a push to a branch saves the cache of its commit and
+  everything else only reads: a pull request starts from its base branch's
+  last push, and a tag from main's.
+inputs:
+  kind:
+    description: Which jobs share this cache (test, test-cli, vet, race ...).
+    required: true
+  save:
+    description: Save the cache after the job, on a push or a scheduled run.
+    default: "true"
+  commit:
+    description: The commit the job checked out, when it is not the run's own.
+    default: ${{ github.sha }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+    - if: inputs.save == 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref_type == 'branch'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.kind }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ inputs.commit }}
+        restore-keys: |
+          go-${{ inputs.kind }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+          go-${{ inputs.kind }}-${{ runner.os }}-${{ runner.arch }}-
+    - if: ${{ !(inputs.save == 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref_type == 'branch') }}
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.kind }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ inputs.commit }}
+        restore-keys: |
+          go-${{ inputs.kind }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+          go-${{ inputs.kind }}-${{ runner.os }}-${{ runner.arch }}-
