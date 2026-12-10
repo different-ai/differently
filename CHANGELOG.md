@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.9] — release candidate
+
 ### Added
 
 - **An agent knows how to adopt Differently.** The
