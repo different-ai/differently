@@ -1,17 +1,12 @@
-# The description OpenWork's own Helm chart would carry, as stack.yaml beside
-# its Chart.yaml. Written against the chart's source, packaging/helm/openwork-ee
-# in different-ai/openwork at commit cf47f55. That source says version 0.2.0;
-# the published chart carries OpenWork's release version instead (its publish
-# workflow packages the chart with the release tag), so a stack pins a
-# release. cf47f55 is 57 commits after 0.18.75 and is in 0.18.76, the first
-# release whose chart has the `computers` part's settings
-# (config.features.workbotDifferently, headlessRunner.differently): 0.18.75's
-# chart rejects them. The examples pin 0.18.76, which is 93 commits after
-# cf47f55, so no published chart is exactly this source: check the version
-# you pin. Workbot's Ingress (the workbot part's `ingress`) is the same at
-# cf47f55 and at 3b12c56, the newest commit on the chart's dev branch that
-# changes the chart, and was checked there. The chart itself is not copied
-# here: check it with
+# The description OpenWork's chart carries, as stack.yaml beside its
+# Chart.yaml, with one addition. Since 0.18.79 the published chart ships its
+# own (packaging/helm/openwork-ee/stack.yaml in different-ai/openwork), and
+# a stack that names no `description` uses it. This copy matches the one in
+# 0.18.79 and adds Workbot's Ingress (the workbot part's `ingress`), which
+# the chart's own does not name yet, so the full example in
+# differently.yaml keeps `description: ./stack.yaml` for its workbot part.
+# Without that part, leave `description` out and use the chart's. The chart
+# itself is not copied here: check it with
 #
 #   differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
 #     --description examples/stacks/openwork/stack.yaml
@@ -25,11 +20,16 @@ secret:
   # The chart's own trust bundle (customCa) is read from this Secret too.
   also: [customCa.existingSecret]
   keys:
-    # A managed database is reached with its certificate and host name
-    # verified. OpenWork's MySQL client does that when the URL carries
-    # sslaccept=strict (ee/packages/den-db/src/mysql-config.ts), the form a
-    # managed MySQL's URL carries anyway: it is written here so a reader
-    # sees it. The bundled database in the cluster has no TLS and gets none.
+    # A managed database is reached over TLS with its certificate checked
+    # against CA_CERTIFICATE below. OpenWork's MySQL client does that when
+    # the URL carries sslaccept=strict (ee/packages/den-db/src/mysql-config.ts
+    # sets rejectUnauthorized), the form a managed MySQL's URL carries
+    # anyway: it is written here so a reader sees it. It checks the chain,
+    # not the host name: on Cloud SQL on 2026-12-10 the same client also
+    # connected by the endpoint's IP, which the certificate does not name.
+    # The URL carries the instance's own DNS name, so a client that checks
+    # the name too (mysql2's verifyIdentity) is accepted. The bundled
+    # database in the cluster has no TLS and gets none.
     DATABASE_URL: {need: database, tlsQuery: sslaccept=strict}
     DATABASE_REDIS_URL: {need: cache}
     # The authorities that sign the database's and the cache's certificates,
@@ -45,8 +45,7 @@ secret:
     DEN_DB_ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
     DEN_INITIAL_ADMIN_BOOTSTRAP_CODE: {generate: 16-bytes, rotate: never}
     DEN_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
-    # The mail server's keys are in the `mail` part: OpenWork reads an empty
-    # SMTP_PORT as port 0, so they are written together or not at all.
+    # The mail service's keys are in the `mail` part.
 
 # The chart values of its Ingress: the class, the annotations and the
 # certificate. Differently sets all three.
@@ -92,8 +91,10 @@ values:
   config.tenancy.ownerEmails: {input: adminEmail}
   ingress.enabled: true
   # Mounted as NODE_EXTRA_CA_CERTS in every OpenWork pod; it adds to the
-  # default trust store and replaces nothing.
-  customCa.enabled: true
+  # default trust store and replaces nothing. On only when the bundle holds
+  # an authority: with containers alone nothing is mounted, and no pod is
+  # pointed at an empty file.
+  customCa.enabled: {needs: [database, cache], field: hasCaCertificate}
   customCa.key: CA_CERTIFICATE
   ingress.web.host: {address: web, field: host}
   ingress.api.host: {address: api, field: host}
@@ -109,35 +110,26 @@ profiles:
       denWeb.replicaCount: 2
 
 parts:
-  # The mail server that sends sign-in and invitation email. Without this
-  # part OpenWork sends none. Host, port, user and sender are not secrets,
-  # but OpenWork reads them from its Secret, so that is where they go.
+  # The mail service that sends sign-in and invitation email. Without this
+  # part OpenWork sends none. Since 0.18.79 OpenWork reads the whole service
+  # as one URL (EMAIL_URL); 0.18.78 and older read SMTP_HOST, SMTP_PORT,
+  # SMTP_USER, SMTP_SECURE and SMTP_PASS, which this part no longer writes.
   mail:
-    description: The mail server (SMTP) that sends sign-in and invitation email.
+    description: The mail service that sends sign-in and invitation email.
     inputs:
-      mailHost:
-        description: The mail server's host name.
-        example: smtp.acme.com
-      mailPort:
-        description: The mail server's port, usually 587, or 465 when it takes TLS from the first byte.
-        example: "587"
-      mailUser:
-        description: The user name OpenWork signs in to the mail server with.
-        example: openwork
       mailFrom:
         description: The address the email comes from.
         example: openwork@acme.com
-      mailSecure:
-        description: Say "true" when the server takes TLS from the first byte (port 465). Left out, the connection upgrades with STARTTLS.
-        example: "false"
-        optional: true
     keys:
-      SMTP_HOST: {input: mailHost}
-      SMTP_PORT: {input: mailPort}
-      SMTP_USER: {input: mailUser}
       EMAIL_FROM: {input: mailFrom}
-      SMTP_SECURE: {input: mailSecure}
-      SMTP_PASS: {description: The password of the mail server.}
+      # Den API reads it from the main Secret through envFrom, so the
+      # chart's secret.values.emailUrl is not used here.
+      EMAIL_URL:
+        description: >-
+          The mail service as one URL: smtp://USER:PASSWORD@HOST:587 (STARTTLS
+          required), smtps://USER:PASSWORD@HOST:465 (TLS from the first byte), or
+          ses://REGION for Amazon SES with the pod's AWS identity. Percent-encode
+          @, : and / in the user name and password.
 
   # The model gateway (the chart's `gateway`, whose Service keeps the older
   # name `inference`). The chart creates no Ingress for it: on its dev
@@ -264,10 +256,21 @@ parts:
           HEADLESS_DIFFERENTLY_API_KEY: {need: sandboxes, field: key}
 
 update:
+  # The oldest release that updates straight to this one. The published
+  # chart says ">=0.18.76", the floor OpenWork's package.sh writes when it
+  # publishes. This copy keeps ">=0.1.0" so it can be checked against a
+  # checkout of the chart, whose version is 0.2.0.
   from: ">=0.1.0"
   migration:
     # Not known. OpenWork has not said that the previous version's code runs
     # on a migrated schema, or that a migration can be undone, so both are
-    # the careful answer until it does.
+    # the careful answer until it does. With rolling: false every update is
+    # downtime a person accepts (`differently update --accept-downtime`);
+    # an automatic update does not apply it.
     rolling: false
     reversible: false
+  # OpenWork's signed update feed and the key it is signed with, as the
+  # chart says.
+  feed: https://github.com/different-ai/openwork/releases/download/openwork-ee-update-feed/feed.signed.json
+  keys:
+    - ed25519:yZGaP2Byy9xlPCzvNguNeNz36TtSXWbQPVIMayWWx78=

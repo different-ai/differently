@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -63,6 +64,13 @@ type stackWork struct {
 	// their keys are made, not lost.
 	newSecrets    map[string]bool
 	sourceChanged bool
+	// stale are the stack's Secrets that hold keys Differently wrote and
+	// the description no longer reads, as the last Apply left them.
+	// holdStale keeps them there after the rollout: update sets it, since
+	// a rollback runs the old version, which reads them, and removes them
+	// once the new version stayed healthy (removeStaleKeys).
+	stale     []stackSecret
+	holdStale bool
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
 	// sandboxes is the stack's sandboxes needs, nil when it has none and
@@ -101,6 +109,10 @@ type stackWork struct {
 	// stack's secrets, so diff did not compare them (errSecretsDenied).
 	// apply, which writes them, refuses.
 	secretsDenied bool
+	// ingressUnchecked says the kubectl context may not read the
+	// IngressClass the stack's Ingress names, so diff could not check
+	// that the cluster has it.
+	ingressUnchecked bool
 
 	// platform is where the stack runs, chosen by choice's rule, and at is
 	// where on it. kube is at.Kube, on a cluster.
@@ -188,11 +200,13 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		egress, err = readStackEgress(ctx, w)
 		if egress != nil {
 			item.Details = append(item.Details, egress.details...)
-			item.steps = append(item.steps, step{run: egress.apply})
+			item.steps = append(item.steps, step{run: egress.apply, did: "its egress NetworkPolicy was applied"})
 		}
 	}
 	if err != nil {
+		err = kubeAccess(ctx, err, kubeUse{Namespace: stackNamespace(name, m.Stacks[name]), Writes: kubeWrites(ctx)})
 		item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
+		item.SignIn = asSignIn(err)
 		item.steps = nil
 		w = nil
 	} else {
@@ -208,7 +222,14 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			item.Images, item.Downtime = w.imageList(), w.downtime
 			item.checks = append(item.checks, w.checkImages)
 			entry := m.Stacks[name]
-			item.steps = append(item.steps, step{run: func(ctx context.Context) error {
+			did := fmt.Sprintf("the stack was installed (chart %s)", w.chartVersion)
+			switch {
+			case w.installed == w.chartVersion:
+				did = fmt.Sprintf("the stack was updated with the changes above (chart %s)", w.chartVersion)
+			case w.installed != "":
+				did = fmt.Sprintf("the stack was updated from chart %s to %s", w.installed, w.chartVersion)
+			}
+			item.steps = append(item.steps, step{did: did, run: func(ctx context.Context) error {
 				if err := deployStack(ctx, w); err != nil {
 					return err
 				}
@@ -228,7 +249,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			}
 			if record != nil {
 				item.Details = append(item.Details, record.details...)
-				item.steps = append(item.steps, step{run: record.apply})
+				item.steps = append(item.steps, step{run: record.apply, did: "its update record was written"})
 			}
 		}
 		// The record of updates and the updater are kept in the cluster.
@@ -243,7 +264,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 		if updater != nil {
 			item.Details = append(item.Details, updater.details...)
-			item.steps = append(item.steps, step{run: updater.apply})
+			item.steps = append(item.steps, step{run: updater.apply, did: "its updater was installed"})
 		}
 		if len(item.steps) == 0 {
 			return item, w, false
@@ -268,6 +289,10 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, pin *stackPin) (*stackWork, []string, error) {
 	if _, err := toolLook("helm"); err != nil {
 		return nil, nil, fmt.Errorf("%s is not installed, and deploying a stack needs it", "helm")
+	}
+	// The target's cloud sign-in, before anything long reads the cloud.
+	if err := stackSignIn(ctx, m, name); err != nil {
+		return nil, nil, err
 	}
 	// Where it runs (docs/stacks/platforms.md). The rules read a chart only
 	// when the target's container service is built.
@@ -530,10 +555,15 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	// unreachable.
 	if class := w.dep.IngressClass; class != "" {
 		out, err := toolRun(ctx, "kubectl", "--context", w.kube, "get", "ingressclass", class, "--ignore-not-found", "-o", "name")
-		if err != nil {
+		switch {
+		case refusedByRBAC(err):
+			// Ingress classes belong to no namespace, so a person who may
+			// change only the stack's namespace cannot read them: apply
+			// says it could not check.
+			w.ingressUnchecked = true
+		case err != nil:
 			return nil, fmt.Errorf("kubectl could not read the cluster's ingress classes: %w", err)
-		}
-		if strings.TrimSpace(out) == "" {
+		case strings.TrimSpace(out) == "":
 			return nil, fmt.Errorf("the cluster has no IngressClass %s, so nothing would route %s to the application. differently cloud apply installs the ingress controller and the certificate issuer on a target's cluster; for a cluster with its own, name them in the stack: ingress: {class: NAME, issuer: NAME}",
 				class, strings.Join(w.dep.Hosts, ", "))
 		}
@@ -555,12 +585,17 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
+		var secretLines []string
 		switch {
 		case there == nil:
-			needLines = append([]string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}, needLines...)
+			secretLines = []string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}
 		case !bytes.Equal(there[".dockerconfigjson"], config):
-			needLines = append([]string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}, needLines...)
+			secretLines = []string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}
 		}
+		if line := ghcrOAuthToken(w.name, s, "the image pull Secret "+name); line != "" && secretLines != nil {
+			secretLines = append(secretLines, line)
+		}
+		needLines = append(secretLines, needLines...)
 	}
 
 	// The application's service account, and the stack identity it takes:
@@ -598,7 +633,15 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	needLines = append(needLines, unused...)
 
 	// What is there now: the Helm release, its values and the Secrets.
-	return w.diffInstalled(ctx, w.clusterStack(), needLines)
+	lines, err := w.diffInstalled(ctx, w.clusterStack(), needLines)
+	if err == nil && len(lines) > 0 {
+		// Before anything is written: objects that belong to no
+		// namespace, which this context may not make.
+		if refused := w.clusterScopedRefusal(ctx); refused != nil {
+			return nil, refused
+		}
+	}
+	return lines, err
 }
 
 // stackProblems is every reason a planned stack cannot be deployed as
@@ -878,28 +921,7 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	}
 	defer os.RemoveAll(staging)
 	pull := []string{"pull", s.Release, "--version", s.Version, "--untar", "--untardir", staging}
-	if s.Registry != nil {
-		// Helm signs in with a registry file of its own for this one pull:
-		// the person's own Helm sign-ins are neither read nor changed, and
-		// the password reaches Helm on its standard input.
-		host, user, password, err := registrySignIn(s)
-		if err != nil {
-			return "", err
-		}
-		dir, err := os.MkdirTemp("", "differently-registry-*")
-		if err != nil {
-			return "", err
-		}
-		defer os.RemoveAll(dir)
-		config := filepath.Join(dir, "config.json")
-		if _, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
-			// Helm's own words are left out: they are about a credential.
-			return "", fmt.Errorf("helm could not sign in to %s with registry.username and registry.password: check both, and that the password may read packages there", host)
-		}
-		pull = append(pull, "--registry-config", config)
-	}
-	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
-	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
+	if err := helmPull(ctx, name, s, pull); err != nil {
 		return "", err
 	}
 	dir := pulledChart(staging)
@@ -913,6 +935,47 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 		return "", err
 	}
 	return filepath.Join(into, filepath.Base(dir)), nil
+}
+
+// helmPull runs helm pull for stack name's chart with a registry file of
+// its own (helmRegistryFile), which holds the stack's registry sign-in, or
+// nothing when it gives none: the person's own Helm and Docker sign-ins are
+// neither read nor changed, so a stale one saved for the same registry
+// cannot break the pull. The password reaches Helm on its standard input.
+// A registry's 401 or 403 is said as the sign-in to give.
+func helmPull(ctx context.Context, name string, s chart.Stack, pull []string) error {
+	dir, config, remove, err := helmRegistryFile()
+	if err != nil {
+		return err
+	}
+	defer remove()
+	ctx = withCommandEnv(ctx, "DOCKER_CONFIG="+dir)
+	host, repo := ociRepository(s.Release)
+	what := "the chart " + s.Release + " " + s.Version
+	if s.Registry != nil {
+		var user, password string
+		if host, user, password, err = registrySignIn(s); err != nil {
+			return err
+		}
+		if out, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
+			// Helm's own words are left out: they are about a credential.
+			// Only the status they name is kept.
+			status, _ := helmRefusal(append(out, err.Error()...))
+			return registryRefusal(name, s, host, repo, what, status, true)
+		}
+	}
+	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
+	out, err := runInstallCommand(ctx, nil, "helm", append(pull, "--registry-config", config)...)
+	if err == nil {
+		return nil
+	}
+	if status, refused := helmRefusal(append(out, err.Error()...)); refused {
+		return registryRefusal(name, s, host, repo, what, status, s.Registry != nil)
+	}
+	if problem := commandProblem(string(out)); problem != "" {
+		return fmt.Errorf("pull the chart %s: %s", s.Release, problem)
+	}
+	return fmt.Errorf("pull the chart %s: %w", s.Release, err)
 }
 
 // registrySignIn reads a stack's registry sign-in from its references.
@@ -930,10 +993,10 @@ func registrySignIn(s chart.Stack) (host, user, password string, err error) {
 		}
 		v, err := readCredential(f.ref)
 		if err != nil {
-			return "", "", "", fmt.Errorf("registry.%s: %w", f.field, err)
+			return "", "", "", unreadRegistryRef(s, f.field, f.ref, err)
 		}
 		if *f.into = strings.TrimSpace(v); *f.into == "" {
-			return "", "", "", fmt.Errorf("registry.%s: %s is empty", f.field, f.ref)
+			return "", "", "", unreadRegistryRef(s, f.field, f.ref, fmt.Errorf("%s is empty", f.ref))
 		}
 	}
 	return host, user, password, nil
@@ -1022,7 +1085,7 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	// the states are named.
 	out, err := toolRun(ctx, "helm", "list", "--kube-context", kube, "--namespace", namespace, "--filter", "^"+name+"$", "--deployed", "--failed", "--pending", "--uninstalling", "-o", "json")
 	if err != nil {
-		return nil, fmt.Errorf("helm could not read the cluster: %w", err)
+		return nil, kubeAt(kube, fmt.Errorf("helm could not read the cluster: %w", err))
 	}
 	var list []struct {
 		Name   string `json:"name"`
@@ -1047,23 +1110,74 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	if err != nil {
 		return nil, fmt.Errorf("helm could not read the history of %s: %w", name, err)
 	}
-	var history []struct {
-		Description string `json:"description"`
-		Chart       string `json:"chart"`
-		Status      string `json:"status"`
-	}
+	var history []helmRevision
 	if err := json.Unmarshal([]byte(out), &history); err != nil {
 		return nil, fmt.Errorf("helm history answered something that is not a list of revisions: %w", err)
 	}
-	for _, h := range history {
+	var deployed *helmRevision
+	for i, h := range history {
 		if h.Status == "deployed" {
-			r.version = chartVersionOf(h.Chart, chartName)
-			if source, ok := strings.CutPrefix(h.Description, chartSourceDescription); ok {
-				r.source = source
-			}
+			deployed = &history[i]
 		}
 	}
+	if deployed == nil {
+		return r, nil
+	}
+	r.version = chartVersionOf(deployed.Chart, chartName)
+	r.source = chartSource(history, *deployed)
+	if _, back := rolledBackTo(*deployed); back && r.source == "" && historyLimit == "1" {
+		// A rollback records no source: the revision it went back to
+		// does, further back in the history.
+		out, err = toolRun(ctx, "helm", "history", name, "--kube-context", kube, "--namespace", namespace, "--max", "50", "-o", "json")
+		if err != nil {
+			return nil, fmt.Errorf("helm could not read the history of %s: %w", name, err)
+		}
+		if err := json.Unmarshal([]byte(out), &history); err != nil {
+			return nil, fmt.Errorf("helm history answered something that is not a list of revisions: %w", err)
+		}
+		r.source = chartSource(history, *deployed)
+	}
 	return r, nil
+}
+
+// helmRevision is one revision of a release, as helm history lists it.
+type helmRevision struct {
+	Revision    int    `json:"revision"`
+	Description string `json:"description"`
+	Chart       string `json:"chart"`
+	Status      string `json:"status"`
+}
+
+// chartSource is where a revision's chart came from, as apply recorded in
+// its description; "" when that is not known. helm rollback describes the
+// revision it makes as "Rollback to N" and records no source, so a rollback
+// takes the source of revision N, whose chart it deployed again.
+func chartSource(history []helmRevision, h helmRevision) string {
+	for range len(history) + 1 {
+		if source, ok := strings.CutPrefix(h.Description, chartSourceDescription); ok {
+			return source
+		}
+		to, back := rolledBackTo(h)
+		if !back {
+			return ""
+		}
+		i := slices.IndexFunc(history, func(r helmRevision) bool { return r.Revision == to })
+		if i < 0 {
+			return ""
+		}
+		h = history[i]
+	}
+	return ""
+}
+
+// rolledBackTo is the revision a rollback went back to, from the
+// description helm rollback gives the revision it makes.
+func rolledBackTo(h helmRevision) (int, bool) {
+	var to int
+	if _, err := fmt.Sscanf(h.Description, "Rollback to %d", &to); err != nil || to <= 0 || to == h.Revision {
+		return 0, false
+	}
+	return to, true
 }
 
 // namedBy reports whether the installed release's values give a Secret's
@@ -1105,15 +1219,30 @@ func readSecret(ctx context.Context, kube, namespace, name string) (map[string][
 // chart version adds.
 const madeAnnotation = "differently.dev/generated-keys"
 
-// madeKeys reads that record from a Secret's annotations.
+// writtenAnnotation is the record, on each of a stack's Secrets on a
+// cluster, of the keys Differently wrote there from the description
+// (chart.Written): the keys it takes away once a later description no
+// longer reads them. A key in neither record is someone else's and stays.
+const writtenAnnotation = "differently.dev/written-keys"
+
+// madeKeys reads the record of generated keys from a Secret's annotations.
 func madeKeys(notes map[string]string) []string {
-	var made []string
-	for _, k := range strings.Split(notes[madeAnnotation], ",") {
+	return recordedKeys(notes[madeAnnotation])
+}
+
+// writtenKeys reads the record of written keys.
+func writtenKeys(notes map[string]string) []string {
+	return recordedKeys(notes[writtenAnnotation])
+}
+
+func recordedKeys(record string) []string {
+	var keys []string
+	for _, k := range strings.Split(record, ",") {
 		if k = strings.TrimSpace(k); k != "" {
-			made = append(made, k)
+			keys = append(keys, k)
 		}
 	}
-	return made
+	return keys
 }
 
 // readSecretObject is readSecret with the Secret's annotations.
@@ -1231,9 +1360,18 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	p := w.dep
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 
-	if err := kubectlApply(ctx, "create the namespace "+p.Namespace, w.kube,
-		map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": p.Namespace}}); err != nil {
-		return err
+	// A namespace that is there is left as it is: nothing about it needs
+	// changing, and a person who may change only that namespace may not
+	// patch the Namespace object itself. One that cannot be read is
+	// applied, as one that is missing is created.
+	if there, err := namespaceExists(ctx, w.kube, p.Namespace); err != nil || !there {
+		if err := kubectlApply(ctx, "create the namespace "+p.Namespace, w.kube,
+			map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": p.Namespace}}); err != nil {
+			return err
+		}
+	}
+	if w.ingressUnchecked {
+		say("Could not check that the cluster has IngressClass %s: kubectl context %s may not read ingress classes, which belong to no namespace. Without it nothing routes %s to the application: kubectl --context %s -n %s get ingress shows whether its Ingress has an address", p.IngressClass, w.kube, strings.Join(p.Hosts, ", "), w.kube, p.Namespace)
 	}
 
 	if p.PullSecret != "" {
@@ -1298,14 +1436,11 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 			continue
 		}
 		object := secretObject(p.Namespace, secret.name, w.name, secret.data, secret.made...)
+		// Always, even empty: the annotation being there says the record
+		// is kept, so a key it does not name is not one Differently wrote.
+		annotate(object, writtenAnnotation, strings.Join(secret.written, ","))
 		if secret.keyIDs != "" {
-			meta := object["metadata"].(map[string]any)
-			annotations, _ := meta["annotations"].(map[string]any)
-			if annotations == nil {
-				annotations = map[string]any{}
-			}
-			annotations[sandboxKeysAnnotation] = secret.keyIDs
-			meta["annotations"] = annotations
+			annotate(object, sandboxKeysAnnotation, secret.keyIDs)
 		}
 		if len(secret.differs) > 0 || secret.created {
 			say("Writing Secret %s (%s)", secret.name, strings.Join(secret.differs, ", "))
@@ -1322,6 +1457,14 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 		return w.helmUpgrade(ctx, connections, changed, snapshots, say)
 	}}).run(ctx); err != nil {
 		return err
+	}
+	// The keys the description no longer reads go once the services run
+	// without them, or, in an update, once they stayed healthy.
+	w.stale = staleSecrets(secrets)
+	if !w.holdStale {
+		if err := w.removeStaleKeys(ctx); err != nil {
+			return err
+		}
 	}
 	// A gateway a bucket no longer uses goes once the services run without
 	// it.
@@ -1346,6 +1489,12 @@ type stackSecret struct {
 	// key IDs (sandboxKeysAnnotation), "" for none.
 	made   []string
 	keyIDs string
+	// written is the record of the keys written from the description
+	// (writtenAnnotation), with stale ones until they are taken away;
+	// stale are those the description no longer reads. Only the cluster
+	// keeps the record so far (keepsWritten).
+	written []string
+	stale   []string
 	// write says the platform must write it: a value, the record or the
 	// key IDs changed, or it is new.
 	write bool
@@ -1469,6 +1618,19 @@ func (w *stackWork) applySecrets(ctx context.Context, r stackReader, afterNeeds 
 		// key's ID, which is not a secret.
 		out := stackSecret{name: secret.Name, data: data, differs: differs, created: have == nil, made: chart.Made(secret.Keys, data)}
 		recorded := !slices.Equal(out.made, madeKeys(notes))
+		if w.keepsWritten() {
+			var kept []string
+			out.stale, kept = chart.Stale(secret.Keys, data, writtenKeys(notes), madeKeys(notes))
+			out.written = slices.Compact(slices.Sorted(slices.Values(append(chart.Written(secret.Keys, data), out.stale...))))
+			_, has := notes[writtenAnnotation]
+			if !has && have != nil {
+				w.sayUnread(secret, have, notes, say)
+			}
+			recorded = recorded || !has || !slices.Equal(out.written, writtenKeys(notes))
+			if len(kept) > 0 {
+				say("Keeping %s in Secret %s: generated here, and Differently never takes away a generated value, though the description no longer reads it", strings.Join(kept, ", "), secret.Name)
+			}
+		}
 		if i == 0 && w.sandboxes != nil {
 			if len(keyIDs) > 0 {
 				b, err := json.Marshal(keyIDs)
@@ -1742,6 +1904,50 @@ func releaseServices(ctx context.Context, kube, namespace, name string) ([]strin
 	return releaseObjects(ctx, kube, namespace, name, "Deployment", "StatefulSet", "DaemonSet")
 }
 
+// namespaceExists reports whether a namespace is there. Reading it takes
+// only the right to get that one Namespace, which a role bound in it
+// (edit, admin or view) gives.
+func namespaceExists(ctx context.Context, kube, namespace string) (bool, error) {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "get", "namespace", namespace, "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+// refusedByRBAC reports whether a kubectl error is the cluster's RBAC
+// refusing the request, rather than the request failing.
+func refusedByRBAC(err error) bool {
+	return err != nil && rbacRefusal.MatchString(err.Error())
+}
+
+// rbacRefusal matches what the API server's RBAC authorizer says when it
+// refuses a request ("… is forbidden: User "alice" cannot list resource …")
+// or a grant ("… is forbidden: user "carol" … is attempting to grant RBAC
+// permissions not currently held"). Such a line names the user, the verb
+// and the object, never an object's contents.
+var rbacRefusal = regexp.MustCompile(` is forbidden: [Uu]ser "[^"]*"`)
+
+// rbacRefusals is every RBAC refusal in kubectl's output, one per object,
+// without kubectl's preamble and the user's groups.
+func rbacRefusals(out string) string {
+	var why []string
+	for _, line := range strings.Split(out, "\n") {
+		if !rbacRefusal.MatchString(line) {
+			continue
+		}
+		if _, after, ok := strings.Cut(line, `"STDIN": `); ok {
+			line = after
+		}
+		line = strings.TrimPrefix(strings.TrimSpace(line), "Error from server (Forbidden): ")
+		line = rbacGroups.ReplaceAllString(line, "")
+		why = append(why, strings.TrimSuffix(line, ":"))
+	}
+	return strings.Join(why, "; ")
+}
+
+var rbacGroups = regexp.MustCompile(` \(groups=\[[^\]]*\]\)`)
+
 // defaultStorageClass reports whether the cluster has a StorageClass that
 // a volume claim naming none gets.
 func defaultStorageClass(ctx context.Context, kube string) (bool, error) {
@@ -1793,7 +1999,13 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 	if chart.ContainerHoldsData(n.Type) && have == nil {
 		// Its disk is a volume claim that names no class.
 		ok, err := defaultStorageClass(ctx, w.kube)
-		if err != nil {
+		switch {
+		case refusedByRBAC(err):
+			// Storage classes belong to no namespace, so a person who
+			// may change only the stack's namespace cannot list them.
+			say("Could not check that the cluster has a default StorageClass: kubectl context %s may not list storage classes, which belong to no namespace. The disk of %s names no class, so it waits if the cluster has no default: kubectl --context %s -n %s get pvc shows it", w.kube, n.Name, w.kube, p.Namespace)
+			ok = true
+		case err != nil:
 			return chart.Connection{}, err
 		}
 		if !ok {

@@ -24,8 +24,8 @@ To keep the clusters themselves in your repository, describe them once in
 subscription or AWS account and region, and let `differently cloud diff` and
 `differently cloud apply` make the clouds match: apply deploys each cloud's
 generated Terraform files with the OpenTofu or Terraform you have installed, rendered into
-`~/.differently/cache/<folder>/rendered`, then connects kubectl and
-installs OpenSandbox. It needs `tofu` or `terraform` 1.11.1 or later.
+`~/.differently/cache/<folder>/rendered`, then connects kubectl and, with
+`runtime.opensandbox`, installs OpenSandbox. It needs `tofu` or `terraform` 1.11.1 or later.
 [Keep the clusters in a file](../guides/infrastructure-file.md)
 
 ### Check your deployment

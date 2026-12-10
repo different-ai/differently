@@ -58,6 +58,9 @@ type stackStatus struct {
 	// UpdaterCopyOlder says the updater in the cluster was given an older
 	// setup file than this one, which the next apply refreshes.
 	UpdaterCopyOlder bool `json:"updaterCopyOlder,omitempty"`
+	// SignIn is the sign-in that kept the stack from being read, and the
+	// commands that give it.
+	SignIn *signInError `json:"signIn,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -162,7 +165,13 @@ func readStatuses(ctx context.Context, m *manifest.Manifest, file string, only [
 }
 
 func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, now time.Time) stackStatus {
-	p, at, err := locateStack(ctx, m, file, name)
+	var p stackPlatform
+	var at stackPlace
+	// The target's cloud sign-in first: without it nothing below is read.
+	err := stackSignIn(ctx, m, name)
+	if err == nil {
+		p, at, err = locateStack(ctx, m, file, name)
+	}
 	s := readStackHealth(ctx, m, name, p, at, err, now)
 	if err == nil {
 		readStackWaiting(ctx, m, name, at, &s)
@@ -257,6 +266,12 @@ func readStackDNS(ctx context.Context, m *manifest.Manifest, stack string, recor
 // from the health job's record on a container service.
 func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p stackPlatform, at stackPlace, err error, now time.Time) stackStatus {
 	s := stackStatus{Stack: name}
+	read := kubeUse{Namespace: stackNamespace(name, m.Stacks[name])}
+	err = kubeAccess(ctx, err, read)
+	if signIn := asSignIn(err); signIn != nil {
+		s.State, s.Text, s.SignIn = "unknown", "could not be read: "+signIn.Problem, signIn
+		return s
+	}
 	if err != nil {
 		s.State, s.Text = "unknown", "could not be located: "+firstLine(err.Error())
 		return s
@@ -265,6 +280,11 @@ func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p s
 	if !onContainerService(at.Platform) {
 		s.Source = "live"
 		h, err := p.Health(ctx, at)
+		err = kubeAccess(ctx, err, read)
+		if signIn := asSignIn(err); signIn != nil {
+			s.State, s.Text, s.SignIn = "unknown", "could not be read: "+signIn.Problem, signIn
+			return s
+		}
 		if err != nil {
 			s.State, s.Text = "unknown", "could not be read: "+firstLine(err.Error())
 			return s
@@ -370,6 +390,11 @@ func printStatuses(w io.Writer, out []stackStatus) {
 			where = " on " + s.Where
 		}
 		fmt.Fprintf(w, "%s%s: %s\n", s.Stack, where, s.Text)
+		if s.SignIn != nil {
+			for _, line := range strings.Split(s.SignIn.Fix(), "\n") {
+				fmt.Fprintf(w, "  %s\n", line)
+			}
+		}
 		if s.Checked != "" {
 			if at, err := time.Parse(time.RFC3339, s.Checked); err == nil {
 				fmt.Fprintf(w, "  read by the health job %s ago, at %s\n", durationWords(timeNow().Sub(at)), at.UTC().Format("2006-01-02 15:04 UTC"))

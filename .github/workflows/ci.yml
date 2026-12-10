@@ -56,6 +56,17 @@ jobs:
       - name: the docs and the screens use the words in docs/vocabulary.md
         run: make vocabulary
 
+  # The files that name the current release name the same one, and the
+  # changelog and the readiness page have its sections (make release-versions).
+  # Most of those files are docs, whose pull requests skip the Go jobs.
+  release-versions:
+    name: release versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: the files that name the current release agree on it
+        run: make release-versions
+
   go:
     name: go
     needs: changes
@@ -437,7 +448,7 @@ jobs:
   # again. It approves what CI checked, not what a reviewer read.
   approve:
     name: approve when CI passes
-    needs: [changes, vocabulary, go, go-build, go-experimental, postgres, e2e, compose, stacks, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
+    needs: [changes, vocabulary, release-versions, go, go-build, go-experimental, postgres, e2e, compose, stacks, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&

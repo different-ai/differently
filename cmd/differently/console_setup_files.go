@@ -163,6 +163,9 @@ func setupStackWords(p environmentPlan, o planObservation) pageState {
 			return pageState{tone, "Couldn't check, because the setup file names no cluster for it."}
 		case o.Reason == "no-context" && p.Cloud != "":
 			return pageState{tone, "Couldn't check, because this machine has no kubectl context for its cluster " + p.Cluster + "."}
+		case o.SignIn != "" && o.Platform == "":
+			// No sign-in button here: the command is the way to renew it.
+			return pageState{tone, "Couldn't check. Sign in to " + cloudTitles[o.SignIn] + " to read this cluster: run " + targetLogin(manifest.Target{Cloud: o.SignIn}, "expired") + "."}
 		}
 		return pageState{tone, whyUnknown(p, o)}
 	case "none":

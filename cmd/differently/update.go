@@ -247,6 +247,14 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 	var all []updateOutcome
 	for _, name := range names {
 		out, err := updateStack(ctx, m, file, name, srv, o)
+		// A refusal from the cluster names who was refused and what gives
+		// it: the in-cluster updater's own Role is put back by apply, and a
+		// check, which only reads, never asks for the edit role.
+		use := kubeUse{Namespace: stackNamespace(name, m.Stacks[name]), Writes: !o.check}
+		if o.runner == chart.RunnerCluster {
+			use.Updater = name
+		}
+		err = kubeAccess(ctx, err, use)
 		out.Stack = name
 		if out.Lines == nil {
 			out.Lines = []string{}
@@ -329,6 +337,10 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if o.runner == chart.RunnerExternal {
 			by = "an external runner, with differently update --due"
 		}
+	}
+	// The target's cloud sign-in, before the stack is looked for there.
+	if err := stackSignIn(ctx, m, name); err != nil {
+		return out, err
 	}
 	// --in-window accepts what the updater would take, so its rules apply:
 	// what it leaves for a person cannot be accepted for it.
@@ -426,7 +438,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if unattended {
 			return out, errors.New("an update without a person needs a signed feed, and this stack trusts none: the installed chart names no update.feed, and the setup file gives no updates.feed and updates.keys")
 		}
-		tags, err := registryVersions(ctx, s)
+		tags, err := registryVersions(ctx, name, s)
 		if err != nil {
 			return out, err
 		}
@@ -635,6 +647,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			}
 		}
 		fmt.Fprintf(stackProgress, "Updating %s from %s to %s\n", name, installed, c.version)
+		// A rollback runs the old version, which reads the keys the new
+		// one no longer does: they go once the watch passes.
+		w.holdStale = true
 		if err := w.platform.Apply(ctx, w); err != nil {
 			st.Held = appendNew(st.Held, c.version)
 			st.Last = &updateResult{At: now, From: installed, To: c.version, Result: "failed", Detail: firstLine(err.Error()), By: by}
@@ -665,6 +680,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			keep()
 			_ = save()
 			return done("failed"), outcome
+		}
+		if err := w.removeStaleKeys(ctx); err != nil {
+			notes = append(notes, err.Error())
 		}
 		// The version that is now installed was checked against the feed:
 		// its keys are the ones trusted from here on.

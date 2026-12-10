@@ -114,11 +114,18 @@ func resolveStackImages(ctx context.Context, w *stackWork) error {
 	r := newImageResolver(stackCredentials(w.stack))
 	want := w.imagePlatform()
 	var problems []string
+	var signIn *signInError
 	for _, ref := range sortedKeysOf(images) {
 		im := images[ref]
 		got, err := r.Resolve(ctx, ref, want)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("image %s (%s): %s", ref, im.Where[0], imageProblem(ref, err)))
+			var refused *registry.Refused
+			if parsed, perr := registry.Parse(ref); signIn == nil && perr == nil && errors.As(err, &refused) {
+				// One fix for every image the same refusal stops.
+				signedIn := refused.SignedIn && registry.SameRegistry(parsed.Domain, w.stack.RegistryHost())
+				signIn = registryRefusal(w.name, w.stack, parsed.Domain, parsed.Repository, "the image "+ref, refused.Status, signedIn)
+			}
 			continue
 		}
 		parsed, err := registry.Parse(ref)
@@ -129,7 +136,12 @@ func resolveStackImages(ctx context.Context, w *stackWork) error {
 		im.Digest, im.Platform, im.Pinned, im.Ref = got.Digest, got.Platform, got.Pinned, parsed.Pinned(got.Digest)
 	}
 	if len(problems) > 0 {
-		return errors.New(strings.Join(append([]string{"images: nothing is deployed until every image of the chart can be pulled:"}, problems...), "\n"))
+		lines := strings.Join(append([]string{"images: nothing is deployed until every image of the chart can be pulled:"}, problems...), "\n")
+		if signIn != nil {
+			// The lines stay as they are, and the sign-in that fixes them follows.
+			return &signInError{Problem: lines, Commands: signIn.Commands, Then: signIn.Then, Note: signIn.Note}
+		}
+		return errors.New(lines)
 	}
 	for i := range form.Objects {
 		wl := form.Objects[i].Workload

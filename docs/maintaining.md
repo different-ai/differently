@@ -34,6 +34,7 @@ control plane does with it.
 | The admin console | `console/` ([README](../console/README.md)); `src/lib/providers.ts` follows the dashboard's `kinds` | `npm run typecheck`, `npm run build` and `npm run build:server` (CI's `console` job); its pages against dev mode |
 | A newcomer's first minutes | `install.sh`; `differently run` and the dev-mode welcome in `cmd/`; the SDKs' `devserver` modules; [quickstart](guides/quickstart.md), [explainer](explainer.md) and [agents guide](guides/agents.md), which the site also serves as `/agents.txt` and lists in `/llms.txt`, and the [agent skill](../skills/differently/SKILL.md), served as `/skills/differently/SKILL.md` (`site/scripts/sync-docs.mjs`) | `test/install` (the script against a release served locally); the `run` tests in `cmd/differently`; the SDKs' `devserver` tests; `npm run build` in `site/`, which fails when one of these pages names a `differently` command or flag the CLI's help does not list, or the skill breaks the [Agent Skills specification](https://agentskills.io/specification). Then by hand: the three commands with an empty home directory. Keep those commands identical in the README, the quickstart, the agents guide, the skill and the landing page |
 | The website | `site/src/pages/index.astro` (landing page), `site/pages-src/features.md`, the sidebar in `site/astro.config.mjs`; every other page syncs from `docs/**` and the READMEs | `npm run build` in `site/` validates every link |
+| A page that names the current release | The table of spots in `scripts/release-prep.sh`, which [release prep](#releasing) edits and `make release-versions` checks; rewording a spot's line means changing its pattern | `test/release` (the script in a repository it writes to a temporary folder); `make release-versions` (in `make verify`, and CI's `release versions` job on every PR) |
 
 Docs that must stay truthful with the code: [feature-parity.md](feature-parity.md),
 [roadmap.md](roadmap.md), [acceptance-scenarios.md](acceptance-scenarios.md),
@@ -87,9 +88,9 @@ answer:
 | `cmd/differently/localconsole/`, `docs/guides/setup-file.md` | `go` (the tests) and `go (format, vet and cross-build)`: the local console is embedded in the CLI, and the guide's example is a test input |
 | anything else | everything |
 
-`vocabulary`, `dco sign-off` and, on PRs into `main`, `main accepts releases
-only` always run. A path the script does not name runs everything, so a new
-folder is checked until someone narrows it there. Pushes to `pre-release` and
+`vocabulary`, `release versions`, `dco sign-off` and, on PRs into `main`,
+`main accepts releases only` always run. A path the script does not name
+runs everything, so a new folder is checked until someone narrows it there. Pushes to `pre-release` and
 `main`, merge queues and PRs into `main` run everything, so the commit a
 merge makes is checked in full: a PR that skipped a job meets it there, before
 any release. CodeQL follows the same rule per language; the weekly run and PRs
@@ -248,22 +249,49 @@ What the releases so far have shown:
   (`git tag -s vX.Y.Z-alpha.N -m vX.Y.Z-alpha.N <merge commit>`); the release
   workflow takes every version from the tag. `checksums.txt` covers the
   binary archives, not the chart.
-- A release prep PR changes the CHANGELOG, the chart's `appVersion`
-  (`deploy/helm/differently/Chart.yaml`, the image tag a checkout install
-  pulls), the image version in `deploy/compose/compose.yaml` and
-  `docs/deploy/docker.md` (`make compose-lint` fails when they differ; CI's
-  published-image job skips itself, with a notice, until the tag is pushed)
-  and the version strings in the docs and on the website
-  (`site/src/pages/index.astro`). Pages keeps the previous install guide while the named release is unpublished.
-  After the signed tag workflow finishes publishing the archives and images, run
-  `gh workflow run site.yml --ref pre-release` to publish the matching guide.
+- A release candidate starts with a prep PR. On a branch from
+  `origin/pre-release` such as `chore/release-vX.Y.Z-rc.N`, with the tags
+  fetched, run `scripts/release-prep.sh vX.Y.Z-rc.N`. It refuses on a
+  working tree that is not clean, on a branch that does not hold the tip of
+  `pre-release` (it fetches it from `origin` first) and on a version that is
+  not the one after the current release, then:
+  - replaces the current version at each spot its table names in the 14
+    files that name it (`scripts/release-prep.sh --files`): the chart's
+    `appVersion` (the image tag a checkout install pulls), the image in
+    `deploy/compose/compose.yaml`, the install guides, `install.sh`'s
+    examples, the SDK READMEs, the agents guide and the website's pages.
+    Nothing else changes, so a line about a past release keeps it, and test
+    fixtures and example messages in `cmd/` and `internal/` keep theirs;
+  - adds the release's heading under Unreleased in `CHANGELOG.md`. Each
+    PR adds its own `### Added` or `### Fixed` there and merges keep both
+    sides, so first a heading repeated under Unreleased becomes one, with
+    every entry in the order it had;
+  - adds an intro line and a `## vX.Y.Z-rc.N preparation` section to the
+    readiness page, listing the commits merged since the previous tag, with
+    `TODO(release-prep)` where you write what the candidate is for, what was
+    verified and what was not.
+
+  It lists the lines of those files that still name the previous release:
+  right for a past release, but a line that should name the current one
+  needs a spot in the table. `make release-versions`, and CI's `release
+  versions` job on every PR, fail while a spot names another version than
+  the chart's `appVersion` or matches no line (a page was reworded), and
+  while the readiness page still says `TODO(release-prep)`. CI's
+  published-image job skips itself, with a notice, until the tag is pushed.
+- Pages keeps the previous install guide while the release the files name
+  is unpublished, and the site run that merging the prep PR starts finishes
+  before the tag's release is out. The release workflow's last job, `site`,
+  runs `site.yml` on `pre-release` once the archives and images are
+  published, so the site names the new release without anyone running it.
+  If that job fails, run `gh workflow run site.yml --ref pre-release`.
 - The website publishes from `pre-release`, so a page can describe a command
   before any release has it, while `install.sh` still installs the latest
   release. Such a page carries a version note saying what to type with that
   release, under a comment that starts `Remove this note in the release that
-  ships`. The release prep PR removes every such note (`git grep "Remove this
-  note"` must find none afterwards) and updates `install.sh`'s examples; the
-  comment is stripped from `/agents.txt` and the Markdown pages.
+  ships`. The release prep PR removes every such note
+  (`scripts/release-prep.sh` lists them; `git grep "Remove this note"` must
+  find none afterwards) and updates `install.sh`'s examples; the comment is
+  stripped from `/agents.txt` and the Markdown pages.
 - `main` follows `pre-release` through a PR titled
   `chore: merge pre-release into main`. Its auto-merge can stay `BLOCKED`
   with every check green and the CI approval present. Merge it with the

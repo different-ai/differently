@@ -158,7 +158,7 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 	// of the keys generated in it. The main one also records which key
 	// each sandboxes need was given.
 	have := map[string]map[string][]byte{}
-	made := map[string][]string{}
+	made, written := map[string][]string{}, map[string][]string{}
 	var annotations map[string]string
 	for i, secret := range w.dep.AllSecrets() {
 		data, notes, err := r.secret(ctx, secret.Name)
@@ -172,7 +172,7 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 			return nil, err
 		}
 		have[secret.Name] = data
-		made[secret.Name] = madeKeys(notes)
+		made[secret.Name], written[secret.Name] = madeKeys(notes), writtenKeys(notes)
 		if i == 0 {
 			annotations = notes
 		}
@@ -290,6 +290,7 @@ func (w *stackWork) diffInstalled(ctx context.Context, r stackReader, needLines 
 			return nil, err
 		default:
 			details = append(details, secretLines...)
+			details = append(details, w.staleLines(have, written, made)...)
 		}
 	}
 	details = append(details, w.needs.keyLines()...)
@@ -475,6 +476,9 @@ func (w *stackWork) registryLines(ctx context.Context, installed bool, kept func
 		return nil, nil
 	}
 	written := []string{fmt.Sprintf("registry sign-in: written for %s from registry.username and registry.password", w.stack.RegistryHost())}
+	if line := ghcrOAuthToken(w.name, w.stack, "the stack's registry secret"); line != "" {
+		written = append(written, line)
+	}
 	if !installed {
 		return written, nil
 	}
@@ -491,7 +495,11 @@ func (w *stackWork) registryLines(ctx context.Context, installed bool, kept func
 	case !found:
 		return written, nil
 	case hadPassword != password || (hadUser != "" && hadUser != user):
-		return []string{fmt.Sprintf("registry sign-in: the sign-in to %s changed", host)}, nil
+		changed := []string{fmt.Sprintf("registry sign-in: the sign-in to %s changed", host)}
+		if line := ghcrOAuthToken(w.name, w.stack, "the stack's registry secret"); line != "" {
+			changed = append(changed, line)
+		}
+		return changed, nil
 	}
 	return nil, nil
 }

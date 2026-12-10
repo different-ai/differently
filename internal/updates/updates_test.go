@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/registry"
 )
 
 const chartRef = "oci://registry.example.com/charts/notes"
@@ -295,8 +296,27 @@ func TestListTags(t *testing.T) {
 	if err != nil || !slices.Equal(tags, []string{"1.0.0", "1.1.0", "1.2.0"}) {
 		t.Fatalf("tags %v %v", tags, err)
 	}
-	if _, err := ListTags(context.Background(), nil, ref, "u", "wrong"); err == nil || !strings.Contains(err.Error(), "refused") {
+	_, err = ListTags(context.Background(), nil, ref, "u", "wrong")
+	var refused *registry.Refused
+	if err == nil || !strings.Contains(err.Error(), "refused") || !errors.As(err, &refused) || refused.Status != http.StatusUnauthorized || !refused.SignedIn {
 		t.Fatalf("wrong password: %v", err)
+	}
+}
+
+// A registry that knows the sign-in and will not let it read the tags
+// (403, as ghcr.io answers a token without read:packages) is a refusal a
+// caller can tell from any other failure.
+func TestListTagsForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"errors":[{"code":"DENIED","message":"denied"}]}`))
+	}))
+	defer srv.Close()
+	ref := "oci://" + strings.TrimPrefix(srv.URL, "http://") + "/charts/notes"
+	_, err := ListTags(context.Background(), nil, ref, "", "")
+	var refused *registry.Refused
+	if !errors.As(err, &refused) || refused.Status != http.StatusForbidden || refused.SignedIn || !strings.Contains(err.Error(), "403 Forbidden for the tags of charts/notes") {
+		t.Fatalf("a 403: %v", err)
 	}
 }
 

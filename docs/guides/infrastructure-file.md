@@ -18,7 +18,8 @@ Apply renders each target as a generated Terraform configuration and plans
 and applies it with the OpenTofu or Terraform you have installed
 ([below](#deploy-with-opentofu-or-terraform)). Before any deploy it shows
 what would change, and it deploys only with `--yes`. Then it connects
-kubectl and installs OpenSandbox. You edit and commit only
+kubectl to each cluster and, with `runtime.opensandbox`, installs
+OpenSandbox. You edit and commit only
 `differently.yaml`; the rendered files are generated into a cache. You need
 `tofu` or `terraform` 1.11.1 or later on your machine; Differently runs
 whichever is installed and ships neither. When neither is there, diff and
@@ -136,8 +137,8 @@ four states:
   so the cluster changes to match. When it is empty the files are not
   applied again: apply adds any ownership labels the cluster lacks (merging,
   never replacing its other labels or tags), connects kubectl when there is
-  no context pointing at the cluster's endpoint, installs OpenSandbox
-  when its server is not there, and with `runtime.ingress` installs
+  no context pointing at the cluster's endpoint, with `runtime.opensandbox`
+  installs OpenSandbox when its server is not there, and with `runtime.ingress` installs
   [the ingress](#ingress-and-certificates). A label the cluster already has with another
   value, such as `managed-by=terraform`, is reported and kept. A cluster
   labelled for another `differently-installation` is left alone entirely:
@@ -152,6 +153,26 @@ four states:
 
 Diff also says why a target gets a cluster (`gets a cluster: rule 2: the
 installation runs OpenSandbox`) or none.
+
+**Each line of drift says what apply does about it.** A present cluster
+that differs from the file is listed line by line, and the tool's plan
+decides each one: `(apply changes this to match the file)` when the plan
+changes that attribute, `(apply replaces the node pool differently)` when
+it replaces the node pool or cluster that holds it, as the plan's own
+`replace` lines below say, and `(apply leaves this as it is)` when it does
+neither. With `--add-only`, which never changes what exists, every line
+says `(apply --add-only leaves this as it is)`. A cluster whose node pool
+is gone reads `the node pool differently is missing; apply creates it`
+(with `--add-only`, `apply --add-only does not create it`). A value the
+cloud did not return is shown as `none`, never left blank. Under `After
+apply:` the cluster is read again with the same calls and no plan is
+asked, so a line still there says `(the cloud still reports this after
+apply)`.
+
+```text
+prod (gcp acme-prod): cluster differently present
+  ~ nodes: the file says 3, the cluster has 2 (apply changes this to match the file)
+```
 
 An Azure resource group is not part of the configuration. Apply creates it,
 labelled, when it is missing; one that exists is used as it is and its tags
@@ -168,7 +189,14 @@ alone when:
 - the state is locked by another run, or was written by the other tool
   (a state written by `tofu` is refused by `terraform`, and the reverse);
 - a bucket with the state bucket's name exists and this sign-in may not use
-  it (on AWS and Google Cloud);
+  it (on AWS and Google Cloud). The refusal names the account and the
+  permission the cloud's CLI quoted. It also gives the roles on that one
+  bucket that read the state and hold its lock: on Google Cloud,
+  `roles/storage.objectUser` and `roles/storage.legacyBucketReader`, with
+  the `gcloud storage buckets add-iam-policy-binding` command for the
+  project's owner; on AWS, `s3:ListBucket` and `s3:GetObject`,
+  `s3:PutObject`, `s3:DeleteObject`. The bucket holds the target's state,
+  so it is never removed;
 - on AWS, the aws CLI is signed in to another account than the target's
   `account` (the generated provider block also names the account, so the
   tool itself refuses another one).
@@ -335,6 +363,7 @@ network, and no cluster. Diff says which, and why:
 ```text
 prod (aws 123456789012): no cluster
   gets its network and state bucket, and no cluster: no stack names target prod, and nothing else needs a cluster there
+  A cluster is made only once a stack on target prod says runsOn: cluster, asks for egress, or has a chart that cannot run on Amazon ECS on AWS Fargate, or the file turns on runtime.opensandbox; then run diff again.
   network: its own network, created without a cluster, for Amazon ECS on AWS Fargate and the stacks' needs
   > create network (VPC) 10.42.0.0/16
   > create 4 subnets
@@ -547,7 +576,10 @@ The first command renders the files, shows the tool's plan for each target
 in plain words (such as `create GKE cluster differently`, `create 4
 subnets`, with anything deleted or replaced first), and lists the steps. The
 second plans again, applies exactly that plan for each target whose plan
-succeeded, then connects kubectl and installs OpenSandbox.
+succeeded, then connects kubectl and, with `runtime.opensandbox`, installs
+OpenSandbox. Apply's plan says which of these follow a deploy (`After each
+deploy, apply connects kubectl and installs OpenSandbox.`), and says
+nothing of them when no target gets a cluster.
 
 The files are generated output, not something to edit or commit: they go to
 the setup folder's cache, `~/.differently/cache/<folder>/rendered/<target>/`,
@@ -561,7 +593,7 @@ run them yourself once the state bucket exists:
 differently cloud render
 tofu -chdir=$HOME/.differently/cache/PROJECT/rendered/azure init -backend-config=backend.hcl
 tofu -chdir=$HOME/.differently/cache/PROJECT/rendered/azure apply -var differently_tool=tofu
-differently cloud apply --yes            # connects kubectl, installs OpenSandbox
+differently cloud apply --yes            # connects kubectl; installs OpenSandbox with runtime.opensandbox
 ```
 
 | Cloud | Files | What they hold | State |

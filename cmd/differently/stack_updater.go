@@ -44,6 +44,9 @@ const (
 	// the updater (updaterSetupDigest), which status and update compare
 	// with the file to say when the updater's copy is older.
 	updaterSetupAnnotation = "differently.dev/updater-setup"
+	// updaterGrantsAnnotation holds the hash of the rights apply last gave
+	// the updater: its Role, ClusterRole and their bindings.
+	updaterGrantsAnnotation = "differently.dev/updater-grants"
 )
 
 func updaterName(stack string) string { return stack + "-updater" }
@@ -63,7 +66,7 @@ type updaterChange struct {
 func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w *stackWork) (*updaterChange, error) {
 	entry := m.Stacks[w.name]
 	ns := w.dep.Namespace
-	there, err := readUpdaterSpec(ctx, w.kube, ns, w.name)
+	there, haveGrants, err := readUpdaterSpec(ctx, w.kube, ns, w.name)
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +157,40 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 		setAnnotation(objects[len(objects)-1], updaterSetupAnnotation, setupDigest)
 		spec := specHash(objects)
 		setAnnotation(objects[len(objects)-1], updaterSpecAnnotation, spec)
+		setAnnotation(objects[len(objects)-1], updaterGrantsAnnotation, specHash(updaterGrants(objects, true)))
 		return objects, secretData, spec, nil
 	}
 	objects, secretData, spec, err := build(cloud)
 	if err != nil {
 		return nil, err
+	}
+	// The rights are given again only when they change: making a Role
+	// over the whole namespace and a ClusterRole takes rights that a
+	// person who may change only the namespace does not hold, and the
+	// updater a cluster admin installed once must not stop that person's
+	// next apply. diff asks the cluster first, so a refusal stops the
+	// stack before anything is deployed. The hash on the CronJob says
+	// what apply last gave; updaterGrantsChanged says what was changed or
+	// removed in the cluster since. Either one gives the rights again. The
+	// ServiceAccount is written at every apply anyway, so it is compared
+	// on its own and gives nothing again.
+	grants := specHash(updaterGrants(objects, true))
+	hashChanged := haveGrants != grants
+	var grantLines, accountLines []string
+	var rebind []map[string]any
+	if there != "" {
+		if grantLines, rebind, err = updaterGrantsChanged(ctx, w.kube, updaterGrants(objects, true)); err != nil {
+			return nil, err
+		}
+		if accountLines, _, err = updaterGrantsChanged(ctx, w.kube, updaterGrants(objects, false)); err != nil {
+			return nil, err
+		}
+	}
+	grantsChanged := hashChanged || len(grantLines) > 0
+	if there == "" || grantsChanged {
+		if why := updaterGrantsRefusal(ctx, w.kube, ns, updaterGrants(objects, true)); why != "" {
+			return nil, fmt.Errorf("updater: the cluster refuses the rights it is given: %s. %s", why, updaterRightsAdvice(ns))
+		}
 	}
 	haveSecret, err := readSecret(ctx, w.kube, ns, updaterName(w.name))
 	if err != nil {
@@ -166,7 +198,7 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	}
 	credentialsChanged := !sameSecret(haveSecret, secretData)
 	identityLines := ident.lines()
-	if there == spec && !credentialsChanged && len(identityLines) == 0 {
+	if there == spec && !grantsChanged && !credentialsChanged && len(identityLines) == 0 && len(accountLines) == 0 {
 		return nil, nil
 	}
 	win, _ := updates.ParseWindow(u.Window)
@@ -181,6 +213,14 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	if imageNote != "" && there != spec {
 		details = append(details, imageNote)
 	}
+	switch {
+	case there != "" && hashChanged && haveGrants == "":
+		details = append(details, "updater: apply gives it its rights again (its Role, ClusterRole and their bindings): an earlier apply kept no record of them")
+	case there != "" && hashChanged:
+		details = append(details, "updater: the rights it is given changed; apply gives them again (its Role, ClusterRole and their bindings)")
+	}
+	details = append(details, accountLines...)
+	details = append(details, grantLines...)
 	if credentialsChanged && there != "" {
 		details = append(details, fmt.Sprintf("updater: the credentials its setup file references changed; apply writes the Secret %s", updaterName(w.name)))
 	}
@@ -202,12 +242,184 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 				return err
 			}
 		}
+		// Kubernetes changes no binding's role in place: kubectl apply
+		// refuses one whose roleRef differs, so it is deleted first and
+		// made again with the rest.
+		for _, o := range rebind {
+			if err := deleteBinding(ctx, w.kube, o); err != nil {
+				return err
+			}
+		}
 		// The Secret reaches kubectl on its standard input, as every Secret
 		// apply writes does.
 		secret := secretObject(ns, updaterName(w.name), w.name, secretData)
-		all := append([]map[string]any{secret}, objects...)
-		return kubectlApply(ctx, "install the updater of "+w.name, w.kube, all...)
+		apply := objects
+		if there != "" && !grantsChanged {
+			apply = updaterGrants(objects, false)
+		}
+		all := append([]map[string]any{secret}, apply...)
+		err := kubectlApply(ctx, "install the updater of "+w.name, w.kube, all...)
+		if err != nil && rbacRefusal.MatchString(err.Error()) {
+			return fmt.Errorf("%w. %s", err, updaterRightsAdvice(ns))
+		}
+		return err
 	}}, nil
+}
+
+// updaterRightsAdvice is the way on when the cluster refuses the rights
+// the updater is given. Granting a role needs every right it grants: a
+// Role over all of the namespace, and a ClusterRole, which a person who
+// may change only that namespace cannot make.
+func updaterRightsAdvice(ns string) string {
+	return fmt.Sprintf("The updater's ClusterRole and ClusterRoleBinding belong to no namespace, and its Role grants everything in %s, so only someone with those rights can create them: a cluster admin applies this stack once, or set updates.runner: external and run differently update --due on a schedule of yours", ns)
+}
+
+// updaterGrantKinds are the updater's objects that give it rights.
+var updaterGrantKinds = []string{"Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
+
+// updaterGrants are the updater's objects that give it rights (grants
+// true), or all the others (grants false), in their order.
+func updaterGrants(objects []map[string]any, grants bool) []map[string]any {
+	var out []map[string]any
+	for _, o := range objects {
+		kind, _ := o["kind"].(string)
+		if slices.Contains(updaterGrantKinds, kind) == grants {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// updaterGrantsRefusal asks the cluster whether the kubectl context may
+// give the updater its rights, before anything is deployed: a server-side
+// dry run of applying them, which the API server authorizes and checks for
+// escalation as it would the real one, and writes nothing. In a namespace
+// that is not there yet only the ClusterRole and its binding can be tried
+// that way, and the Role is asked about with kubectl auth can-i. It is ""
+// when the cluster allows it, or answers in a way that says nothing about
+// rights: apply then finds out.
+func updaterGrantsRefusal(ctx context.Context, kube, ns string, grants []map[string]any) string {
+	try := grants
+	exists, err := namespaceExists(ctx, kube, ns)
+	if err == nil && !exists {
+		try = nil
+		for _, o := range grants {
+			if md, _ := o["metadata"].(map[string]any); md["namespace"] == nil || md["namespace"] == "" {
+				try = append(try, o)
+			}
+		}
+		if why := roleRefusal(ctx, kube, ns); why != "" {
+			return why
+		}
+	}
+	if len(try) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": try})
+	if err != nil {
+		return ""
+	}
+	data, err := runInstallCommand(ctx, b, "kubectl", "--context", kube, "apply", "--dry-run=server", "-f", "-")
+	if err == nil {
+		return ""
+	}
+	return rbacRefusals(string(data))
+}
+
+// roleRefusal says whether the kubectl context may make the updater's
+// Role in a namespace that is not there yet: create roles and role
+// bindings, and grant everything in the namespace, by holding it or by
+// the escalate verb. kubectl auth can-i answers no with exit status 1.
+func roleRefusal(ctx context.Context, kube, ns string) string {
+	can := func(verb, resource string) (yes, known bool) { return kubeCanI(ctx, kube, verb, resource, ns) }
+	for _, r := range []string{"roles.rbac.authorization.k8s.io", "rolebindings.rbac.authorization.k8s.io"} {
+		if yes, known := can("create", r); known && !yes {
+			return fmt.Sprintf("kubectl context %s may not create %s in the namespace %s", kube, strings.Split(r, ".")[0], ns)
+		}
+	}
+	holds, known := can("*", "*")
+	escalates, known2 := can("escalate", "roles.rbac.authorization.k8s.io")
+	if known && known2 && !holds && !escalates {
+		return fmt.Sprintf("kubectl context %s does not hold every right in the namespace %s, which the updater's Role grants, and may not escalate roles there", kube, ns)
+	}
+	return ""
+}
+
+// deleteBinding deletes one of the updater's bindings, so that apply can
+// make it again with another role.
+func deleteBinding(ctx context.Context, kube string, o map[string]any) error {
+	kind, _ := o["kind"].(string)
+	md, _ := o["metadata"].(map[string]any)
+	name, _ := md["name"].(string)
+	args := []string{"--context", kube}
+	if ns, _ := md["namespace"].(string); ns != "" {
+		args = append(args, "--namespace", ns)
+	}
+	args = append(args, "delete", "--ignore-not-found", strings.ToLower(kind)+".rbac.authorization.k8s.io/"+name)
+	_, err := installExec(ctx, "replace the updater's "+kind+" "+name, nil, "kubectl", args...)
+	return err
+}
+
+// updaterGrantFields are the updater's objects that give it its rights,
+// with the fields of each that must be as apply gives them. The CronJob's
+// spec hash says what apply last wrote, not what was changed or deleted in
+// the cluster since, and an updater without its rights fails only in its
+// Job's log.
+var updaterGrantFields = map[string][]string{
+	"ServiceAccount":     nil,
+	"Role":               {"rules"},
+	"RoleBinding":        {"roleRef", "subjects"},
+	"ClusterRole":        {"rules"},
+	"ClusterRoleBinding": {"roleRef", "subjects"},
+}
+
+// updaterGrantsChanged says which of the updater's objects that give it
+// its rights are missing from the cluster or differ from what apply gives,
+// and which bindings point at another role: those apply deletes and makes
+// again. One the kubectl context may not read, such as the ClusterRole for
+// a person whose role covers only the namespace, is not compared.
+func updaterGrantsChanged(ctx context.Context, kube string, objects []map[string]any) (lines []string, rebind []map[string]any, err error) {
+	for _, o := range objects {
+		kind, _ := o["kind"].(string)
+		fields, ok := updaterGrantFields[kind]
+		if !ok {
+			continue
+		}
+		md, _ := o["metadata"].(map[string]any)
+		name, _ := md["name"].(string)
+		args := []string{"--context", kube}
+		if ns, _ := md["namespace"].(string); ns != "" {
+			args = append(args, "--namespace", ns)
+		}
+		args = append(args, "get", strings.ToLower(kind), name, "--ignore-not-found", "-o", "json")
+		out, err := toolRun(ctx, "kubectl", args...)
+		switch {
+		case err != nil && strings.Contains(err.Error(), " is forbidden: "):
+			continue
+		case err != nil:
+			return nil, nil, fmt.Errorf("kubectl could not read the updater's %s %s: %w", kind, name, err)
+		case strings.TrimSpace(out) == "":
+			lines = append(lines, fmt.Sprintf("updater: its %s %s is missing from the cluster; apply puts it back", kind, name))
+			continue
+		}
+		var have map[string]any
+		if err := json.Unmarshal([]byte(out), &have); err != nil {
+			return nil, nil, fmt.Errorf("the updater's %s %s: %w", kind, name, err)
+		}
+		for _, f := range fields {
+			if sameJSON(o[f], have[f]) {
+				continue
+			}
+			if f == "roleRef" {
+				lines = append(lines, fmt.Sprintf("updater: its %s %s was given another role in the cluster; apply deletes it and makes it again, since Kubernetes changes no binding's role in place", kind, name))
+				rebind = append(rebind, o)
+			} else {
+				lines = append(lines, fmt.Sprintf("updater: the %s of its %s %s were changed in the cluster; apply puts back what it gives", f, kind, name))
+			}
+			break
+		}
+	}
+	return lines, rebind, nil
 }
 
 func inClusterError(why string) error {
@@ -434,13 +646,15 @@ func developmentBuild() bool {
 	return strings.Contains(version.Version, "dev")
 }
 
-func readUpdaterSpec(ctx context.Context, kube, namespace, stack string) (string, error) {
+// readUpdaterSpec is what the updater's CronJob says apply last
+// installed: the hash of all its objects, and of the rights it was given.
+func readUpdaterSpec(ctx context.Context, kube, namespace, stack string) (spec, grants string, err error) {
 	out, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", "cronjob", updaterName(stack), "--ignore-not-found", "-o", "json")
 	if err != nil {
-		return "", fmt.Errorf("kubectl could not read the CronJob %s: %w", updaterName(stack), err)
+		return "", "", fmt.Errorf("kubectl could not read the CronJob %s: %w", updaterName(stack), err)
 	}
 	if strings.TrimSpace(out) == "" {
-		return "", nil
+		return "", "", nil
 	}
 	var cj struct {
 		Metadata struct {
@@ -448,15 +662,15 @@ func readUpdaterSpec(ctx context.Context, kube, namespace, stack string) (string
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal([]byte(out), &cj); err != nil {
-		return "", fmt.Errorf("the CronJob %s: %w", updaterName(stack), err)
+		return "", "", fmt.Errorf("the CronJob %s: %w", updaterName(stack), err)
 	}
-	spec := cj.Metadata.Annotations[updaterSpecAnnotation]
+	spec = cj.Metadata.Annotations[updaterSpecAnnotation]
 	if spec == "" {
 		// A CronJob of that name that apply did not install: say so rather
 		// than replace it.
-		return "", fmt.Errorf("the namespace %s has a CronJob %s that differently apply did not install; rename it or remove it before turning on the updater", namespace, updaterName(stack))
+		return "", "", fmt.Errorf("the namespace %s has a CronJob %s that differently apply did not install; rename it or remove it before turning on the updater", namespace, updaterName(stack))
 	}
-	return spec, nil
+	return spec, cj.Metadata.Annotations[updaterGrantsAnnotation], nil
 }
 
 func removeUpdater(ctx context.Context, kube, namespace, stack string) error {
@@ -711,7 +925,8 @@ func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image strin
 		"roleRef": map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}, "subjects": subject}
 	clusterRole := map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": meta(clusterName, false),
 		"rules": []any{
-			map[string]any{"apiGroups": []any{""}, "resources": []any{"namespaces"}, "resourceNames": []any{ns}, "verbs": []any{"get", "patch"}},
+			// Read only: apply leaves a namespace that is there as it is.
+			map[string]any{"apiGroups": []any{""}, "resources": []any{"namespaces"}, "resourceNames": []any{ns}, "verbs": []any{"get"}},
 			map[string]any{"apiGroups": []any{"networking.k8s.io"}, "resources": []any{"ingressclasses"}, "verbs": []any{"get", "list"}},
 			map[string]any{"apiGroups": []any{"storage.k8s.io"}, "resources": []any{"storageclasses"}, "verbs": []any{"get", "list"}},
 		}}
