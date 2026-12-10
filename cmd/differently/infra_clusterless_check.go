@@ -26,6 +26,9 @@ import (
 // planClusterlessTarget is the plan of a target that gets no cluster.
 func planClusterlessTarget(ctx context.Context, host installHost, f infraFile, t infraTarget, p infraTargetPlan, why string) infraTargetPlan {
 	p.Status, p.Gets, p.Why, p.Context, p.clusterless = "none", "network", why, "", true
+	// Rules 2 and 3 of docs/stacks/platforms.md, the only ones a target
+	// without a cluster can still meet.
+	p.ClusterWhen = "A cluster is made only once a stack on target " + t.Name + " says runsOn: cluster, or the file turns on runtime.opensandbox; then run diff again."
 	t.clusterless = true
 	if problems := t.networkProblems(manifest.WithoutCluster); len(problems) > 0 {
 		lines := make([]string, len(problems))

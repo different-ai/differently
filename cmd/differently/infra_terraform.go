@@ -200,6 +200,7 @@ func planTerraformTarget(ctx context.Context, f infraFile, t infraTarget, p *inf
 		return
 	}
 	p.Changes = infraPlanWords(plan.Changes)
+	driftOutcome(p, plan.Changes)
 	p.deploy = true
 	if prepare == nil && t.Cloud == "azure" && slices.ContainsFunc(plan.Changes, addsContainerAppsSubnet) {
 		// A target made before its network had the Container Apps subnet

@@ -374,9 +374,9 @@ func TestInfraClustersRenderedIntoAnExistingNetworkMatchWhatDiffExpects(t *testi
 		"azure": {"network: the file says node subnet /subscriptions/demo-subscription/resourceGroups/network/providers/Microsoft.Network/virtualNetworks/corp-eastus/subnets/aks-nodes, the cluster has none reported", "network: the file says podCIDR 100.64.0.0/16, the cluster has 10.244.0.0/16"},
 	}
 	for _, target := range plan.Targets {
-		drift := strings.Join(target.Drift, "\n")
+		drift := strings.Join(driftWhats(target.Drift), "\n")
 		if len(target.Drift) != len(want[target.Cloud]) {
-			t.Errorf("%s: drift %q", target.Target, target.Drift)
+			t.Errorf("%s: drift %q", target.Target, driftWhats(target.Drift))
 		}
 		for _, w := range want[target.Cloud] {
 			if !strings.Contains(drift, w) {

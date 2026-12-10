@@ -1014,7 +1014,7 @@ in the directory differ from what the file renders, for CI.`,
 				if err := writeInfraRender(out, dir, files, target); err != nil {
 					return err
 				}
-				fmt.Fprintln(out, "\nTo apply a target by hand, once its state bucket exists, then run differently cloud apply to connect kubectl and install OpenSandbox:")
+				fmt.Fprintln(out, "\nTo apply a target by hand, once its state bucket exists, then run differently cloud apply to "+f.afterHand()+":")
 				for _, t := range f.Targets {
 					if files[filepath.Join(t.Name, infraRenderFile)] != nil {
 						fmt.Fprintf(out, "  %s: %s\n", t.Name, infraTerraformByHand(filepath.Join(dir, t.Name)))
@@ -1059,6 +1059,12 @@ func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, opts infra
 		p.Actions = []infraAction{}
 		if p.filesOnly {
 			p.Problem, p.filesOnly = "", false
+		}
+		// Apply changes no drift unless the files' plan does
+		// (planTerraformTarget).
+		p.Drift = slices.Clone(p.Drift)
+		for j := range p.Drift {
+			p.Drift[j].Apply, p.Drift[j].addOnly = driftLeaves, false
 		}
 		if p.Problem == "" {
 			// The tool's plan says whether anything changes, not diff's reading.

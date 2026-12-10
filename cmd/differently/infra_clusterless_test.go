@@ -363,6 +363,10 @@ func TestCloudDiffChecksTheExistingPieces(t *testing.T) {
 			if p.Gets != "network" || p.Existing == nil {
 				t.Fatalf("a target without a cluster that names existing pieces:\n%s", out.String())
 			}
+			// What would give it a cluster, said where it gets none.
+			if hint := "  A cluster is made only once a stack on target " + c.target + " says runsOn: cluster, or the file turns on runtime.opensandbox; then run diff again.\n"; !strings.Contains(out.String(), "no cluster:") || !strings.Contains(out.String(), hint) {
+				t.Fatalf("no hint of what makes a cluster:\n%s", out.String())
+			}
 			for _, r := range pieces.reads {
 				if !strings.Contains(r, " describe-") && !strings.HasPrefix(r, "az resource show ") {
 					t.Errorf("reading an existing piece ran more than a read: %s", r)

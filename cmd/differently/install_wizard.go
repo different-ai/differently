@@ -770,7 +770,14 @@ var runInstallCommand = func(ctx context.Context, input []byte, binary string, a
 }
 
 func installExec(ctx context.Context, step string, input []byte, executable string, args ...string) ([]byte, error) {
+	started := time.Now()
 	data, err := runInstallCommand(ctx, input, executable, args...)
+	// A step whose connection to the cluster broke on the way runs again
+	// when it is safe to repeat (transient.go). The output is only searched
+	// for the break, never printed.
+	for attempt := 1; err != nil && tryAgain(ctx, attempt, executable, args, string(data)+"\n"+err.Error(), started); attempt++ {
+		data, err = runInstallCommand(ctx, input, executable, args...)
+	}
 	if err != nil {
 		if bytes.Contains(input, []byte(`"kind":"Secret"`)) || len(bytes.TrimSpace(data)) == 0 {
 			return nil, fmt.Errorf("%s: %w", step, err)

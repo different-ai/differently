@@ -89,6 +89,17 @@ Before step 3, `apply` resolves every image again, and stops if one is no
 longer the digest the plan was made with. A change that needs
 [downtime](#downtime) is made only once a person accepts it.
 
+**A broken connection to the cluster is tried again** when what broke it is
+the connection itself (`tls: bad record MAC`, `TLS handshake timeout`, a
+connection reset by the peer, a lost HTTP/2 connection), and only for a step
+that is safe to repeat: a read of the cluster (`kubectl get`, `helm status`
+and the like), `kubectl apply`, and a `helm upgrade` after which Helm's
+history shows no revision written since the attempt began. Each is tried at
+most three times, 2 and then 5 seconds apart, and `apply` prints a line each
+time naming the step and the break. `kubectl rollout restart` and any other
+step that would act twice is never repeated: its error is shown, and
+running `apply` again picks up from there.
+
 To see these steps written down before they run, review them in a pull
 request, or change a setting the setup file does not have,
 `differently render` writes them into a folder and `differently apply --from`
@@ -822,7 +833,12 @@ key `{need: database, field: caCertificate}` holds one need's authorities;
 in one bundle, for an application that takes one file (Node's
 `NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
 application or its driver at it; OpenWork's chart does that with
-`customCa`. On ECS, which mounts no secret as a file, a container that
+`customCa`. A need that is an existing database or a container has no
+authorities to hand over, so its key is written empty; the value
+`{needs: [database, cache], field: hasCaCertificate}` is `false` then, and
+the chart leaves the file out (OpenWork's description sets
+`customCa.enabled` with it), so the application is never pointed at an
+empty file. On ECS, which mounts no secret as a file, a container that
 starts first writes the file into a task volume where the chart mounts it
 ([how](platforms.md#settled-by-ecs)). `apply` reads the authorities each
 time it writes the Secret, from these places only:
@@ -1137,6 +1153,16 @@ yourself before an update whose migration cannot be undone.
 
 The same snapshot is taken when the version stays and the plan changes the
 database itself, such as a larger size from another profile.
+
+**Each change to a managed database or cache says whether it restarts
+it.** The plan's line reads `restarts (settings.tier)` or
+`online (settings.disk_size)`, attribute by attribute, from what each
+provider documents: a new machine type, a new major version or turning
+high availability on or off restarts Cloud SQL, while lifting
+`deletionProtection`, growing the disk or moving the backup window does
+not. Each recipe names its pages beside its list. A setting a recipe does
+not name, in a block it names (Cloud SQL's `settings`), counts as a
+restart, so an unknown change is never said to be safe.
 
 **Going back.** Putting an older version in the file is refused when the
 chart's description says `reversible: false`: the older code would run on a
