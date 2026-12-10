@@ -359,6 +359,11 @@ func refusedHold(w holdWords, version string, err error) updateHold {
 			h.Why = fmt.Sprintf("%s cannot be installed: %s.", version, strings.TrimSuffix(lines[0], "."))
 		}
 		h.Do = []string{"Read what the update would do: " + w.command("--check")}
+		if w.inCluster && strings.HasPrefix(err.Error(), "needs") {
+			// The updater reads the needs with its own identity on the
+			// cloud, which a person's run from their machine does not use.
+			h.Do = append(h.Do, fmt.Sprintf("If that reads it from your machine, the updater's identity on the cloud lacks a right it was given, or its binding was removed: differently apply --stack %s gives it again", w.stack))
+		}
 	}
 	return h
 }
