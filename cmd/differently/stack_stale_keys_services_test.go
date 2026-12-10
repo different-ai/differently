@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/different-ai/differently/internal/manifest"
+	"github.com/different-ai/differently/internal/platform/cloudrun"
 	"github.com/different-ai/differently/internal/platform/containerapps"
 )
 
@@ -75,6 +78,19 @@ func staleKeyThroughAnUpdate(t *testing.T, file, dir string, originals map[strin
 	if !there() {
 		t.Fatal("the key went with the rollback, and the version rolled back to reads it")
 	}
+	// The removal the rolled back version left keeps the key: what runs
+	// now is not what that apply rolled out.
+	var progress bytes.Buffer
+	stackProgress = &progress
+	if err := w.removeStaleKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !there() {
+		t.Fatal("the key went after the rollback, and the version rolled back to reads it")
+	}
+	if !strings.Contains(progress.String(), "Leaving SITE_URL in Secret notes: the stack changed since this version rolled out") {
+		t.Errorf("the removal after the rollback did not say why it left the key:\n%s", progress.String())
+	}
 	w = applyHeld(t, file)
 	if !there() {
 		t.Fatal("the key went before the retried version stayed healthy")
@@ -85,6 +101,24 @@ func staleKeyThroughAnUpdate(t *testing.T, file, dir string, originals map[strin
 	if there() {
 		t.Error("the key stayed once the new version stayed healthy")
 	}
+}
+
+// secretEnvEnd ends the chart's list of the main Secret's keys its
+// containers read.
+const secretEnvEnd = "      key: {{ $key }}\n{{- end }}\n{{- end -}}"
+
+// withHooks gives the chart in dir a part, hooks, with a Secret of its
+// own, notes-hooks, which the containers read while the part is on.
+func withHooks(t *testing.T, dir string) {
+	t.Helper()
+	editChart(t, dir, "stack.yaml", "\nparts:\n", "\nparts:\n  hooks:\n    description: Signs the notes' webhooks.\n"+
+		"    values:\n      hooks.enabled: true\n    secrets:\n      hooks:\n        value: hooks.existingSecret\n"+
+		"        keys:\n          HOOK_URL: {address: web}\n          HOOK_TOKEN: {generate: 32-bytes, rotate: restart}\n")
+	editChart(t, dir, "values.yaml", "\nrunner:\n", "\nhooks:\n  enabled: false\n  existingSecret: \"\"\n\nrunner:\n")
+	editChart(t, dir, "templates/_helpers.tpl", secretEnvEnd, "      key: {{ $key }}\n{{- end }}\n"+
+		"{{- if .Values.hooks.enabled }}\n{{- range $key := list \"HOOK_URL\" \"HOOK_TOKEN\" }}\n- name: {{ $key }}\n"+
+		"  valueFrom:\n    secretKeyRef:\n      name: {{ $.Values.hooks.existingSecret | quote }}\n      key: {{ $key }}\n"+
+		"{{- end }}\n{{- end }}\n{{- end -}}")
 }
 
 // staleDiff checks diff's lines for SITE_URL and OLD_TOKEN once the chart
@@ -482,7 +516,7 @@ func TestCloudRunASecretFromBeforeTheRecordKeepsItsKeys(t *testing.T) {
 	if steps := g.stepsSoFar(); strings.Contains(steps, "destroy secret") || len(g.secrets["notes-notes-SITE_URL"]) == 0 {
 		t.Errorf("a key with no record lost its secret: %s", steps)
 	}
-	hint := "Secret notes holds SITE_URL, which the description does not read. They were there before Differently recorded the keys it writes, so it leaves them; if nothing else reads them, take them out with: gcloud secrets delete notes-notes-SITE_URL --project=acme-prod"
+	hint := "Secret notes holds SITE_URL, which the description does not read. They were there before Differently recorded the keys it writes, so it leaves them; if nothing else reads them, take them out, every version for good, with: gcloud secrets delete notes-notes-SITE_URL --project=acme-prod"
 	if !strings.Contains(progress.String(), hint) {
 		t.Errorf("apply did not say how to take it out:\n%s", progress.String())
 	}
@@ -507,5 +541,118 @@ func TestCloudRunAnUpdateKeepsAStaleKeyUntilItStayedHealthy(t *testing.T) {
 	})
 	if got := g.releaseRecord(t).Secrets["notes"].Written; !slices.Equal(got, []string{"DATABASE_URL"}) {
 		t.Errorf("the record after the update: %v", got)
+	}
+}
+
+// Every key a record names keeps its secret while it is there, whether the
+// description lists it or not and whether a container reads it or not: a
+// value that turns a secretKeyRef off, or a Secret the description drops,
+// never destroys one. Only a key removeStaleKeys takes away goes. (The
+// chart contract refuses a stack whose pods read no key the description
+// lists, so the first case reaches apply only through a chart value the
+// check does not see.)
+func TestCloudRunKeepsEveryRecordedKeyThatIsThere(t *testing.T) {
+	record := &cloudRunRecord{Secrets: map[string]cloudRunSecret{
+		// SITE_URL is listed, its secretKeyRef switched off by a value;
+		// GONE_KEY's secret was taken out by hand.
+		"notes": {Written: []string{"DATABASE_URL", "SITE_URL"}, Made: []string{"OLD_TOKEN"},
+			Versions: map[string]string{"DATABASE_URL": "1", "SITE_URL": "1", "OLD_TOKEN": "1", "GONE_KEY": "2"}},
+		// A Secret the description no longer has.
+		"notes-hooks": {Written: []string{"HOOK_URL"}, Made: []string{"HOOK_TOKEN"}},
+		// One this identity may not read: every key stays.
+		"notes-denied": {Written: []string{"X"}},
+	}}
+	found := map[string][]string{"notes": {"DATABASE_URL", "OLD_TOKEN", "SITE_URL"}, "notes-hooks": {"HOOK_TOKEN", "HOOK_URL"}}
+	want := map[string][]string{
+		"notes":        {"DATABASE_URL", "OLD_TOKEN", "SITE_URL"},
+		"notes-hooks":  {"HOOK_TOKEN", "HOOK_URL"},
+		"notes-denied": {"X"},
+	}
+	if got := cloudRunKeep(record, found, nil); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("kept %v, want %v", got, want)
+	}
+	want["notes"] = []string{"DATABASE_URL", "OLD_TOKEN"}
+	if got := cloudRunKeep(record, found, map[string][]string{"notes": {"SITE_URL"}}); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("with SITE_URL taken away, kept %v, want %v", got, want)
+	}
+}
+
+// A Secret the description no longer has keeps every key: nothing says
+// the services that run once the apply is done do not read them.
+var hookRead = regexp.MustCompile(`google_secret_manager_secret\.key\["notes-notes-hooks-[A-Z_]+"\]\.secret_id`)
+
+func TestCloudRunASecretTheDescriptionDropsKeepsItsKeys(t *testing.T) {
+	dir := notesChart(t)
+	withHooks(t, dir)
+	g, file := cloudRunNotes(t, dir)
+	if err := os.WriteFile(file, []byte(cloudRunFile(dir)+"    parts: [hooks]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "apply", "-f", file)
+	hooks := map[string][]string{}
+	for _, k := range []string{"HOOK_URL", "HOOK_TOKEN"} {
+		id := cloudrun.SecretID("notes", "notes-hooks", k)
+		if len(g.secrets[id]) == 0 || !slices.Contains(g.keys, id) {
+			t.Fatalf("%s has no secret: %v", k, g.keys)
+		}
+		hooks[id] = slices.Clone(g.secrets[id])
+	}
+	if !hookRead.MatchString(g.applied) {
+		t.Fatalf("no service reads the part's Secret:\n%s", g.applied)
+	}
+
+	// The part goes, and its Secret with it.
+	if err := os.WriteFile(file, []byte(cloudRunFile(dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.stepsSoFar()
+	if out := mustCLI(t, "diff", "-f", file); strings.Contains(out, "destroy google_secret_manager_secret.key") {
+		t.Errorf("diff plans to destroy a dropped Secret's keys:\n%s", out)
+	}
+	for range 2 {
+		mustCLI(t, "apply", "-f", file)
+		if steps := g.stepsSoFar(); strings.Contains(steps, "destroy secret") {
+			t.Errorf("a dropped Secret's keys lost their secrets: %s", steps)
+		}
+		for id, versions := range hooks {
+			if !slices.Equal(g.secrets[id], versions) || !slices.Contains(g.keys, id) {
+				t.Errorf("%s went or changed", id)
+			}
+		}
+		if hookRead.MatchString(g.applied) {
+			t.Errorf("a service still reads the dropped Secret:\n%s", g.applied)
+		}
+	}
+	if r := g.releaseRecord(t).Secrets["notes-hooks"]; !slices.Equal(r.Written, []string{"HOOK_URL"}) {
+		t.Errorf("the dropped Secret's record: %+v", r)
+	}
+}
+
+func TestECSASecretTheDescriptionDropsKeepsItsKeys(t *testing.T) {
+	f := ecsSetup(t)
+	dir := notesChart(t)
+	withHooks(t, dir)
+	file := setup(t, ecsNotesFile(dir, "    parts: [hooks]\n"))
+	mustCLI(t, "apply", "-f", file)
+	before, _ := ecsSecret(t, f.secrets[ecsStackSecret])
+	for _, k := range []string{"notes-hooks/HOOK_URL", "notes-hooks/HOOK_TOKEN"} {
+		if before[k] == "" {
+			t.Fatalf("the secret has no %s: %v", k, slices.Sorted(maps.Keys(before)))
+		}
+	}
+
+	if err := os.WriteFile(file, []byte(ecsNotesFile(dir, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setChartVersion(t, dir, "1.4.3")
+	mustCLI(t, "apply", "-f", file)
+	after, notes := ecsSecret(t, f.secrets[ecsStackSecret])
+	for _, k := range []string{"notes-hooks/HOOK_URL", "notes-hooks/HOOK_TOKEN"} {
+		if after[k] != before[k] {
+			t.Errorf("%s went or changed once the description dropped its Secret", k)
+		}
+	}
+	if notes["notes-hooks"][writtenAnnotation] != "HOOK_URL" {
+		t.Errorf("the dropped Secret's record: %v", notes["notes-hooks"])
 	}
 }

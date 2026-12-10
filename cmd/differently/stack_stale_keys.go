@@ -59,9 +59,23 @@ func (w *stackWork) keysWritten(secret chart.SecretUse, data, have map[string][]
 	return written, stale, !has || !slices.Equal(written, writtenKeys(notes))
 }
 
-// sayTaking says which keys of a Secret go.
-func sayTaking(secret string, keys []string) {
-	fmt.Fprintf(stackProgress, "  Taking %s out of Secret %s: the description no longer reads them\n", strings.Join(keys, ", "), secret)
+// sayTaking says which keys of a Secret go, and, when there is one, what
+// keeps or loses them.
+func sayTaking(secret string, keys []string, after ...string) {
+	line := fmt.Sprintf("Taking %s out of Secret %s: the description no longer reads them", strings.Join(keys, ", "), secret)
+	if len(after) > 0 {
+		line += ". " + after[0]
+	}
+	fmt.Fprintf(stackProgress, "  %s\n", line)
+}
+
+// sayChanged says why no stale key is taken away: the stack changed since
+// the Apply that left them, by another apply or a rollback, whose version
+// may read them again. The next apply decides.
+func sayChanged(stale []stackSecret) {
+	for _, s := range stale {
+		fmt.Fprintf(stackProgress, "  Leaving %s in Secret %s: the stack changed since this version rolled out, and the next differently apply decides\n", strings.Join(s.stale, ", "), s.name)
+	}
 }
 
 // stillWritten are the keys of stale that the record, as it is when they
@@ -203,7 +217,7 @@ func (w *stackWork) unreadHint(secret string, keys []string) string {
 		for i, k := range keys {
 			commands[i] = fmt.Sprintf("gcloud secrets delete %s --project=%s", cloudrun.SecretID(w.name, secret, k), w.at.Cloud.Target.Account)
 		}
-		return "take them out with: " + strings.Join(commands, "; ")
+		return "take them out, every version for good, with: " + strings.Join(commands, "; ")
 	}
 	return ""
 }

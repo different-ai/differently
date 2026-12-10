@@ -1128,7 +1128,7 @@ func (p containerAppsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	}
 	// The keys the description no longer reads go once the apps run
 	// without them, or, in an update, once they stayed healthy.
-	w.stale = stale
+	w.stale, w.staleAt = stale, caRolledOut(next)
 	if !w.holdStale {
 		if err := w.removeStaleKeys(ctx); err != nil {
 			return err
@@ -1151,6 +1151,10 @@ func (w *stackWork) removeStaleFromContainerApps(ctx context.Context) error {
 	rec, err := f.record(ctx)
 	if err != nil || rec == nil {
 		return err
+	}
+	if caRolledOut(rec) != w.staleAt {
+		sayChanged(w.stale)
+		return nil
 	}
 	removed := false
 	for _, s := range w.stale {
@@ -1477,7 +1481,16 @@ func (f *caFound) setSecret(ctx context.Context, vault, name string, value []byt
 		if _, rerr := f.az(ctx, "keyvault", "secret", "recover", "--vault-name", vault, "--name", name, "--output", "none"); rerr != nil {
 			return fmt.Errorf("az could not recover secret %s of key vault %s, deleted and still kept, to write it again: %w", name, vault, rerr)
 		}
-		err = set()
+		// Key Vault may still refuse the name while the recovery
+		// finishes: tried again a few times, a little apart.
+		for try := 0; ; try++ {
+			if err = set(); err == nil || try == 5 || !strings.Contains(err.Error(), "Conflict") {
+				break
+			}
+			if serr := watchSleep(ctx, caEvery); serr != nil {
+				return serr
+			}
+		}
 	}
 	if err != nil {
 		if strings.Contains(err.Error(), "Forbidden") || strings.Contains(err.Error(), "does not have secrets set permission") {
@@ -1486,6 +1499,16 @@ func (f *caFound) setSecret(ctx context.Context, vault, name string, value []byt
 		return fmt.Errorf("az could not write secret %s to key vault %s: %w", name, vault, err)
 	}
 	return nil
+}
+
+// caRolledOut is what the record says runs: the version, and each app's
+// revision, which another apply or a rollback changes.
+func caRolledOut(r *caRecord) string {
+	out := r.Status + " " + r.Version
+	for _, name := range sortedKeysOf(r.Apps) {
+		out += " " + name + "=" + r.Apps[name].Revision
+	}
+	return out
 }
 
 // caDeletedButRecoverable says Key Vault refused a name that a deleted

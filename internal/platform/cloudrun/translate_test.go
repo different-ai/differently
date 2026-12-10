@@ -470,6 +470,10 @@ func TestAKeptKeyKeepsItsSecret(t *testing.T) {
 	var ids []string
 	for _, sec := range r.Secrets {
 		ids = append(ids, sec.ID)
+		// Only the key no container reads is kept, and nothing writes it.
+		if sec.Kept != (sec.Key == "old_token") {
+			t.Errorf("%s kept: %v", sec.ID, sec.Kept)
+		}
 	}
 	if !slices.Equal(ids, []string{"app-db-url", "app-db-old_token"}) {
 		t.Errorf("secrets %v", ids)

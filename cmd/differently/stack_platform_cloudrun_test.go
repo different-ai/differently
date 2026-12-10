@@ -379,6 +379,8 @@ type fakePlanFile struct {
 	Keys, Gone []string
 }
 
+var tfKeyTargetRE = regexp.MustCompile(`^google_secret_manager_secret\.key\["([^"]+)"\]$`)
+
 var tfKeysRE = regexp.MustCompile(`resource "google_secret_manager_secret" "key" \{\n\s+for_each\s+= toset\(\[([^\]]*)\]\)`)
 
 // keysPlanned are the keys' secrets a configuration has, and whether it
@@ -477,12 +479,26 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 				p.Changes = append(p.Changes, address+".destroy")
 			}
 		}
-		// The keys' secrets, when the plan reaches them.
-		if keys, ok := keysPlanned(p.Main); ok && (len(p.Targets) == 0 || slices.Contains(p.Targets, "google_secret_manager_secret.key")) {
+		// The keys' secrets, when the plan reaches them: all of them, or
+		// the instances it targets, of which it destroys those the
+		// configuration does not have.
+		var instances []string
+		for _, t := range p.Targets {
+			if m := tfKeyTargetRE.FindStringSubmatch(t); m != nil {
+				instances = append(instances, m[1])
+			}
+		}
+		keys, ok := keysPlanned(p.Main)
+		whole := ok && (len(p.Targets) == 0 || slices.Contains(p.Targets, "google_secret_manager_secret.key"))
+		if whole || len(instances) > 0 {
 			p.Keys = append([]string{}, keys...)
+			if !whole {
+				p.Keys = slices.Clone(g.keys)
+			}
 			for _, k := range g.keys {
-				if !slices.Contains(keys, k) {
+				if !slices.Contains(keys, k) && (whole || slices.Contains(instances, k)) {
 					p.Gone = append(p.Gone, k)
+					p.Keys = slices.DeleteFunc(p.Keys, func(x string) bool { return x == k })
 					p.Changes = append(p.Changes, fmt.Sprintf("google_secret_manager_secret.key[%q].destroy", k))
 				}
 			}

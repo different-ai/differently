@@ -54,15 +54,22 @@ All notable changes are recorded here. The format follows
   stayed healthy. ECS writes a new version of the stack's secret without
   the key, Container Apps deletes the key's Key Vault secret (the vault
   keeps it 7 days, and a later version that writes the key again recovers
-  it first), and Cloud Run destroys the key's Secret Manager secret. Before
-  taking a key away, Differently reads the record again and takes only a
-  key it still names as written and not generated; a key in no record
-  stays. On Cloud Run this also ends a worse loss: the configuration
-  destroyed a key's secret, every version with it, as soon as no container
-  read the key, in the first step of the rollout, before the services had
-  moved and for a generated key as well. A key's secret now stays until
-  Differently takes it away, and a generated key's stays for good. On ECS
-  a change to the records alone no longer restarts the services.
+  it first), and Cloud Run destroys the key's Secret Manager secret, for
+  good (an apply that targets only that key's secret). Before taking a key
+  away, Differently reads the record again and takes only a key it still
+  names as written and not generated, and only while the services run
+  what that apply rolled out: after another apply or a rollback it leaves
+  the key and the next `apply` decides. A key in no record stays, and so
+  does every key of a Secret the description no longer has. On Cloud Run
+  this also ends a worse loss: the configuration destroyed a key's secret,
+  every version with it, as soon as no container read the key, in the
+  first step of the rollout, before the services had moved, for a
+  generated key as well, and for every key of a Secret the description
+  dropped. A key's secret now stays until Differently takes it away, and a
+  generated key's stays for good. On ECS a change to the records alone no
+  longer restarts the services, and a Secret the description drops keeps
+  its keys in the stack's secret. On Container Apps writing a key again
+  waits briefly when Key Vault is still recovering its deleted secret.
 
 - **A stack applies into a namespace someone else made, with a role that
   covers only that namespace.** Someone given the `edit` or `admin` role in

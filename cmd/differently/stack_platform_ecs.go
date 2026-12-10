@@ -908,7 +908,19 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	for need, c := range provided {
 		connections[need] = c
 	}
+	// A key of a Secret the description no longer has stays: nothing
+	// says the services that run once this apply is done do not read it,
+	// and the secret's keys are not taken away as a side effect.
 	next := map[string]string{}
+	described := map[string]bool{}
+	for _, secret := range p.AllSecrets() {
+		described[secret.Name] = true
+	}
+	for k, v := range all {
+		if name, _, _ := strings.Cut(k, "/"); k != ecsNotes && !described[name] {
+			next[k] = v
+		}
+	}
 	var changed []string
 	// stale are the Secrets whose keys the description no longer reads:
 	// they go once the services run without them.
@@ -1098,6 +1110,7 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			if err := pl.record(ctx, w.name, r); err != nil {
 				return err
 			}
+			w.staleAt = ecsRolledOut(&r)
 			if len(t.Hosts) > 0 && lb.DNSName != "" {
 				say("Reached at %s: point the DNS of %s there (a CNAME, or an alias record; a dns entry that names the stack makes them)", lb.DNSName, strings.Join(t.Hosts, ", "))
 			}
@@ -1162,6 +1175,12 @@ func withoutNotes(all map[string]string) map[string]string {
 // reads only the keys its definition names, so none restarts.
 func (w *stackWork) removeStaleFromECS(ctx context.Context) error {
 	pl := w.at.ECS
+	if r, err := pl.release(ctx, w.name); err != nil {
+		return err
+	} else if ecsRolledOut(r) != w.staleAt {
+		sayChanged(w.stale)
+		return nil
+	}
 	all, err := pl.readSecret(ctx, w.name)
 	if err != nil || all == nil {
 		return err
@@ -1195,6 +1214,20 @@ func (w *stackWork) removeStaleFromECS(ctx context.Context) error {
 	}
 	all[ecsNotes] = string(b)
 	return pl.writeSecret(ctx, pl.secretName(w.name), all)
+}
+
+// ecsRolledOut is what the record says runs: the version, and each
+// service's and schedule's task definition, which another apply or a
+// rollback changes.
+func ecsRolledOut(r *ecsRelease) string {
+	if r == nil {
+		return ""
+	}
+	out := r.Status + " " + r.Version
+	for _, k := range sortedKeysOf(r.Serving) {
+		out += " " + k + "=" + r.Serving[k]
+	}
+	return out
 }
 
 // keep is what each service and schedule runs now, for those the new

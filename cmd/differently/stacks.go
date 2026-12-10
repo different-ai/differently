@@ -71,8 +71,11 @@ type stackWork struct {
 	// once the new version stayed healthy (removeStaleKeys).
 	stale     []stackSecret
 	holdStale bool
-	// cloudRun is what the last Apply on Cloud Run rolled out, which its
-	// removeStaleKeys needs.
+	// staleAt is, on a container service, what the platform said of the
+	// rollout when Apply left stale keys: removeStaleKeys takes none away
+	// once another apply or a rollback changed it. cloudRun is what the
+	// last Apply on Cloud Run rolled out, which its removeStaleKeys needs.
+	staleAt  string
 	cloudRun *cloudRunRollout
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds

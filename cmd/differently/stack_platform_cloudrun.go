@@ -412,28 +412,58 @@ func recordKeys(r cloudRunSecret) []string {
 	return slices.Compact(keys)
 }
 
-// cloudRunKeep are the keys of each of the stack's Secrets whose secrets
-// the configuration keeps though the description no longer reads them
-// (cloudrun.Settings.Keep): each key the record names, unless gone names
-// it. found are the Secrets as they were read, by name: a key not there
-// has no secret to keep. A Secret not read keeps every key its record
-// names.
-func cloudRunKeep(w *stackWork, record *cloudRunRecord, found, gone map[string][]string) map[string][]string {
+// cloudRunKeep are the keys whose secrets the configuration keeps
+// whether a container reads them or not (cloudrun.Settings.Keep): each key
+// the record names, of every Secret it names, the description's or not,
+// unless gone names it. A chart that stops reading a key, a value that
+// turns its reading off, a Secret the description drops: none takes a
+// secret away; only removeStaleKeys does. found are the Secrets as they
+// were read, by name: a key not there has no secret to keep. A Secret not
+// read keeps every key its record names.
+func cloudRunKeep(record *cloudRunRecord, found, gone map[string][]string) map[string][]string {
 	keep := map[string][]string{}
-	for _, secret := range w.dep.AllSecrets() {
-		read := map[string]bool{}
-		for _, k := range secret.Keys {
-			read[k.Key] = true
-		}
-		there, wasRead := found[secret.Name]
-		for _, k := range recordKeys(record.Secrets[secret.Name]) {
-			if read[k] || slices.Contains(gone[secret.Name], k) || wasRead && !slices.Contains(there, k) {
+	for name, r := range record.Secrets {
+		there, wasRead := found[name]
+		for _, k := range recordKeys(r) {
+			if slices.Contains(gone[name], k) || wasRead && !slices.Contains(there, k) {
 				continue
 			}
-			keep[secret.Name] = append(keep[secret.Name], k)
+			keep[name] = append(keep[name], k)
 		}
 	}
 	return keep
+}
+
+// readRecorded reads, through r, each Secret the record names that was not
+// read yet: a Secret the description no longer has, or one the chart
+// renders itself. Its keys keep their secrets only if they are there. A
+// Secret this identity may not read stays unread, and keeps every key.
+func readRecorded(ctx context.Context, r cloudRunStack) error {
+	for _, name := range slices.Sorted(maps.Keys(r.record.Secrets)) {
+		if _, read := r.found[name]; read {
+			continue
+		}
+		if _, _, err := r.secret(ctx, name); err != nil && !errors.Is(err, errSecretsDenied) {
+			return err
+		}
+	}
+	return nil
+}
+
+// cloudRunServing is what each of the stack's services serves, as Cloud
+// Run says: removeStaleKeys takes nothing away once it is no longer what
+// the Apply that left the keys saw.
+func cloudRunServing(ctx context.Context, at stackPlace) (string, error) {
+	services, err := cloudRunList(ctx, at, "services")
+	if err != nil {
+		return "", err
+	}
+	var serving []string
+	for _, s := range services {
+		serving = append(serving, s.Metadata.Name+"="+s.serving())
+	}
+	slices.Sort(serving)
+	return strings.Join(serving, ","), nil
 }
 
 // foundKeys are the keys of each Secret read, by name.
@@ -476,12 +506,20 @@ type cloudRunRollout struct {
 
 // removeStaleFromCloudRun takes away the secret of each stale key that the
 // record, read again, still names as written and not generated: the
-// configuration as rolled out, without those secrets, applied to the
-// keys' secrets alone, which destroys them, every version with them. The
-// record then drops them.
+// configuration as rolled out, without those secrets, applied to those
+// secrets alone, which destroys them, every version with them, for good.
+// The record then drops them. Once the services serve something else than
+// this Apply left, another apply or a rollback came since, and nothing is
+// taken away.
 func (w *stackWork) removeStaleFromCloudRun(ctx context.Context) error {
 	last := w.cloudRun
 	if last == nil {
+		return nil
+	}
+	if now, err := cloudRunServing(ctx, w.at); err != nil {
+		return err
+	} else if now != w.staleAt {
+		sayChanged(w.stale)
 		return nil
 	}
 	record, err := readCloudRunRecord(ctx, w.at)
@@ -518,11 +556,15 @@ func (w *stackWork) removeStaleFromCloudRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var ids []string
 	for _, name := range slices.Sorted(maps.Keys(gone)) {
-		sayTaking(name, gone[name])
+		sayTaking(name, gone[name], "Secret Manager deletes their secrets, and every version, for good")
+		for _, k := range gone[name] {
+			ids = append(ids, cloudrun.SecretID(w.name, name, k))
+		}
 	}
 	engine := cloudRunEngine()
-	plan, err := engine.Plan(ctx, cfg, tfrun.PlanOptions{CreateState: true, Targets: cloudrun.KeyTargets})
+	plan, err := engine.Plan(ctx, cfg, tfrun.PlanOptions{CreateState: true, Targets: cloudrun.KeyTargets(ids)})
 	if err != nil {
 		return err
 	}
@@ -808,9 +850,14 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	// The plan keeps the secret of each key the description no longer
-	// reads, as apply does, but for the stale ones, which go after it.
-	settings.Keep = cloudRunKeep(w, record, foundKeys(reader.found), cloudRunStaleKeys(w, record, reader.found))
+	// The plan keeps the secret of each key the record names, as apply
+	// does, but for the stale ones, which go after it.
+	if !w.secretsDenied {
+		if err := readRecorded(ctx, reader); err != nil {
+			return nil, err
+		}
+	}
+	settings.Keep = cloudRunKeep(record, foundKeys(reader.found), cloudRunStaleKeys(w, record, reader.found))
 	form, err := chart.PortableOf(rendered, w.dep.Namespace)
 	if err != nil {
 		return nil, err
@@ -875,18 +922,18 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if record.Secrets == nil {
 		record.Secrets = map[string]cloudRunSecret{}
 	}
-	connections, secrets, _, snapshots, err := w.applySecrets(ctx, cloudRunStack{w: w, at: w.at, record: record}, nil, say)
+	reader := cloudRunStack{w: w, at: w.at, record: record, found: map[string]map[string][]byte{}}
+	connections, secrets, _, snapshots, err := w.applySecrets(ctx, reader, nil, say)
 	if err != nil {
 		return err
 	}
-	// Every key the description no longer reads keeps its secret through
-	// the rollout: a stale one until removeStaleKeys takes it away, any
-	// other for good.
-	found := map[string][]string{}
-	for _, s := range secrets {
-		found[s.name] = slices.Sorted(maps.Keys(s.data))
+	// Every key whose secret is there keeps it through the rollout,
+	// whether a container still reads it or not: a stale one until
+	// removeStaleKeys takes it away, any other for good.
+	if err := readRecorded(ctx, reader); err != nil {
+		return err
 	}
-	recipe, settings, rendered, err := cloudRunRecipe(ctx, w, connections, record, cloudRunKeep(w, record, found, nil))
+	recipe, settings, rendered, err := cloudRunRecipe(ctx, w, connections, record, cloudRunKeep(record, foundKeys(reader.found), nil))
 	if err != nil {
 		return err
 	}
@@ -994,6 +1041,11 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 	// The keys the description no longer reads go once the services run
 	// without them, or, in an update, once they stayed healthy.
 	w.stale, w.cloudRun = staleSecrets(secrets), &cloudRunRollout{settings: settings, rendered: rendered}
+	if len(w.stale) > 0 {
+		if w.staleAt, err = cloudRunServing(ctx, w.at); err != nil {
+			return err
+		}
+	}
 	if !w.holdStale {
 		if err := w.removeStaleKeys(ctx); err != nil {
 			return err
@@ -1026,6 +1078,10 @@ func writeCloudRunSecrets(ctx context.Context, w *stackWork, recipe *cloudrun.Re
 	charts := renderedSecrets(rendered)
 	var written []string
 	for _, s := range recipe.Secrets {
+		if s.Kept {
+			// No container reads it: its secret stays as it is.
+			continue
+		}
 		var value []byte
 		switch {
 		case s.Registry != "":

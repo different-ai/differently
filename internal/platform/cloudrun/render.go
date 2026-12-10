@@ -24,10 +24,16 @@ const (
 	planResource  = "google_backup_dr_backup_plan.files"
 )
 
-// KeyTargets are the keys' secrets and who may read them: a targeted
-// apply of these alone takes away the secret of a key the configuration
-// no longer keeps, and changes nothing else.
-var KeyTargets = []string{secretResource, secretAccessResource}
+// KeyTargets are the secrets of the keys with these IDs and who may read
+// them: a targeted apply of these alone takes away those the configuration
+// no longer keeps, and changes no other key's secret.
+func KeyTargets(ids []string) []string {
+	var targets []string
+	for _, id := range ids {
+		targets = append(targets, fmt.Sprintf("%s[%q]", secretResource, id), fmt.Sprintf("%s[%q]", secretAccessResource, id))
+	}
+	return targets
+}
 
 // Annotations every revision and execution carries: what is deployed.
 const (
