@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **A desired end state, partly built.** This page says where deploying applications with Differently is going and why. Each piece is marked as merged, in an open pull request, or not built in [the status table](#status), dated 2026-12-02. The December 2 tables record the review before integration. The [RC.3 changelog](https://github.com/different-ai/differently/blob/pre-release/CHANGELOG.md) and [deployment guide](deploy.md) describe the candidate. |
-| Checked on | A local Kubernetes cluster (kind) with a test chart of public images, and on kind the cluster's ingress together with a chart that uses it. The [OpenWork Den 0.18.75 evaluation](../guides/openwork.md#deploy-den-with-the-product-cli) also ran on kind. One stack has since run in a real cloud account: OpenWork 0.18.76 on Google Cloud on 2026-12-04, on a cluster, with a managed database and cache ([the run](verification.md#run-on-google-cloud-december-4-2026)). Nothing has run on AWS or Azure, and an application with no cluster is tested against fakes of each cloud's tools only. |
+| Checked on | A local Kubernetes cluster (kind) with a test chart of public images, and on kind the cluster's ingress together with a chart that uses it. The [OpenWork Den 0.18.75 evaluation](../guides/openwork.md#deploy-den-with-the-product-cli) also ran on kind. Stacks have since run in a real cloud account, on GKE: OpenWork 0.18.76 on 2026-12-04 with a managed database and cache ([the run](verification.md#run-on-google-cloud-december-4-2026)); OpenWork 0.18.79 on Cloud SQL and Memorystore, and an update from 0.18.78 through OpenWork's signed feed, on 2026-12-09 (Los Angeles) ([the run](verification.md#run-on-google-cloud-december-9-2026)); and the same evening a test chart with a managed bucket whose in-cluster updater took updates as its Google identity ([the run](verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). Nothing has run on AWS or Azure, and an application with no cluster is tested against fakes of each cloud's tools only. |
 
 Differently places and governs sandboxes. It is being grown to deploy the
 whole application that uses those sandboxes, beside them, in the customer's
@@ -664,8 +664,10 @@ with it. Pull requests 249, 260, 263, 267, 269, 271, 272, 273 and 274 are one
 chain, each stacked on the one before; 279 and 280 are stacked on its end.
 [Verify on real accounts](verification.md) is the runbook for proving all of
 this for real, cheapest step first. Its local steps have run, and its cluster
-and managed database steps ran once, on Google Cloud on 2026-12-04
-([the run](verification.md#run-on-google-cloud-december-4-2026)); no step has
+and managed database steps ran on Google Cloud on 2026-12-04
+([the run](verification.md#run-on-google-cloud-december-4-2026)) and again on
+2026-12-09 (Los Angeles)
+([the run](verification.md#run-on-google-cloud-december-9-2026)); no step has
 run on AWS or Azure.
 
 | Piece | State | Proven on |
@@ -699,8 +701,8 @@ run on AWS or Azure.
 | `secret:` references for a stack's secrets; External Secrets Operator | Not built | |
 | One command for the cluster and the application | Not built: `cloud apply`, then `apply` | |
 | An application on ECS, Cloud Run or Container Apps, with no cluster | ECS: pull request 354 ([on Amazon ECS](deploy.md#on-amazon-ecs)). Cloud Run: pull request 353 ([on Cloud Run](deploy.md#on-cloud-run)). Container Apps: pull request 355 ([on Azure Container Apps](deploy.md#on-azure-container-apps)) | ECS: a fake AWS CLI and OpenTofu, and the rendered files validated. Cloud Run: a fake `gcloud` and OpenTofu, and the recipe's files validated. Container Apps: a fake `az` and `tofu` with the real Helm, and the recipe's files validated. Nothing run on a cloud. |
-| A managed need created on a real cloud | Run once, on Google Cloud on 2026-12-04: Cloud SQL for MySQL and Memorystore for Valkey ([the run](verification.md#run-on-google-cloud-december-4-2026)). **Not run** on AWS or Azure, and no bucket has been created on any cloud. | |
-| OpenWork deployed this way | Run once, on a cluster: OpenWork 0.18.76 from its published chart on GKE on 2026-12-04, with the description in [`examples/stacks/openwork`](../../examples/stacks/openwork/README.md) ([the run](verification.md#run-on-google-cloud-december-4-2026)). **Not run** on AWS or Azure, or with no cluster. OpenWork ships no `stack.yaml` of its own. | |
+| A managed need created on a real cloud | Run on Google Cloud: Cloud SQL for MySQL and Memorystore for Valkey on 2026-12-04 ([the run](verification.md#run-on-google-cloud-december-4-2026)) and 2026-12-09 ([the run](verification.md#run-on-google-cloud-december-9-2026)), and a Cloud Storage bucket with its HMAC key on 2026-12-09 ([the run](verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). **Not run** on AWS or Azure. | |
+| OpenWork deployed this way | Run on a cluster, on GKE: 0.18.76 from its published chart on 2026-12-04, with the description in [`examples/stacks/openwork`](../../examples/stacks/openwork/README.md) ([the run](verification.md#run-on-google-cloud-december-4-2026)), and 0.18.79, which carries its own `stack.yaml`, on 2026-12-09 with an update from 0.18.78 through OpenWork's signed feed ([the run](verification.md#run-on-google-cloud-december-9-2026)). **Not run** on AWS or Azure, or with no cluster. | |
 
 ## Open questions
 

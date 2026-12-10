@@ -427,7 +427,7 @@ live and changes nothing. The value is never in the setup file, `diff` or
 |---|---|
 | The key was revoked on the server, or the Secret lost it | `needs.sandboxes: key …: (missing or revoked) → made anew`. A new key is made, any live key under the same name is revoked first, and the services restart to read it. |
 | The need was taken away (its part turned off, or the chart dropped it) | `needs.sandboxes: no longer used: its key … is revoked`. The key is revoked and its record removed. The project, its sandboxes and its history are left. A Secret that belonged only to the part stays in the namespace, holding a key that no longer works. |
-| The whole stack was taken out of the file | Nothing: [removing a stack is not built](#what-is-not-built). The key stays live until you revoke it: `differently key list` shows `stack-<stack>-<need>`, and `differently key revoke ID` ends it. |
+| The whole stack was taken out of the file, or removed with `differently remove` | Nothing: neither revokes the key, and [`differently remove`](#remove-a-stack) leaves the project. The key stays live until you revoke it: `differently key list` shows `stack-<stack>-<need>`, and `differently key revoke ID` ends it. |
 
 **When it is refused.** `diff` and `apply` block the stack, and change
 nothing, when:
@@ -943,7 +943,7 @@ says that the change lifts the protection, and the cloud then lets you
 delete it with its own tools. A lock or flag does not stop a person with
 access to the data from emptying it with SQL.
 
-On Google Cloud this ran on 2026-12-10 with Cloud SQL for MySQL and
+On Google Cloud this ran on 2026-12-09 (Los Angeles) with Cloud SQL for MySQL and
 Memorystore for Valkey. Memorystore's certificate names the instance's IPs,
 the address the application connects to, and a check against another IP
 fails. The Cloud SQL certificate names only the instance's DNS name, which
@@ -951,7 +951,7 @@ the URL carries. Nothing has run on AWS or Azure. One thing the clouds do
 not document is open until it does: which root signs Azure Managed Redis's
 certificate. If it is not as assumed, the connection fails the check and
 the application cannot connect: it fails closed, never open
-([verifying stacks](verification.md#run-on-google-cloud-december-10-2026)).
+([verifying stacks](verification.md#run-on-google-cloud-december-9-2026)).
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,

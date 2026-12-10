@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster (with an [identity on the cloud](#a-stack-with-managed-needs) for a stack's managed needs on AWS, Google Cloud and Azure), and the switch in the local console. Every report says why a newer version waits and what to change or run. [What is not built](#what-is-not-built). |
-| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version, the updater's objects and its identity on each cloud against a fake cluster with real Helm and fake cloud CLIs; the console switch in a browser. On a real GKE cluster on 2026-12-10, with OpenWork's signed feed: the in-cluster updater reading and verifying the feed and refusing a version that asked for more, `update --check`, and `update --accept-downtime` with its watch. Not yet: an update the updater takes on its own, a rollback, or an updater identity in a real cloud account ([how it was checked](#how-it-was-checked)). |
+| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version, the updater's objects and its identity on each cloud against a fake cluster with real Helm and fake cloud CLIs; the console switch in a browser. On a real GKE cluster on 2026-12-09 (Los Angeles), with OpenWork's signed feed: the in-cluster updater reading and verifying the feed and refusing a version because the file still gave an input the new chart dropped (`inputs.mailHost`), `update --check`, and `update --accept-downtime` with its watch. The same evening with a test chart: on kind, the CronJob taking an update in its window on its own and a rollback of an update that did not stay healthy; on GKE, Jobs started by hand from the CronJob taking updates as its Google identity through Workload Identity, for a stack with a managed bucket. Not yet: an updater identity on AWS or Azure, or one that snapshots a database ([how it was checked](#how-it-was-checked)). |
 
 An application installed in a customer's own cloud is hard to keep current.
 Nobody is watching the vendor's releases, an update is a migration someone
@@ -668,15 +668,24 @@ packaged by real Helm, tests run:
 The updater image was built from `build/updater.Dockerfile`; its `-aws`,
 `-gcp` and `-azure` images were not built locally.
 
-On 2026-12-10 the released updater image (`0.1.0-rc.9`, by digest) ran as
-the CronJob on a GKE cluster for OpenWork 0.18.78. It read OpenWork's
-signed feed, verified it, pulled 0.18.79 in the cluster and refused it for
-an input the file still gave. A person then took the version with
-`update --accept-downtime`, and the application stayed ready through the
-watch
-([the run](verification.md#run-on-google-cloud-december-10-2026)). No
-update the updater takes on its own, no rollback, and no updater identity
-in a real AWS, Google Cloud or Azure account has run yet. What only a real account can
+On 2026-12-09 (Los Angeles) the released updater image (`0.1.0-rc.9`, by
+digest) ran as the CronJob on a GKE cluster for OpenWork 0.18.78. It read
+OpenWork's signed feed, verified it, pulled 0.18.79 in the cluster and
+refused it because the file still gave `inputs.mailHost`, an input 0.18.79
+no longer asks for. A person then took the version with `update
+--accept-downtime`, and the application stayed ready through the watch
+([the run](verification.md#run-on-google-cloud-december-9-2026)).
+
+The same evening, with a test chart
+([the run](verification.md#run-on-kind-updates-and-limited-access-december-9-2026)):
+on kind the CronJob took an update on its own at its window's opening
+minute, and an update that did not stay healthy was rolled back and held.
+On GKE, with the same released image, Jobs started by hand from the
+CronJob of a stack with a managed bucket took its Google identity through
+Workload Identity, read the needs' state, checked the bucket's HMAC key and
+took three updates, 1.0.0 to 1.1.2, with no person running `differently
+update`. No updater identity on AWS or Azure has run, and none that snapshots
+a database or reads its password. What only a real account can
 prove: that EKS accepts the session-tag conditions in the role's trust
 policy, that the secret RDS keeps carries the instance's ARN as
 `aws:rds:primaryDBInstanceArn`, and that Azure lets the custom role follow a

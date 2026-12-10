@@ -8,6 +8,18 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **What each command needs.** A new page, `docs/guides/permissions.md`,
+  says what each command reads and changes on a cluster and on each cloud,
+  and the smallest built-in role for it. On a cluster that is `edit` in
+  the stack's namespace for `diff`, `apply`, `update` and `status`. `view`
+  is not enough, because it excludes the Secrets Helm keeps releases in.
+  The in-cluster updater and the ingress need `cluster-admin` once. The page
+  also shows what you are told when the cluster refuses, and marks what has
+  not been run with a narrow account. The agents guide and the agent skill
+  link it. `docs/stacks/verification.md` records the run on kind of
+  December 9, 2026: version ranges, the window, downtime, feed problems, a
+  failed update, and people with `edit`, `admin` and `view` in one
+  namespace.
 - **A trial address, with no DNS.** A stack on a cluster may say
   `inputs.address: trial`. `diff` and `apply` read the address of the
   cluster's ingress controller and name the stack
@@ -24,7 +36,7 @@ All notable changes are recorded here. The format follows
   `differently-ingress`. `remove` reads no trial address, so a trial stack
   comes down after its controller is gone
   ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
-  In both GKE runs, on 2026-12-04 and 2026-12-10, the person looked up the
+  In both GKE runs, on 2026-12-04 and 2026-12-09, the person looked up the
   load balancer's IP, typed sslip.io names into the setup file and applied
   again.
 - **`apply` says what to do next.** Once it deploys a stack, `apply` lists
@@ -48,7 +60,7 @@ All notable changes are recorded here. The format follows
   every 30 seconds, for the cloud to give the controller's load balancer
   its address, and names it: its IPv4 address when it has one of each. Having none by then is not a failure: the next
   diff shows it ([the infrastructure file](docs/guides/infrastructure-file.md)).
-  The first apply on GKE on 2026-12-10 ran 13.6 minutes and ended with
+  The first apply on GKE on 2026-12-09 ran 13.6 minutes and ended with
   "the load balancer has no address yet; run diff again in a minute".
 
 - **Every update report says why a newer version waits, and what to do.**
@@ -95,7 +107,7 @@ All notable changes are recorded here. The format follows
     `differently update` takes: it says the version is held and that
     `--retry` tries it again. The console says a window that is open now,
     and until when, instead of when it next opens.
-  Found on GKE on 2026-12-10, and in a kind run of each update pattern
+  Found on GKE on 2026-12-09, and in a kind run of each update pattern
   ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
 - **A trial comes down in two reviewed steps.** `differently remove STACK`
   takes a stack away: a snapshot of each managed database whose cloud
@@ -156,8 +168,8 @@ All notable changes are recorded here. The format follows
   replace levels use the description the chart now carries. The full
   example keeps this folder's copy, the same with Workbot's Ingress added.
   Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
-  2026-12-10 on Google Cloud is recorded in
-  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  2026-12-09 (Los Angeles) on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-9-2026):
   the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
   on Cloud SQL and Memorystore with verified TLS.
 - **Agents and scripts wait with one command and read JSON.** In the real
@@ -413,50 +425,7 @@ All notable changes are recorded here. The format follows
   other way. The name now comes from the instance the module returns: the
   first plan leaves it unknown until the instance exists, and a later
   change to the instance does not replace the zone. Found by OpenWork
-  0.18.79 on GKE on 2026-12-10.
-- **`cloud diff` says truthfully what apply does about drift.** A drift
-  line used to say the cluster would change to match the file while the
-  plan left it alone, and a cluster with no node pool printed
-  `machine type: the file says e2-standard-4, the node pools use ` with an
-  empty value. Each line now ends with what the tool's plan does about that
-  attribute (`apply changes this to match the file`, `apply replaces the
-  node pool differently` or `apply leaves this as it is`), a missing pool
-  reads `the node pool differently is missing; apply creates it`, a value
-  the cloud did not return reads `none`, and a line still there under
-  `After apply:` says only that the cloud still reports it.
-  `cloud apply` says it installs OpenSandbox after a deploy only with
-  `runtime.opensandbox`, and says nothing of kubectl when no target gets a
-  cluster. A target that gets no cluster says what would give it one: a
-  stack on it with `runsOn: cluster`, with `egress` or with a chart that
-  cannot run on the container service, or `runtime.opensandbox`.
-- **A broken connection to the cluster is tried again.** `tls: bad record
-  MAC`, `TLS handshake timeout`, a reset connection or a lost HTTP/2
-  connection stopped `apply` mid-way. Reads of the cluster, `kubectl apply`,
-  `helm pull` and `helm show` of a chart, and a `helm upgrade` that wrote no
-  revision are now tried up to three times, 2 and 5 seconds apart, with a
-  line each time naming what the connection was to; a step that would act
-  twice, such as `rollout restart`, is not, and neither is a `helm upgrade`
-  whose release name does not come straight after `upgrade [--install]`.
-- **Lifting a database's protection no longer reads as a restart.** A
-  Cloud SQL change was read by its top-level attribute, so turning
-  `deletionProtection` off showed `restarts (deletion_protection,
-  settings)`. Changes are now read setting by setting
-  (`online (deletion_protection, settings.deletion_protection_enabled)`),
-  and every recipe's list of what restarts its database or cache follows
-  the provider's documentation, cited beside it. Turning high availability
-  on or off on Azure Database for PostgreSQL is now online, as Azure
-  documents. A Cloud SQL setting no recipe names still counts as a
-  restart.
-
-### Added
-
-- **`{needs: [...], field: hasCaCertificate}` tells a chart whether the
-  certificate authority file holds anything.** With only existing needs or
-  containers, the bundle of a `caCertificate` key is empty, and OpenWork's
-  chart mounted it as `NODE_EXTRA_CA_CERTS` all the same. The new value is
-  `true` when a named need is managed; OpenWork's example description sets
-  `customCa.enabled` with it. The key is still written, empty, for charts
-  that mount it unconditionally.
+  0.18.79 on GKE on 2026-12-09.
 
 ## [0.1.0-rc.9] — release candidate
 

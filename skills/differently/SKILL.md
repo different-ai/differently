@@ -177,7 +177,11 @@ For a cluster Differently creates, start from
 `differently init DIR --no-discover --target prod=aws:123456789012:us-east-1`
 (it adds `cluster` and `runtime.opensandbox`, which give the target a
 cluster) and add the stack. For a cluster that runs already, give the stack
-`context: KUBECTL_CONTEXT` instead of `target`.
+`context: KUBECTL_CONTEXT` instead of `target`. On a cluster, the context
+needs `edit` in the stack's namespace (`view` cannot read the Secrets Helm
+keeps releases in), and `cluster-admin` once for `updates.auto` and the
+ingress. When the cluster refuses, say which right the message names and
+who grants it ([what each command needs](https://different-ai.github.io/differently/docs/guides/permissions/index.md)).
 
 ```bash
 differently open .                      # no problem in the file
@@ -365,5 +369,6 @@ the destroyed cluster's kubectl context out of the kubeconfig.
 - Automatic updates: <https://different-ai.github.io/differently/docs/stacks/updates/index.md>
 - DNS entries: <https://different-ai.github.io/differently/docs/guides/dns/index.md>
 - GitHub Actions: <https://different-ai.github.io/differently/docs/stacks/ci/index.md>
+- What each command needs: <https://different-ai.github.io/differently/docs/guides/permissions/index.md>
 - Every command and flag: <https://different-ai.github.io/differently/docs/reference/cli/index.md>
 - Every page: <https://different-ai.github.io/differently/llms.txt>

@@ -75,7 +75,7 @@ organizations:
 # this target it is Cloud SQL for MySQL, created with Terraform, its password
 # read from Secret Manager into the Secret, and a snapshot taken before each
 # update. Run on Google Cloud with 0.18.76 on 2026-12-04 and 0.18.79 on
-# 2026-12-10, both with Memorystore as the cache (docs/stacks/verification.md);
+# 2026-12-09, both with Memorystore as the cache (docs/stacks/verification.md);
 # an update from 0.18.78 to 0.18.79 through the signed feed ran the same day,
 # with MySQL in the cluster. No snapshot before an update has run on a real
 # account.

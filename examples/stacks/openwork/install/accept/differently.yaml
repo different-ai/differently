@@ -3,8 +3,10 @@
 # (since 0.18.79 the chart carries one) and Differently's recipe: on this
 # target the `small` profile runs the database as Cloud SQL for MySQL.
 #
-# Run on Google Cloud on 2026-12-10, with deletion protection turned off for
-# the teardown (docs/stacks/verification.md). See ../../README.md.
+# This file has not been applied as written. On 2026-12-09 (Los Angeles) a
+# stack from another file, with the same chart version, the `small` profile
+# and deletion protection off, ran on Google Cloud (`openwork-fresh` in
+# docs/stacks/verification.md). See ../../README.md.
 version: 2
 installation: acme
 
