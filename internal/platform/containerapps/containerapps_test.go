@@ -185,7 +185,7 @@ func TestPlatformsChart(t *testing.T) {
 	})
 	t.Run("secrets are Key Vault references, never values", func(t *testing.T) {
 		for _, want := range []string{
-			`keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/` + SecretName("differently-check", "DATABASE_URL") + `"`,
+			`keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/` + SecretName("differently-check", "DATABASE_URL") + `"])`,
 			`passwordSecretRef = "` + RegistrySecret + `"`,
 			`role_definition_name = "Key Vault Secrets User"`,
 		} {
@@ -432,7 +432,7 @@ func TestSecretFilesAreSecretVolumes(t *testing.T) {
 		"mountPath = \"/etc/reader/ca\"",
 		"secretRef = \"" + SecretName("differently-check", "APP_SECRET") + "\"\n path = \"app.key\"",
 		"mountPath = \"/etc/reader/app.key\"\n subPath = \"app.key\"",
-		"keyVaultUrl = \"${azurerm_key_vault.stack.vault_uri}secrets/" + SecretName("differently-check", "DATA_KEY") + "\"",
+		"keyVaultUrl = join(\"\", [azurerm_key_vault.stack.vault_uri, \"secrets/" + SecretName("differently-check", "DATA_KEY") + "\"])",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("lacks %s:\n%s", want, main)
@@ -546,6 +546,24 @@ func TestSecretVersionsPinTheReferences(t *testing.T) {
 	}
 	if !strings.Contains(main, `secrets/`+SecretName("differently-check", "SESSION_SECRET")+`"`) {
 		t.Errorf("a secret with no version given is pinned:\n%s", main)
+	}
+}
+
+// A version is text a cloud tool answered. Whatever it holds stays inside
+// one string literal: a quote does not end the string, and a template
+// sequence is not read as an expression.
+func TestAVersionCannotLeaveItsStringLiteral(t *testing.T) {
+	s := specOf(t, "platforms")
+	name := SecretName("differently-check", "DATABASE_URL")
+	s.SecretVersions = map[string]string{name: `1", other = "${var.x}`}
+	main := squash(translate(t, s).Main)
+	want := `keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/` + name + `/1\", other = \"$${var.x}"])`
+	if !strings.Contains(main, want) {
+		i := strings.Index(main, "secrets/"+name)
+		if i < 0 {
+			t.Fatalf("no reference to %s:\n%s", name, main)
+		}
+		t.Errorf("the version left its string literal:\n got %s\nwant %s", main[max(0, i-70):min(len(main), i+120)], want)
 	}
 }
 

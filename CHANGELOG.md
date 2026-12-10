@@ -47,6 +47,14 @@ All notable changes are recorded here. The format follows
   numbers, and a release is above its own candidates. The releases feed,
   which the script reads when the list does not answer, is ordered the same
   way.
+- **A Key Vault address is written as one string literal.** On Container
+  Apps, each secret an app reads is a reference to
+  `<vault address>secrets/NAME/VERSION`, and the version is what `az`
+  answered. The rendered Terraform put that text between quotes of its own,
+  so a quote or a template sequence in it would have ended the string. It is
+  now `join("", [azurerm_key_vault.stack.vault_uri, "secrets/NAME/VERSION"])`,
+  with the literal written by the function that escapes every other value.
+  The address it evaluates to is the same.
 
 ## [0.1.0-rc.10] — release candidate
 

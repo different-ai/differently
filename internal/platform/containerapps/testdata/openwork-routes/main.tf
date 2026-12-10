@@ -190,12 +190,12 @@ resource "azapi_resource" "app_check-api" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -332,7 +332,7 @@ resource "azapi_resource" "app_check-gateway" {
         secrets = [
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -429,7 +429,7 @@ resource "azapi_resource" "app_check-router" {
         secrets = [
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -526,12 +526,12 @@ resource "azapi_resource" "app_check-web" {
         secrets = [
           {
             name        = "differently-check-session-secret-2d6f45"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-session-secret-2d6f45"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-session-secret-2d6f45"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -662,12 +662,12 @@ resource "azapi_resource" "app_check-worker" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -770,12 +770,12 @@ resource "azapi_resource" "job_check-audit" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -842,12 +842,12 @@ resource "azapi_resource" "job_check-prune" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -914,12 +914,12 @@ resource "azapi_resource" "job_check-sync" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
@@ -989,12 +989,12 @@ resource "azapi_resource" "job_check-migrate" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
           {
             name        = "registry-password"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/registry-password"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/registry-password"])
             identity    = local.identity_id
           },
         ]
