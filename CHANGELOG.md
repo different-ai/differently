@@ -12,9 +12,12 @@ All notable changes are recorded here. The format follows
   `scripts/release-prep.sh vX.Y.Z-rc.N` replaces the version where the 14
   files that name the current release name it, adds the changelog heading
   and starts the readiness page's section with the commits merged since the
-  previous tag. It refuses a working tree that is not clean and a version
-  that does not follow the current one. `make release-versions`, and a CI
-  job on every pull request, fail when those files name different releases.
+  previous tag. A heading such as `### Added` that pull requests repeated
+  under Unreleased becomes one, with every entry in order. It refuses a
+  working tree that is not clean, a branch without the tip of `pre-release`
+  and a version that does not follow the current one. `make
+  release-versions`, and a CI job on every pull request, fail when those
+  files name different releases.
 
 ### Fixed
 

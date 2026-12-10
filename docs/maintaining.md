@@ -252,8 +252,9 @@ What the releases so far have shown:
 - A release candidate starts with a prep PR. On a branch from
   `origin/pre-release` such as `chore/release-vX.Y.Z-rc.N`, with the tags
   fetched, run `scripts/release-prep.sh vX.Y.Z-rc.N`. It refuses on a
-  working tree that is not clean and on a version that is not the one after
-  the current release, then:
+  working tree that is not clean, on a branch that does not hold the tip of
+  `pre-release` (it fetches it from `origin` first) and on a version that is
+  not the one after the current release, then:
   - replaces the current version at each spot its table names in the 14
     files that name it (`scripts/release-prep.sh --files`): the chart's
     `appVersion` (the image tag a checkout install pulls), the image in
@@ -261,7 +262,10 @@ What the releases so far have shown:
     examples, the SDK READMEs, the agents guide and the website's pages.
     Nothing else changes, so a line about a past release keeps it, and test
     fixtures and example messages in `cmd/` and `internal/` keep theirs;
-  - adds the release's heading under Unreleased in `CHANGELOG.md`;
+  - adds the release's heading under Unreleased in `CHANGELOG.md`. Each
+    PR adds its own `### Added` or `### Fixed` there and merges keep both
+    sides, so first a heading repeated under Unreleased becomes one, with
+    every entry in the order it had;
   - adds an intro line and a `## vX.Y.Z-rc.N preparation` section to the
     readiness page, listing the commits merged since the previous tag, with
     `TODO(release-prep)` where you write what the candidate is for, what was

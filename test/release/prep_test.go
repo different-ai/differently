@@ -76,14 +76,16 @@ Agents.
 `
 
 type repo struct {
-	t   *testing.T
-	dir string
-	env []string
+	t      *testing.T
+	dir    string
+	origin string // a bare repository, the clone's origin
+	env    []string
 }
 
 // newRepo makes a repository whose listed files name cur, tagged vcur, with
 // commits after the tag: a pull request's squash commit, a merge of a side
-// branch and a commit pushed without a pull request.
+// branch and a commit pushed without a pull request. Its pre-release is
+// pushed to its origin, without the tags.
 func newRepo(t *testing.T, cur string) *repo {
 	t.Helper()
 	home := t.TempDir()
@@ -91,7 +93,7 @@ func newRepo(t *testing.T, cur string) *repo {
 	if err := os.WriteFile(gitconfig, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r := &repo{t: t, dir: t.TempDir(), env: append(os.Environ(),
+	r := &repo{t: t, dir: t.TempDir(), origin: t.TempDir(), env: append(os.Environ(),
 		"GIT_CONFIG_GLOBAL="+gitconfig, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")}
@@ -125,6 +127,9 @@ func newRepo(t *testing.T, cur string) *repo {
 	r.git("merge", "-q", "--no-ff", "-m", "chore: merge side into pre-release", "side")
 	r.write("notes.txt", "two\n")
 	r.commit("docs: a direct commit")
+	r.git("init", "-q", "--bare", r.origin)
+	r.git("remote", "add", "origin", r.origin)
+	r.git("push", "-q", "origin", "pre-release")
 	return r
 }
 
@@ -209,6 +214,9 @@ func TestPrepare(t *testing.T) {
 	if !strings.Contains(out, "These lines still name v2.3.4-rc.9") || !strings.Contains(out, "install.sh:") {
 		t.Errorf("output does not list the lines that still name v2.3.4-rc.9:\n%s", out)
 	}
+	if strings.Contains(out, "more than once") {
+		t.Errorf("output claims repeated headings in a changelog without any:\n%s", out)
+	}
 	if got := r.read(fixture); !strings.Contains(got, `"v2.3.4-rc.9"`) {
 		t.Errorf("%s, outside the list, changed:\n%s", fixture, got)
 	}
@@ -288,6 +296,18 @@ func TestPrepareRefuses(t *testing.T) {
 				r.git("clean", "-qfd")
 			},
 			want: []string{"v2.3.4-rc.9 is not in this branch's history"}},
+		{name: "behind origin's pre-release", version: "v2.3.4-rc.10",
+			setup: func(r *repo) {
+				// Someone else merges a pull request after this clone fetched.
+				other := filepath.Join(r.t.TempDir(), "other")
+				r.git("clone", "-q", "-b", "pre-release", r.origin, other)
+				r.git("-C", other, "commit", "-q", "--allow-empty", "-m", "fix(cli): merged later (#12)")
+				r.git("-C", other, "push", "-q", "origin", "pre-release")
+			},
+			want: []string{"does not hold the tip of origin/pre-release", `"fix(cli): merged later (#12)"`, "rebase onto it"}},
+		{name: "origin cannot be fetched", version: "v2.3.4-rc.10",
+			setup: func(r *repo) { r.git("remote", "set-url", "origin", filepath.Join(r.t.TempDir(), "gone")) },
+			want:  []string{"could not fetch pre-release from origin"}},
 		{name: "a file missed by the last prep", version: "v2.3.4-rc.10",
 			setup: func(r *repo) {
 				r.write("docs/deploy/day-2.md", listedFile(t, "docs/deploy/day-2.md", "2.3.4-rc.8"))
@@ -319,6 +339,97 @@ func TestPrepareRefuses(t *testing.T) {
 				t.Errorf("a refused prep changed the checkout:\nbefore:\n%s\nafter:\n%s", before, after)
 			}
 		})
+	}
+}
+
+// Merging pull requests one after another leaves a heading such as
+// "### Added" once for each under Unreleased; the prep makes it one, keeping
+// every entry in order, and leaves released sections as they are.
+func TestPrepareMergesRepeatedHeadings(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t, "2.3.4-rc.9")
+	const released = `## [2.3.4-rc.9] — release candidate
+
+### Added
+
+- Older one.
+
+### Added
+
+- Older two.
+`
+	r.write("CHANGELOG.md", `# Changelog
+
+## [Unreleased] — on pre-release
+
+### Added
+
+- **First.** It takes
+  two lines.
+
+### Fixed
+
+- Fix one.
+
+### Added
+
+- Second.
+
+- Third.
+
+### Changed
+
+- Change.
+
+### Fixed
+
+- Fix two.
+
+### Added
+
+- Fourth.
+
+`+released)
+	r.commit("docs: entries from three pull requests")
+	r.git("push", "-q", "origin", "pre-release")
+
+	out, err := r.run("v2.3.4-rc.10")
+	if err != nil {
+		t.Fatalf("prep failed: %v\n%s", err, out)
+	}
+	want := `# Changelog
+
+## [Unreleased] — on pre-release
+
+## [2.3.4-rc.10] — release candidate
+
+### Added
+
+- **First.** It takes
+  two lines.
+
+- Second.
+
+- Third.
+
+- Fourth.
+
+### Fixed
+
+- Fix one.
+
+- Fix two.
+
+### Changed
+
+- Change.
+
+` + released
+	if got := r.read("CHANGELOG.md"); got != want {
+		t.Errorf("CHANGELOG.md:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.Contains(out, "### Added (3), ### Fixed (2).") {
+		t.Errorf("output does not name the headings it merged:\n%s", out)
 	}
 }
 

@@ -12,14 +12,18 @@
 #     past release keeps it, and test fixtures and example messages in cmd/
 #     and internal/ are not in the table at all;
 #   - CHANGELOG.md gets "## [X.Y.Z-rc.N] — release candidate" under the
-#     Unreleased heading, so the entries listed there become this release's;
+#     Unreleased heading, so the entries listed there become this release's.
+#     A subsection heading that pull requests repeated there ("### Added"
+#     once for each) becomes one, with every entry in the order it had;
 #   - docs/release/vX.Y.Z-readiness.md gets an intro line and a
 #     "## vX.Y.Z-rc.N preparation" section listing the commits merged since
 #     the previous tag, with TODO(release-prep) where a person writes what
 #     the candidate is for and what was verified.
-# It refuses on a working tree that is not clean, on a version that is not
-# the one after the release the files name, and when that release's tag is
-# not in this branch's history. It commits, tags and pushes nothing.
+# It refuses on a working tree that is not clean, on a branch that does not
+# hold the tip of pre-release (it fetches it from origin first), on a
+# version that is not the one after the release the files name, and when
+# that release's tag is not in this branch's history. Beside that fetch it
+# only edits files: it commits, tags and pushes nothing.
 #
 # --check (`make release-versions`, CI's "release versions" job) fails when a
 # spot in the table names another version than the chart's appVersion or
@@ -183,6 +187,13 @@ prep() {
 	dirty=$(git status --porcelain)
 	[ -z "$dirty" ] || die "the working tree is not clean; commit or remove these first:
 $dirty"
+	# On an old copy of pre-release the readiness page would miss what was
+	# merged since. The refspec is explicit so that a clone of one branch
+	# gets origin/pre-release too.
+	git fetch -q origin +refs/heads/pre-release:refs/remotes/origin/pre-release ||
+		die "could not fetch pre-release from origin; a candidate is prepared on its tip"
+	git merge-base --is-ancestor refs/remotes/origin/pre-release HEAD ||
+		die "this branch does not hold the tip of origin/pre-release, $(git log -1 --format='%h "%s"' refs/remotes/origin/pre-release); rebase onto it or branch from it again"
 
 	check >/dev/null || die "fix the files above before preparing $tag"
 	prev=$(chart_version)
@@ -217,7 +228,44 @@ EOF
 	spots_check "$new"
 	[ "$failed" = 0 ] || die "after the edits a spot above does not name $new; git checkout -- . undoes this run"
 
-	# The changelog: what is under Unreleased becomes this release's.
+	# The changelog: what is under Unreleased becomes this release's. Each
+	# pull request adds its own "### Added" or "### Fixed" there, and merging
+	# them one after another keeps both sides; the entries of a repeated
+	# heading join its first one, in the order they appear. A section without
+	# a repeated heading is left as it is. The headings merged are printed.
+	merged=$(perl -0777 -pi -e '
+		s{^(## \[Unreleased\][^\n]*\n)(.*?)(?=^## |\z)}{$1 . merge($2)}mse;
+		sub merge {
+			my ($section) = @_;
+			my ($pre, $cur, @order, %count, %bodies) = ("");
+			for my $line (split /^/m, $section) {
+				if ($line =~ /^### +(.*?)\s*$/) {
+					$cur = $1;
+					push @order, $cur unless $count{$cur}++;
+					push @{$bodies{$cur}}, "";
+				} elsif (defined $cur) {
+					$bodies{$cur}[-1] .= $line;
+				} else {
+					$pre .= $line;
+				}
+			}
+			my @repeated = grep { $count{$_} > 1 } @order;
+			return $section unless @repeated;
+			print STDOUT "### $_ ($count{$_})\n" for @repeated;
+			my $out = $pre;
+			for my $h (@order) {
+				my @entries;
+				for (@{$bodies{$h}}) {
+					next unless /\S/;
+					(my $body = $_) =~ s/\A\s*\n//;
+					$body =~ s/\s*\z/\n/;
+					push @entries, $body;
+				}
+				$out .= "### $h\n\n" . join("\n", @entries) . (@entries ? "\n" : "");
+			}
+			return $out;
+		}
+	' "$changelog")
 	HEADING="## [$new] — release candidate" \
 		perl -0777 -pi -e 's/^(## \[Unreleased\][^\n]*\n\n)/$1$ENV{HEADING}\n\n/m' "$changelog"
 
@@ -262,6 +310,13 @@ Prepared $tag from v$prev. Next:
     \`make release-versions\` fails until none is left.
   - Read the diff.
 EOF
+	if [ -n "$merged" ]; then
+		cat <<EOF
+  - Under Unreleased, $changelog had these headings more than once; each
+    is one now, with its entries in the order they had:
+    $(printf '%s\n' "$merged" | paste -sd, - | sed 's/,/, /g').
+EOF
+	fi
 	if [ -n "$left" ]; then
 		cat <<EOF
   - These lines still name v$prev. That is right for a past release; a
