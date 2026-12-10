@@ -73,9 +73,9 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 					plan.Irreversible = append(plan.Irreversible, fmt.Sprintf("The %s of stack %s would be deleted.", c.Role, req.Stack))
 				case ActionChange:
 					c.Effect = EffectOnline
-					for _, attr := range changedAttributes(rc.Change.Before, rc.Change.After) {
+					for _, attr := range changedAttributes(rc.Change.Before, rc.Change.After, r.effects) {
 						c.Changed = append(c.Changed, attr)
-						if r.effects[attr] == EffectRestart {
+						if effectOf(r.effects, attr) == EffectRestart {
 							c.Effect = EffectRestart
 						}
 					}
@@ -129,7 +129,8 @@ func liftsProtection(c Change, n ResolvedNeed) bool {
 		return c.Action == ActionDestroy || c.Action == ActionReplace
 	}
 	for _, attr := range c.Changed {
-		if slices.Contains(protectionAttributes, attr) {
+		// A nested one is named by its path (settings.deletion_protection_enabled).
+		if slices.Contains(protectionAttributes, attr[strings.LastIndex(attr, ".")+1:]) {
 			return true
 		}
 	}
@@ -190,16 +191,76 @@ func roleOf(address, name string, managed map[string]ResolvedNeed) string {
 	return ""
 }
 
-// changedAttributes lists the top-level attributes whose values differ.
-func changedAttributes(before, after map[string]any) []string {
-	var out []string
-	for key, a := range after {
-		if b, ok := before[key]; ok && !reflect.DeepEqual(a, b) {
-			out = append(out, key)
-		}
-	}
+// changedAttributes lists the attributes whose values differ: each
+// top-level one by its name and, inside a block whose attributes the
+// recipe's effects name one by one (settings.tier), each nested one by its
+// path, so a change to one setting is not read as a change to all of them.
+// A block whose change cannot be told apart that way is named whole.
+func changedAttributes(before, after map[string]any, effects map[string]Effect) []string {
+	out := changedPaths("", before, after, effects)
 	sort.Strings(out)
 	return out
+}
+
+func changedPaths(prefix string, before, after map[string]any, effects map[string]Effect) []string {
+	var out []string
+	for key, a := range after {
+		b, ok := before[key]
+		if !ok || reflect.DeepEqual(a, b) {
+			continue
+		}
+		path := prefix + key
+		if namesInside(effects, path) {
+			if bb, ab := block(b), block(a); bb != nil && ab != nil {
+				if inner := changedPaths(path+".", bb, ab, effects); len(inner) > 0 {
+					out = append(out, inner...)
+					continue
+				}
+			}
+		}
+		out = append(out, path)
+	}
+	return out
+}
+
+// block is a Terraform block's attributes in a plan: an object, or a list
+// that holds one.
+func block(v any) map[string]any {
+	switch t := v.(type) {
+	case map[string]any:
+		return t
+	case []any:
+		if len(t) == 1 {
+			m, _ := t[0].(map[string]any)
+			return m
+		}
+	}
+	return nil
+}
+
+// namesInside reports whether the effects name an attribute inside path.
+func namesInside(effects map[string]Effect, path string) bool {
+	for k := range effects {
+		if strings.HasPrefix(k, path+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// effectOf is what changing an attribute does: its own entry, else that of
+// the nearest block around it, else online.
+func effectOf(effects map[string]Effect, path string) Effect {
+	for {
+		if e, ok := effects[path]; ok {
+			return e
+		}
+		i := strings.LastIndex(path, ".")
+		if i < 0 {
+			return EffectOnline
+		}
+		path = path[:i]
+	}
 }
 
 func sortedRoles(m map[string]bool) []string {

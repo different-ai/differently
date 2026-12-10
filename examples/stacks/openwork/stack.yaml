@@ -91,8 +91,10 @@ values:
   config.tenancy.ownerEmails: {input: adminEmail}
   ingress.enabled: true
   # Mounted as NODE_EXTRA_CA_CERTS in every OpenWork pod; it adds to the
-  # default trust store and replaces nothing.
-  customCa.enabled: true
+  # default trust store and replaces nothing. On only when the bundle holds
+  # an authority: with containers alone nothing is mounted, and no pod is
+  # pointed at an empty file.
+  customCa.enabled: {needs: [database, cache], field: hasCaCertificate}
   customCa.key: CA_CERTIFICATE
   ingress.web.host: {address: web, field: host}
   ingress.api.host: {address: api, field: host}

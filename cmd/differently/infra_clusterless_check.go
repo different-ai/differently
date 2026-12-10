@@ -26,6 +26,13 @@ import (
 // planClusterlessTarget is the plan of a target that gets no cluster.
 func planClusterlessTarget(ctx context.Context, host installHost, f infraFile, t infraTarget, p infraTargetPlan, why string) infraTargetPlan {
 	p.Status, p.Gets, p.Why, p.Context, p.clusterless = "none", "network", why, "", true
+	service := platform.Service(t.Cloud)
+	// Rules 2 and 3 of docs/stacks/platforms.md, the only ones a target
+	// without a cluster can still meet: rule 3 holds a stack on a cluster
+	// for its runsOn, for what only a cluster keeps (onlyOnACluster), and
+	// for a chart that cannot run on the container service.
+	p.ClusterWhen = "A cluster is made only once a stack on target " + t.Name + " says runsOn: cluster, asks for egress, or has a chart that cannot run on " +
+		service.Title() + ", or the file turns on runtime.opensandbox; then run diff again."
 	t.clusterless = true
 	if problems := t.networkProblems(manifest.WithoutCluster); len(problems) > 0 {
 		lines := make([]string, len(problems))
@@ -35,7 +42,6 @@ func planClusterlessTarget(ctx context.Context, host installHost, f infraFile, t
 		p.Problem = "The target's fields do not fit a target without a cluster: " + strings.Join(lines, "; ")
 		return p
 	}
-	service := platform.Service(t.Cloud)
 	if t.Network == nil {
 		p.Network = &infraNetworkPlan{Uses: "its own network, created without a cluster, for " + service.Title() + " and the stacks' needs"}
 	} else {

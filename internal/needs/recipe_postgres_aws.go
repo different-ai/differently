@@ -53,6 +53,11 @@ func init() {
 			{"On delete", "A final snapshot is kept, except in the evaluation profile.", "Removing a stack should not remove its data without a copy."},
 		},
 		primaryType: "aws_db_instance",
+		// https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html:
+		// a new instance class or engine version takes an outage; a new
+		// parameter group needs none, but its static parameters take
+		// effect only after a reboot. Storage, Multi-AZ, the backup days
+		// (the recipe never sets 0) and the window change with no outage.
 		effects: map[string]Effect{
 			"instance_class":          EffectRestart,
 			"engine_version":          EffectRestart,

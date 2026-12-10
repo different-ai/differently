@@ -581,6 +581,11 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 					v.Value = host
 				}
 			case "need":
+				if src.Field == HasCACertificate {
+					// Known from the plan: whether the bundle holds any.
+					v.Value = hasAuthorities(src, how)
+					break
+				}
 				if how[src.Need].How == Unused {
 					continue
 				}

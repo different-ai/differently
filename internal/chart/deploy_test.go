@@ -428,6 +428,57 @@ func TestTheNeedsCertificateAuthoritiesAreOneBundle(t *testing.T) {
 	if files := p.NeedFiles(); len(files) != 1 || !reflect.DeepEqual(files[0].Needs, []string{"database"}) {
 		t.Errorf("need files without the cache %+v", files)
 	}
+	if value(p, "customCa.enabled") != true {
+		t.Errorf("a managed database's authorities are trusted: customCa.enabled = %v", value(p, "customCa.enabled"))
+	}
+	// Only containers: no authority to trust, so the chart is told to mount
+	// no file and set no NODE_EXTRA_CA_CERTS. The key is still written,
+	// empty, for a chart that mounts it whatever it is told.
+	p = d.Plan("openwork", stackFrom(t, strings.Replace(openworkAccept, "profile: small", "profile: evaluation", 1)+"needs:\n  database: {provider: container}\n  cache: {provider: container}\n"), platform.Cluster)
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	if v := value(p, "customCa.enabled"); v != false {
+		t.Errorf("with only containers customCa.enabled = %v, want false", v)
+	}
+	data, _, err := p.SecretData(nil, map[string]Connection{"database": {URL: "mysql://u:pw@openwork-database:3306/openwork"}, "cache": {URL: "redis://default:t@openwork-cache:6379"}},
+		func(string) (string, error) { return "", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := data["CA_CERTIFICATE"]; !ok || len(got) != 0 {
+		t.Errorf("CA_CERTIFICATE with only containers: %q, %v", got, ok)
+	}
+}
+
+// hasCaCertificate is a chart value only, for a database or a cache.
+func TestHasCACertificateIsAChartValue(t *testing.T) {
+	raw, err := os.ReadFile("../../examples/stacks/openwork/stack.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.Replace(string(raw), "  customCa.enabled: {needs: [database, cache], field: hasCaCertificate}\n", "", 1)
+	for _, c := range []struct{ add, want string }{
+		{"  customCa.enabled: {need: database, field: hasCaCertificate}\n", ""},
+		{"  customCa.enabled: {needs: [database, cache], field: caCertificate}\n", "a chart value takes field: hasCaCertificate"},
+		{"  customCa.enabled: {needs: [database, cache], field: tls}\n", "in a chart value, needs takes field: hasCaCertificate"},
+	} {
+		d, err := Parse([]byte(strings.Replace(base, "  customCa.key: CA_CERTIFICATE\n", "  customCa.key: CA_CERTIFICATE\n"+c.add, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		problems := strings.Join(d.Validate("0.18.46"), "\n")
+		if (c.want == "") != (problems == "") || !strings.Contains(problems, c.want) {
+			t.Errorf("%s: %q", c.add, problems)
+		}
+	}
+	d, err := Parse([]byte(strings.Replace(base, "    CA_CERTIFICATE: {needs: [database, cache], field: caCertificate}\n", "    CA_CERTIFICATE: {needs: [database, cache], field: hasCaCertificate}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := strings.Join(d.Validate("0.18.46"), "\n"); !strings.Contains(problems, "needs gives one bundle of certificate authorities, so it takes field: caCertificate") {
+		t.Errorf("a Secret key takes the bundle itself: %q", problems)
+	}
 }
 
 // testCA is a PEM certificate authority made for the test.
