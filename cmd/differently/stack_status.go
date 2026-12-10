@@ -193,7 +193,8 @@ func readStackDNS(ctx context.Context, m *manifest.Manifest, stack string, recor
 // from the health job's record on a container service.
 func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p stackPlatform, at stackPlace, err error, now time.Time) stackStatus {
 	s := stackStatus{Stack: name}
-	err = kubeAccess(ctx, err, false)
+	read := kubeUse{Namespace: stackNamespace(name, m.Stacks[name])}
+	err = kubeAccess(ctx, err, read)
 	if signIn := asSignIn(err); signIn != nil {
 		s.State, s.Text, s.SignIn = "unknown", "could not be read: "+signIn.Problem, signIn
 		return s
@@ -206,7 +207,7 @@ func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p s
 	if !onContainerService(at.Platform) {
 		s.Source = "live"
 		h, err := p.Health(ctx, at)
-		err = kubeAccess(ctx, err, false)
+		err = kubeAccess(ctx, err, read)
 		if signIn := asSignIn(err); signIn != nil {
 			s.State, s.Text, s.SignIn = "unknown", "could not be read: "+signIn.Problem, signIn
 			return s

@@ -192,7 +192,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 	}
 	if err != nil {
-		err = kubeAccess(ctx, err, true)
+		err = kubeAccess(ctx, err, kubeUse{Namespace: stackNamespace(name, m.Stacks[name]), Writes: kubeWrites(ctx)})
 		item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
 		item.SignIn = asSignIn(err)
 		item.steps = nil

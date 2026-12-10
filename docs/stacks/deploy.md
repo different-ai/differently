@@ -1157,7 +1157,10 @@ stack there, before any chart pull, Helm call or OpenTofu plan:
     Then run the command again.
 ```
 
-A sign-in that worked is not asked again for two minutes. A workflow that
+A CLI that could not reach the cloud (a DNS or proxy failure, "Max retries
+exceeded", "Could not connect to the endpoint URL") is not a sign-in to
+renew: the stack stops with the CLI's own first line, whole, and no login
+is suggested. A sign-in that worked is not asked again for two minutes. A workflow that
 signed in with GitHub's OIDC token (`DIFFERENTLY_CLOUD_SIGN_IN`), or that
 sets a cloud's credentials in the environment (`GOOGLE_OAUTH_ACCESS_TOKEN`,
 `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_ID`, `AWS_ACCESS_KEY_ID`), is
@@ -1167,7 +1170,9 @@ not checked this way.
 pull, the tag list of a version range or an image, says which of these it
 is:
 
-- no `registry` is given and the chart is private: on `ghcr.io`, the `gh`
+- no `registry` is given and the chart is private, or nothing is at that
+  address (`ghcr.io` and Docker Hub answer a misspelled repository the same
+  way): on `ghcr.io`, the `gh`
   commands that make a token with `read:packages`, and the `registry`
   entry to add, with variables named after the stack
   (`OPENWORK_REGISTRY_USERNAME`, `OPENWORK_REGISTRY_TOKEN`);
@@ -1184,7 +1189,7 @@ unset variable, a missing file) is said the same way.
 
 ```text
 ! stack/openwork
-    ghcr.io refused to let the chart oci://ghcr.io/different-ai/charts/openwork-ee 0.18.79 be read without a sign-in (403): it is private, and stack openwork gives no registry sign-in for it.
+    ghcr.io refused to let the chart oci://ghcr.io/different-ai/charts/openwork-ee 0.18.79 be read without a sign-in (403): it is private, or nothing is at that address, and stack openwork gives no registry sign-in for it.
     To fix it, run:
       gh auth refresh -h github.com -s read:packages
       export OPENWORK_REGISTRY_USERNAME="$(gh api user --jq .login)"
@@ -1194,19 +1199,28 @@ unset variable, a missing file) is said the same way.
 
 **The cluster's roles.** When the Kubernetes API server refuses the
 stack's kubectl context, the refusal is said as who may not do what in
-which namespace, with the role binding a cluster admin runs to allow it:
+which namespace, with what a cluster admin runs to allow it. Only a
+command that changes the stack is told to ask for the built-in `edit`
+role, and only in the stack's own namespace:
 
-- a command that deploys (`diff`, `apply`, `update`) needs the built-in
-  `edit` role in the stack's namespace;
-- `status` needs to read Helm's releases, which Helm keeps as Secrets in
-  that namespace. The built-in `view` role reads no Secrets, so a viewer
-  gets a Role with `get` and `list` on Secrets, which also reads the
-  stack's own Secrets;
+- `apply` and `update` need `edit` in the stack's namespace;
+- `diff`, `status` and `update --check` only read. They need to read
+  Helm's releases, which Helm keeps as Secrets in that namespace. The
+  built-in `view` role reads no Secrets, so a viewer is given a Role with
+  `get` and `list` on Secrets, which also reads the stack's own Secrets;
+  any other refused read is given `view`;
+- in any other namespace (the ingress controller's, which a trial address
+  reads), only the refused verb on the refused object is given, as a Role
+  with that object's name. When the refusal names no object, no binding is
+  suggested: it is a cluster admin's decision;
 - an object that belongs to no namespace (a ClusterRole, a
   CustomResourceDefinition, an IngressClass) is a cluster admin's step:
-  no role in a namespace allows it.
+  no role in a namespace allows it;
+- the updater in the cluster is never given a person's role. Its own Role
+  or binding is missing or changed: `differently diff` names it, and
+  `differently apply --stack STACK` puts it back.
 
-The namespace itself is then looked for with the same context. When it
+The stack's namespace itself is then looked for with the same context. When it
 does not exist, the commands start with `kubectl create namespace`. A
 person whose role is bound in another namespace is usually refused that
 read too, whether or not the namespace is there. The message then says it
@@ -1215,7 +1229,7 @@ missing.
 
 ```text
 ! stack/notes
-    Kubernetes user bob may not list secrets in namespace team-c. Helm keeps each release in a Secret there, and diff and apply also read and write the stack's Secrets. Deploying a stack takes the built-in edit role in team-c.
+    Kubernetes user bob may not list secrets in namespace team-c. Helm keeps each release in a Secret there, and apply also reads and writes the stack's Secrets. Deploying a stack takes the built-in edit role in team-c.
     To fix it, a cluster admin runs:
       kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=team-c
     Then run the command again.

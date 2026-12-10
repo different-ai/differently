@@ -59,10 +59,14 @@ All notable changes are recorded here. The format follows
   - `differently doctor` checks each target's sign-in and each registry
     reference of the setup file.
   - A Kubernetes refusal says who may not do what in which namespace and
-    the role binding a cluster admin runs: the built-in `edit` role to
-    deploy, read access to Helm's Secrets for `status` (the built-in
-    `view` role reads none), or a cluster admin's step for objects that
-    belong to no namespace. It says when the stack's namespace does not
+    what a cluster admin runs: the built-in `edit` role only for `apply`
+    and `update`, and only in the stack's own namespace; read access to
+    Helm's Secrets for `diff`, `status` and `update --check` (the built-in
+    `view` role reads none); in any other namespace only the refused verb
+    on the refused object, or nothing; a cluster admin's step for objects
+    that belong to no namespace; and for the updater in the cluster, that
+    `diff` names its missing Role or binding and `apply --stack` puts it
+    back. It says when the stack's namespace does not
     exist, or that the context cannot tell, and then starts with the
     command that makes it. `differently cloud ingress` no longer cuts the
     refusal to 100 characters.
@@ -85,6 +89,9 @@ All notable changes are recorded here. The format follows
     whose ClusterRole, CustomResourceDefinition or other cluster-wide
     object the context may not create (`kubectl auth can-i`), before
     `apply` writes the stack's Secrets and then stops at `helm upgrade`.
+  - A cloud CLI that could not reach the cloud (DNS, a proxy, "Max retries
+    exceeded") stops the stack with the CLI's whole first line and no
+    login, instead of being taken for an expired sign-in.
   - A `ghcr.io` password that is a GitHub OAuth token (`gho_…`, what
     `gh auth token` prints) gets a line in `diff` when it is about to be
     written. The line says the pull Secret (or the container service's

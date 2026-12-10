@@ -150,7 +150,11 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 	var failed []string
 	for _, name := range names {
 		lines, err := updateStack(ctx, m, file, name, srv, o)
-		err = kubeAccess(ctx, err, true)
+		use := kubeUse{Namespace: stackNamespace(name, m.Stacks[name]), Writes: !o.check}
+		if o.runner == chart.RunnerCluster {
+			use.Updater = name
+		}
+		err = kubeAccess(ctx, err, use)
 		fmt.Fprintf(o.out, "stack/%s\n", name)
 		for _, l := range lines {
 			fmt.Fprintf(o.out, "    %s\n", l)

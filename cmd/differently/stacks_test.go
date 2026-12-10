@@ -291,7 +291,9 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		// A private registry: the password comes on standard input.
 		f.logins = append(f.logins, string(input))
 		if string(input) == "wrong" {
-			return errors.New("Error: unauthorized: " + string(input))
+			// What Helm 4 prints, with the password in place of the
+			// registry's words, so a test sees it if it is ever printed.
+			return errors.New(`Error: login attempt to "ghcr.io" failed: response status code 401: unauthorized: ` + string(input))
 		}
 		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{"`+args[2]+`":{"auth":"signed-in"}}}`), 0o600)
 	case name == "helm" && args[0] == "pull" && flag(args, "--destination") != "":

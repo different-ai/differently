@@ -182,7 +182,12 @@ func targetSignIn(ctx context.Context, name string, t manifest.Target) error {
 		// Not a sign-in's doing: the commands that follow say what is wrong.
 		return nil
 	}
-	return cloudSignInProblem(name, t, err)
+	if problem := cloudSignInProblem(name, t, err); problem != nil {
+		return problem
+	}
+	// Not a sign-in the CLI said was missing or expired: a network, a
+	// proxy or the cloud itself. Its own words, whole, and no login.
+	return fmt.Errorf("%s could not check its sign-in for target %s: %s", tool, name, firstLine(err.Error()))
 }
 
 // pipelineSignIn says the environment gives the cloud's tools their
@@ -211,7 +216,9 @@ func pipelineSignIn(cloud string) bool {
 
 // cloudSignInProblem says why a cloud CLI gave no token or identity, from
 // what it printed: an expired sign-in, none at all, or an account or
-// profile the target names that is not signed in.
+// profile the target names that is not signed in. nil for anything else,
+// such as a network or proxy that did not let the CLI through: a login
+// would not help.
 func cloudSignInProblem(name string, t manifest.Target, err error) *signInError {
 	said := ""
 	if err != nil {
@@ -235,7 +242,7 @@ func cloudSignInProblem(name string, t manifest.Target, err error) *signInError 
 	case err == nil:
 		return &signInError{Problem: fmt.Sprintf("%s gave no token for %s: its sign-in is missing or expired.", tool, where), Commands: []string{targetLogin(t, "expired")}}
 	}
-	return &signInError{Problem: fmt.Sprintf("%s could not prove its sign-in for %s: %s", tool, where, toolProblem(err)), Commands: []string{targetLogin(t, "expired")}}
+	return nil
 }
 
 // cloudAs names the account or profile a target signs in as.
@@ -258,12 +265,12 @@ func targetLogin(t manifest.Target, why string) string {
 	switch t.Cloud {
 	case "gcp":
 		if t.Identity != "" {
-			return "gcloud auth login " + t.Identity
+			return "gcloud auth login " + shellQuote(t.Identity)
 		}
 		return "gcloud auth login"
 	case "azure":
 		if t.Tenant != "" {
-			return "az login --tenant " + t.Tenant
+			return "az login --tenant " + shellQuote(t.Tenant)
 		}
 		return "az login"
 	case "aws":
@@ -272,7 +279,7 @@ func targetLogin(t manifest.Target, why string) string {
 			command = "aws configure sso"
 		}
 		if t.Profile != "" {
-			command += " --profile " + t.Profile
+			command += " --profile " + shellQuote(t.Profile)
 		}
 		return command
 	}
@@ -354,7 +361,7 @@ func registryRefusal(stack string, s chart.Stack, host, repo, what string, statu
 	}
 	ghcr := registry.SameRegistry(host, ghcrHost)
 	if !signedIn || s.Registry == nil {
-		e := &signInError{Problem: fmt.Sprintf("%s refused to let %s be read without a sign-in (%s): it is private, and stack %s gives no registry sign-in for it.", host, what, code, stack)}
+		e := &signInError{Problem: fmt.Sprintf("%s refused to let %s be read without a sign-in (%s): it is private, or nothing is at that address, and stack %s gives no registry sign-in for it.", host, what, code, stack)}
 		if !ghcr {
 			e.Then = fmt.Sprintf("Give stack %s registry: username and password, each a reference (env:NAME or file:/path) to a sign-in that may pull from %s, then run the command again.", stack, host)
 			return e
@@ -443,8 +450,11 @@ func unreadRegistryRef(s chart.Stack, field, ref string, err error) error {
 // helmRefusal reads a registry's 401 or 403 out of what helm printed:
 // "response status code 403: denied: denied" (ghcr.io, to no sign-in or to
 // a token that may not read the package), "response status code 401:
-// unauthorized", or "basic credential not found" (a registry that asks for
-// a password, given none). The status is 0 when helm named none.
+// unauthorized: authentication required", or "basic credential not found"
+// (a registry that asks for a password, given none). Only the status code
+// as Helm prints it and the registry's own error codes count: a 401 in a
+// chart version (0.18.401) or a proxy's bare "Forbidden" does not. The
+// status is 0 when helm named none.
 func helmRefusal(out []byte) (status int, refused bool) {
 	lower := bytes.ToLower(out)
 	switch {
@@ -452,17 +462,19 @@ func helmRefusal(out []byte) (status int, refused bool) {
 		return http.StatusUnauthorized, true
 	case helmStatus403.Match(lower):
 		return http.StatusForbidden, true
-	case bytes.Contains(lower, []byte("unauthorized")) || bytes.Contains(lower, []byte("authentication required")) || bytes.Contains(lower, []byte("credential not found")):
+	case helmUnauthorized.Match(lower):
 		return http.StatusUnauthorized, true
-	case bytes.Contains(lower, []byte("denied")) || bytes.Contains(lower, []byte("forbidden")) || bytes.Contains(lower, []byte("insufficient_scope")):
+	case helmDenied.Match(lower):
 		return 0, true
 	}
 	return 0, false
 }
 
 var (
-	helmStatus401 = regexp.MustCompile(`\b401\b`)
-	helmStatus403 = regexp.MustCompile(`\b403\b`)
+	helmStatus401    = regexp.MustCompile(`status code 401\b`)
+	helmStatus403    = regexp.MustCompile(`status code 403\b`)
+	helmUnauthorized = regexp.MustCompile(`\bunauthorized: authentication required|basic credential not found`)
+	helmDenied       = regexp.MustCompile(`\bdenied: (denied|requested access to the resource is denied)|\binsufficient_scope\b`)
 )
 
 // ociRepository is an oci:// chart's host and repository.
@@ -562,17 +574,48 @@ func printSignInChecks(ctx context.Context, out io.Writer, file string) {
 // namespace "team-c" (or "at the cluster scope").
 var kubeForbidden = regexp.MustCompile(`User "([^"]+)" cannot ([a-z]+) resource "([^"]+)" in API group "([^"]*)" (?:in the namespace "([^"]+)"|at the cluster scope)`)
 
-// kubeAccess is err said as a Kubernetes refusal, with the role that
-// lifts it, when err holds one; err otherwise. writes says the command
-// changes the namespace (diff, apply, update), so it needs the built-in
-// edit role there; a command that only reads needs less. When err says
-// which kubectl context was refused (kubeAt), the namespace is looked
-// for: a role bound in a namespace that is not there allows nothing.
-func kubeAccess(ctx context.Context, err error, writes bool) error {
+// kubeUse is what a command does with a stack, which decides the role a
+// refusal may suggest: the built-in edit role only in the stack's own
+// namespace and only for a command that changes it, never a person's role
+// for the updater.
+type kubeUse struct {
+	// Namespace is the stack's own namespace, "" when the command has none.
+	Namespace string
+	// Writes says the command changes the stack: apply, or update without
+	// --check. diff, status and update --check only read.
+	Writes bool
+	// Updater is the stack whose in-cluster updater ran the command: its own
+	// Role or binding was refused, which apply puts back.
+	Updater string
+}
+
+// kubeWritesKey marks a context whose command changes what it plans.
+type kubeWritesKey struct{}
+
+// withKubeWrites marks ctx as apply's: a refusal while planning suggests
+// what deploying takes, not what reading does.
+func withKubeWrites(ctx context.Context) context.Context {
+	return context.WithValue(ctx, kubeWritesKey{}, true)
+}
+
+func kubeWrites(ctx context.Context) bool {
+	writes, _ := ctx.Value(kubeWritesKey{}).(bool)
+	return writes
+}
+
+// kubeAccess is err said as a Kubernetes refusal, with what lifts it, when
+// err holds one; err otherwise. In the stack's own namespace that is the
+// built-in edit role for a command that writes, read access for one that
+// reads. Anywhere else only the refused verb on the refused object is
+// suggested, or nothing, for a cluster admin to decide. When err says
+// which kubectl context was refused (kubeAt), the stack's namespace is
+// looked for: a role bound in a namespace that is not there allows nothing.
+func kubeAccess(ctx context.Context, err error, use kubeUse) error {
 	if err == nil || asSignIn(err) != nil {
 		return err
 	}
-	m := kubeForbidden.FindStringSubmatch(err.Error())
+	text := err.Error()
+	m := kubeForbidden.FindStringSubmatch(text)
 	if m == nil {
 		return err
 	}
@@ -581,10 +624,24 @@ func kubeAccess(ctx context.Context, err error, writes bool) error {
 	if group != "" {
 		what += "." + group
 	}
+	object := ""
+	if o := kubeObject.FindStringSubmatch(text); o != nil {
+		object = o[1]
+	}
 	// GKE names the Cloud IAM permission that would allow it too.
 	iam := ""
-	if g := gkeRequires.FindStringSubmatch(err.Error()); g != nil {
+	if g := gkeRequires.FindStringSubmatch(text); g != nil {
 		iam = fmt.Sprintf(" GKE also allows it through Cloud IAM, with one of the permissions %s on the project.", g[1])
+	}
+	where := "in namespace " + namespace
+	if namespace == "" {
+		where = "at the cluster scope"
+	}
+	if use.Updater != "" {
+		return &signInError{
+			Problem: fmt.Sprintf("The updater of stack %s was refused: Kubernetes user %s may not %s %s %s.%s", use.Updater, user, verb, what, where, iam),
+			Then:    fmt.Sprintf("The updater's Role or a binding is missing or changed: differently diff names it, and differently apply --stack %s puts it back.", use.Updater),
+		}
 	}
 	if namespace == "" {
 		return &signInError{
@@ -592,13 +649,34 @@ func kubeAccess(ctx context.Context, err error, writes bool) error {
 			Then:    fmt.Sprintf("A cluster admin does this step: run the command again from a kubectl context that may %s %s (a cluster admin's), or ask one for a ClusterRole that allows it.", verb, what),
 		}
 	}
-	e := &signInError{Problem: fmt.Sprintf("Kubernetes user %s may not %s %s in namespace %s.", user, verb, what, namespace), Who: "a cluster admin"}
+	e := &signInError{Problem: fmt.Sprintf("Kubernetes user %s may not %s %s %s.", user, verb, what, where), Who: "a cluster admin"}
 	subject := kubeSubject(user)
 	binding := "differently-" + kubeName(user)
+	if namespace != use.Namespace {
+		// Not the stack's namespace: the ingress controller's, say, which
+		// every stack's traffic goes through. Only what was refused.
+		stack := "this command names no stack's namespace"
+		if use.Namespace != "" {
+			stack = "it is not the stack's namespace " + use.Namespace
+		}
+		if object == "" {
+			e.Who = ""
+			e.Problem += iam
+			e.Then = fmt.Sprintf("A cluster admin decides this step: %s, so no role is suggested for it. Then run the command again.", stack)
+			return e
+		}
+		role := "differently-" + kubeName(verb+"-"+resource+"-"+object)
+		e.Problem += fmt.Sprintf(" %s, so the commands allow only that: %s on %s %s.%s", strings.ToUpper(stack[:1])+stack[1:], verb, what, object, iam)
+		e.Commands = []string{
+			fmt.Sprintf("kubectl create role %s --verb=%s --resource=%s --resource-name=%s --namespace=%s", role, verb, what, shellQuote(object), namespace),
+			fmt.Sprintf("kubectl create rolebinding %s-%s --role=%s %s --namespace=%s", binding, kubeName(verb+"-"+resource+"-"+object), role, subject, namespace),
+		}
+		return e
+	}
 	switch {
-	case writes:
+	case use.Writes:
 		if resource == "secrets" {
-			e.Problem += " Helm keeps each release in a Secret there, and diff and apply also read and write the stack's Secrets."
+			e.Problem += " Helm keeps each release in a Secret there, and apply also reads and writes the stack's Secrets."
 		}
 		e.Problem += fmt.Sprintf(" Deploying a stack takes the built-in edit role in %s.", namespace)
 		e.Commands = []string{fmt.Sprintf("kubectl create rolebinding %s-edit --clusterrole=edit %s --namespace=%s", binding, subject, namespace)}
@@ -608,7 +686,7 @@ func kubeAccess(ctx context.Context, err error, writes bool) error {
 			fmt.Sprintf("kubectl create role differently-releases --verb=get,list --resource=secrets --namespace=%s", namespace),
 			fmt.Sprintf("kubectl create rolebinding %s-releases --role=differently-releases %s --namespace=%s", binding, subject, namespace),
 		}
-		e.Note = "These let " + user + " read every Secret in " + namespace + ", not only Helm's: the stack's own Secrets hold its keys. Binding the built-in edit role instead lets " + user + " deploy too."
+		e.Note = "These let " + user + " read every Secret in " + namespace + ", not only Helm's: the stack's own Secrets hold its keys. Deploying takes the built-in edit role instead, which differently apply names."
 	default:
 		e.Problem += fmt.Sprintf(" Reading a stack takes the built-in view role in %s.", namespace)
 		e.Commands = []string{fmt.Sprintf("kubectl create rolebinding %s-view --clusterrole=view %s --namespace=%s", binding, subject, namespace)}
@@ -617,6 +695,10 @@ func kubeAccess(ctx context.Context, err error, writes bool) error {
 	e.Commands = append(namespaceSteps(ctx, err, namespace, e), e.Commands...)
 	return e
 }
+
+// kubeObject is the refused object's name, when the API server gives one:
+// services "traefik" is forbidden: User ...
+var kubeObject = regexp.MustCompile(`[a-z0-9.-]+ "([^"]+)" is forbidden: User "`)
 
 // gkeRequires is the permission list GKE adds to a refusal: requires one
 // of ["container.roles.create"] permission(s) in Cloud IAM or a Kubernetes

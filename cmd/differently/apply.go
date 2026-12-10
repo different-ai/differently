@@ -798,6 +798,8 @@ func runPlan(ctx context.Context, c *client.Client, items []planned, started fun
 		for _, st := range it.steps {
 			if st.run != nil {
 				if err := st.run(ctx); err != nil {
+					// The same refusal as diff and update would say it.
+					err = kubeAccess(ctx, err, kubeUse{Namespace: it.stackNamespace(), Writes: true})
 					return done, fmt.Errorf("%s %s: %w (applied %d of %d; the rest is unchanged, and applying again goes on from here)", it.Kind, it.Name, err, done, todo)
 				}
 				continue
@@ -1033,10 +1035,12 @@ changes (docs/stacks/render.md).`,
 				return applyFrom(cmd, file, from, acceptDowntime)
 			}
 			var items []planned
+			// A refusal while planning says what deploying takes.
+			planning := withKubeWrites(ctx())
 			if len(stacks) > 0 {
-				items, err = loadStackPlan(ctx(), c, file, stacks)
+				items, err = loadStackPlan(planning, c, file, stacks)
 			} else {
-				items, err = loadPlan(ctx(), c, file, prune)
+				items, err = loadPlan(planning, c, file, prune)
 			}
 			if err != nil {
 				return err
@@ -1125,4 +1129,12 @@ var askAtTerminal = func(cmd *cobra.Command, question string) (asked, yes bool) 
 	_, _ = fmt.Fscanln(in, &answer)
 	a := strings.ToLower(strings.TrimSpace(answer))
 	return true, a == "y" || a == "yes"
+}
+
+// stackNamespace is a planned stack's namespace, "" for anything else.
+func (it planned) stackNamespace() string {
+	if it.Kind != "stack" || it.work == nil || it.work.dep == nil {
+		return ""
+	}
+	return it.work.dep.Namespace
 }
