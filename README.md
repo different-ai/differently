@@ -57,13 +57,15 @@ every image by digest and says when a change needs downtime.
 
 A stack runs on a Kubernetes cluster or,
 [with no cluster](docs/stacks/without-a-cluster.md), on ECS on Fargate, Cloud
-Run or Azure Container Apps. One stack has run in a real cloud account. It
-ran on a Google Cloud cluster on 2026-12-04, with a managed database and
-cache
+Run or Azure Container Apps. Stacks have run in a real cloud account twice,
+both times on a Google Cloud cluster that Differently created. On 2026-12-04
+OpenWork ran there with a managed database and cache
 ([the run](docs/stacks/verification.md#run-on-google-cloud-december-4-2026)).
-Nothing has run on AWS or Azure. ECS, Cloud Run, Container Apps and managed
-buckets are tested against fakes of each cloud's tools, not in a real cloud
-account.
+On 2026-12-09 it was updated through its signed update feed, and a fresh
+install reached a managed database and cache over verified TLS
+([the run](docs/stacks/verification.md#run-on-google-cloud-december-9-2026)).
+Nothing has run on AWS or Azure. ECS, Cloud Run and Container Apps are
+tested against fakes of each cloud's tools, not in a real cloud account.
 
 Differently is Apache-2.0 and self-hosted, and it sends no telemetry. The
 [OpenWork](https://github.com/different-ai) team builds it.
@@ -238,8 +240,10 @@ The published **v0.1.0-rc.1** chart and images ran on a fresh Ubuntu arm64 VM wi
 **Not verified yet:**
 - Fast Sandbox on the release candidate (last exercised on October 29);
 - node drains, and more than one KVM node;
-- managed EKS, GKE and AKS, beyond the one GKE run of 2026-12-04
-  ([what it covered](docs/stacks/verification.md#run-on-google-cloud-december-4-2026));
+- managed EKS and AKS, and GKE beyond the runs of 2026-12-04
+  ([what it covered](docs/stacks/verification.md#run-on-google-cloud-december-4-2026))
+  and 2026-12-09
+  ([what it covered](docs/stacks/verification.md#run-on-google-cloud-december-9-2026));
 - application stacks on AWS or Azure, and on ECS, Cloud Run or Container
   Apps on any cloud: tested against fakes of each cloud's tools;
 - the other 12 provider adapters against live accounts: each is tested

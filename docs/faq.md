@@ -169,19 +169,27 @@ tested against fakes of its cloud's tools, with the real Helm
 
 ### Has deploying an application run in a real cloud account?
 
-Once, on a cluster. On 2026-12-04 OpenWork 0.18.76 was deployed from its
-published chart on Google Cloud. `differently cloud apply` created the GKE
-cluster, and `differently apply` created Cloud SQL for MySQL and
-Memorystore for Valkey, ran the migration and installed the chart, which
-answered over HTTPS with Let's Encrypt certificates
-([the run](stacks/verification.md#run-on-google-cloud-december-4-2026)).
+Twice, both times on a Google Cloud cluster that `differently cloud apply`
+created.
 
-**Where it stops.** Nothing has run on AWS or Azure. That run was before
-database connections verified the server's certificate, and before stacks
-ran with no cluster. Verified TLS, the stack identity, managed buckets,
-ECS, Cloud Run and Container Apps are tested against fakes of each cloud's
-tools only. [Verifying stacks on real accounts](stacks/verification.md) is
-the order to prove the rest, with each step's cost.
+- On 2026-12-04 OpenWork 0.18.76 was deployed from its published chart.
+  `differently apply` created Cloud SQL for MySQL and Memorystore for
+  Valkey, ran the migration and installed the chart, which answered over
+  HTTPS with Let's Encrypt certificates
+  ([the run](stacks/verification.md#run-on-google-cloud-december-4-2026)).
+- On 2026-12-09 OpenWork 0.18.78 was updated to 0.18.79 through its signed
+  update feed, and a fresh 0.18.79 reached Cloud SQL and Memorystore over
+  verified TLS
+  ([the run](stacks/verification.md#run-on-google-cloud-december-9-2026)).
+  A test stack was given a Cloud Storage bucket and an identity of its own
+  ([the run](stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)).
+
+**Where it stops.** Nothing has run on AWS or Azure, and no stack has run
+with no cluster. ECS, Cloud Run and Container Apps are tested against fakes
+of each cloud's tools only. So are verified TLS, the stack identity and
+managed buckets on AWS and Azure.
+[Verifying stacks on real accounts](stacks/verification.md) is the order to
+prove the rest, with each step's cost.
 
 ### Does it slow things down?
 
