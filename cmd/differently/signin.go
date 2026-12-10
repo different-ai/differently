@@ -620,6 +620,14 @@ func kubeAccess(ctx context.Context, err error, use kubeUse) error {
 		return err
 	}
 	user, verb, resource, group, namespace := m[1], m[2], m[3], m[4], m[5]
+	if group == "rbac.authorization.k8s.io" && namespace != "" {
+		// Roles and their bindings in a namespace: the built-in view and
+		// edit roles hold none, and making one grants rights, which takes
+		// holding them. The caller says the way on (a cluster admin applies
+		// the stack once). At the cluster scope it is a cluster admin's
+		// step, as for any object that belongs to no namespace.
+		return err
+	}
 	what := resource
 	if group != "" {
 		what += "." + group
@@ -714,9 +722,9 @@ func namespaceSteps(ctx context.Context, err error, namespace string, e *signInE
 	if !errors.As(err, &at) {
 		return nil
 	}
-	out, rerr := toolRun(ctx, "kubectl", "--context", at.kube, "get", "namespace", namespace, "--ignore-not-found", "-o", "name")
+	exists, rerr := namespaceExists(ctx, at.kube, namespace)
 	switch {
-	case rerr == nil && strings.TrimSpace(out) != "":
+	case rerr == nil && exists:
 		return nil
 	case rerr == nil:
 		e.Problem += fmt.Sprintf(" Namespace %s does not exist, and making one is a cluster admin's step.", namespace)
@@ -803,7 +811,7 @@ func (w *stackWork) clusterScopedRefusal(ctx context.Context) error {
 	var refused []string
 	for _, kind := range kinds {
 		for _, verb := range verbs {
-			if allowed, known := kubeCanI(ctx, w.kube, verb, clusterScoped[kind]); known && !allowed {
+			if allowed, known := kubeCanI(ctx, w.kube, verb, clusterScoped[kind], ""); known && !allowed {
 				refused = append(refused, fmt.Sprintf("%s (%s)", kind, verb))
 				break
 			}
@@ -868,16 +876,21 @@ func (w *stackWork) renderedClusterKinds(ctx context.Context) []string {
 }
 
 // kubeCanI asks the cluster whether a kubectl context may do verb to a
-// resource, as kubectl auth can-i answers: yes, or no with exit status 1.
-// known is false when it gave neither answer.
-func kubeCanI(ctx context.Context, kube, verb, resource string) (allowed, known bool) {
-	out, err := toolRun(ctx, "kubectl", "--context", kube, "auth", "can-i", verb, resource)
+// resource, in a namespace or at the cluster scope (""), as kubectl auth
+// can-i answers: yes, or no with exit status 1. known is false when it gave
+// neither answer.
+func kubeCanI(ctx context.Context, kube, verb, resource, namespace string) (allowed, known bool) {
+	args := []string{"--context", kube, "auth", "can-i", verb, resource}
+	if namespace != "" {
+		args = append(args, "--namespace", namespace)
+	}
+	out, err := toolRun(ctx, "kubectl", args...)
 	if err == nil {
 		answer := strings.TrimSpace(out)
 		return answer == "yes", answer == "yes" || answer == "no"
 	}
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+	if (errors.As(err, &exit) && exit.ExitCode() == 1) || err.Error() == "exit status 1" {
 		return false, true
 	}
 	return false, false

@@ -198,6 +198,9 @@ type step struct {
 	capture      func(response []byte, ids map[string]string)
 	// run is a step that is not an API call: deploying a stack to a cluster.
 	run func(ctx context.Context) error
+	// did says what a run step changed once it has run, for the message
+	// when a later step of the same item fails.
+	did string
 }
 
 func call(method, path string, body any) step { return step{method: method, path: path, body: body} }
@@ -795,12 +798,21 @@ func runPlan(ctx context.Context, c *client.Client, items []planned, started fun
 		if started != nil {
 			started(it)
 		}
+		// did is what earlier steps of this item changed: a step that fails
+		// after a stack was deployed must not say nothing changed.
+		var did []string
 		for _, st := range it.steps {
 			if st.run != nil {
 				if err := st.run(ctx); err != nil {
-					// The same refusal as diff and update would say it.
-					err = kubeAccess(ctx, err, kubeUse{Namespace: it.stackNamespace(), Writes: true})
+					// The step's own words, with the fix diff and update give.
+					err = stepAccess(ctx, err, kubeUse{Namespace: it.stackNamespace(), Writes: true})
+					if len(did) > 0 {
+						return done, fmt.Errorf("%s %s: %w (applied %d of %d. Before this step failed, %s; the rest is unchanged, and applying again goes on from here)", it.Kind, it.Name, err, done, todo, strings.Join(did, ", and "))
+					}
 					return done, fmt.Errorf("%s %s: %w (applied %d of %d; the rest is unchanged, and applying again goes on from here)", it.Kind, it.Name, err, done, todo)
+				}
+				if st.did != "" {
+					did = append(did, st.did)
 				}
 				continue
 			}
@@ -1137,4 +1149,24 @@ func (it planned) stackNamespace() string {
 		return ""
 	}
 	return it.work.dep.Namespace
+}
+
+// stepAccess is a failed apply step's error with the fix kubeAccess gives
+// for a Kubernetes refusal in it: the step says what it was doing ("create
+// the namespace notes: ..."), and the fix follows the same rules as diff's
+// and update's.
+func stepAccess(ctx context.Context, err error, use kubeUse) error {
+	refusal := asSignIn(kubeAccess(ctx, err, use))
+	var at *kubeContextError
+	if refusal == nil || asSignIn(err) != nil {
+		return err
+	}
+	if errors.As(err, &at) {
+		// A read that names its context already says what it was doing,
+		// and kubeAccess adds whether the namespace is there.
+		return refusal
+	}
+	fixed := *refusal
+	fixed.Problem = err.Error()
+	return &fixed
 }

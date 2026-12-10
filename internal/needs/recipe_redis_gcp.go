@@ -76,6 +76,11 @@ func init() {
 		// The endpoint is made through Private Service Connect, which needs
 		// the last two.
 		services: []string{"memorystore.googleapis.com", "networkconnectivity.googleapis.com", "serviceconsumermanagement.googleapis.com", "compute.googleapis.com"},
+		// https://docs.cloud.google.com/memorystore/docs/valkey/: a new
+		// node type moves the data to new nodes
+		// (about-scaling-instance-capacity), and a new engine version
+		// fails over for a few seconds (upgrade-valkey-version); the rest
+		// change no running node.
 		effects: map[string]Effect{
 			"node_type":                   EffectRestart,
 			"engine_version":              EffectRestart,

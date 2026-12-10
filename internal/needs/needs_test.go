@@ -1502,6 +1502,89 @@ func TestPlanMarksTheDatabaseOfANeedThatLeftTheFile(t *testing.T) {
 	}
 }
 
+// A Cloud SQL instance keeps most of what it is in one settings block, so a
+// change is read setting by setting: lifting the protection against
+// deletion restarts nothing, a new tier restarts the instance, and a setting
+// no recipe names counts as a restart.
+func TestPlanReadsCloudSQLSettingBySetting(t *testing.T) {
+	instance := func(tier string, protect bool, extra string) string {
+		return fmt.Sprintf(`{"name": "acme-gcp-prod-openwork-database", "database_version": "POSTGRES_17", "deletion_protection": %t,
+ "settings": [{"tier": %q, "deletion_protection_enabled": %t, "disk_size": 50, "version": 4%s,
+  "backup_configuration": [{"enabled": true, "point_in_time_recovery_enabled": true, "start_time": "02:00"}]}]}`, protect, tier, protect, extra)
+	}
+	for _, tc := range []struct {
+		name, before, after, want string
+		lifts                     bool
+	}{
+		{"protection lifted", instance("db-custom-2-7680", true, ""), instance("db-custom-2-7680", false, ""),
+			"online (deletion_protection, settings.deletion_protection_enabled)", true},
+		{"a new tier", instance("db-custom-2-7680", true, ""), instance("db-custom-4-15360", true, ""),
+			"restarts (settings.tier)", false},
+		{"both", instance("db-custom-2-7680", true, ""), instance("db-custom-4-15360", false, ""),
+			"restarts (deletion_protection, settings.deletion_protection_enabled, settings.tier)", true},
+		{"a setting no recipe names", instance("db-custom-2-7680", true, ""), instance("db-custom-2-7680", true, `, "insights_config": [{"query_insights_enabled": true}]`),
+			"restarts (settings)", false},
+		{"backups moved an hour", instance("db-custom-2-7680", true, ""), strings.Replace(instance("db-custom-2-7680", true, ""), "02:00", "03:00", 1),
+			"online (settings.backup_configuration.start_time)", false},
+		{"point-in-time recovery off", instance("db-custom-2-7680", true, ""), strings.Replace(instance("db-custom-2-7680", true, ""), `"point_in_time_recovery_enabled": true`, `"point_in_time_recovery_enabled": false`, 1),
+			"restarts (settings.backup_configuration.point_in_time_recovery_enabled)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := postgres(gcpRequest())
+			res, err := (&Engine{}).Resolve(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range res.Needs {
+				res.Needs[i].Values["deletionProtection"] = !tc.lifts
+			}
+			plan, err := parsePlan([]byte(`{"resource_changes": [
+ {"address": "module.database.google_sql_database_instance.default", "mode": "managed", "type": "google_sql_database_instance", "name": "default",
+  "change": {"actions": ["update"], "before": `+tc.before+`, "after": `+tc.after+`}}]}`), req, res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Changes) != 1 {
+				t.Fatalf("%+v", plan.Changes)
+			}
+			if got := plan.Changes[0].Text(); got != "~ google_sql_database_instance acme-gcp-prod-openwork-database   "+tc.want {
+				t.Errorf("%q", got)
+			}
+			if lifted := len(plan.Irreversible) == 1 && strings.Contains(plan.Irreversible[0], "lifts the protection"); lifted != tc.lifts {
+				t.Errorf("lifted protection %v, want %v: %q", lifted, tc.lifts, plan.Irreversible)
+			}
+		})
+	}
+}
+
+// What the providers' pages say about high availability: PostgreSQL on Azure
+// turns it on or off online, MySQL on Azure cannot turn it on after the
+// server is made.
+func TestPlanReadsHighAvailabilityOnAzure(t *testing.T) {
+	for _, tc := range []struct {
+		need, resource, want string
+	}{
+		{"postgres", "azurerm_postgresql_flexible_server", "online (high_availability)"},
+		{"mysql", "azurerm_mysql_flexible_server", "restarts (high_availability)"},
+	} {
+		req := azureRequest()
+		req.Needs = map[string]Need{"database": {Type: tc.need, Version: map[string]string{"postgres": "17", "mysql": "8.4"}[tc.need]}}
+		res, err := (&Engine{}).Resolve(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := parsePlan([]byte(fmt.Sprintf(`{"resource_changes": [
+ {"address": "module.database.%[1]s.this", "mode": "managed", "type": %[1]q, "name": "this",
+  "change": {"actions": ["update"], "before": {"name": "db", "high_availability": []}, "after": {"name": "db", "high_availability": [{"mode": "SameZone"}]}}}]}`, tc.resource)), req, res)
+		if err != nil || len(plan.Changes) != 1 {
+			t.Fatalf("%s: %+v, %v", tc.need, plan.Changes, err)
+		}
+		if got := plan.Changes[0].Text(); got != "~ "+tc.resource+" db   "+tc.want {
+			t.Errorf("%s: %q", tc.need, got)
+		}
+	}
+}
+
 func TestPlanProtectsDataWhenAManagedRoleChangesType(t *testing.T) {
 	for _, tc := range []struct {
 		name, address, resource, label string

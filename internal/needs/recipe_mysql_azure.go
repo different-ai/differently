@@ -74,6 +74,11 @@ func init() {
 			{"Storage", "Growing by itself.", "A full disk stops a database."},
 		},
 		primaryType: "azurerm_mysql_flexible_server",
+		// https://learn.microsoft.com/azure/mysql/flexible-server/: a new
+		// compute size restarts the server (concepts-service-tiers-storage),
+		// as does a new major version (how-to-upgrade); storage grows
+		// online. Zone-redundant high availability cannot be turned on
+		// after the server is made, so the change counts as a restart.
 		effects: map[string]Effect{
 			"sku_name":              EffectRestart,
 			"high_availability":     EffectRestart,

@@ -401,6 +401,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			return lines, fmt.Errorf("to %s: %w", c.version, err)
 		}
 		fmt.Fprintf(stackProgress, "Updating %s from %s to %s\n", name, installed, c.version)
+		// A rollback runs the old version, which reads the keys the new
+		// one no longer does: they go once the watch passes.
+		w.holdStale = true
 		if err := w.platform.Apply(ctx, w); err != nil {
 			st.Held = appendNew(st.Held, c.version)
 			st.Last = &updateResult{At: now, From: installed, To: c.version, Result: "failed", Detail: firstLine(err.Error()), By: by}
@@ -430,6 +433,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			st.Last, st.Notes = result, notes
 			_ = save()
 			return lines, outcome
+		}
+		if err := w.removeStaleKeys(ctx); err != nil {
+			notes = append(notes, err.Error())
 		}
 		// The version that is now installed was checked against the feed:
 		// its keys are the ones trusted from here on.

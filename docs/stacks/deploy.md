@@ -81,6 +81,8 @@ For each stack, in this order:
 8. **Restarts the services** if the Secret changed under a running release,
    because pods read a Secret only when they start. It restarts the
    Deployments, StatefulSets and DaemonSets Helm lists for the release.
+9. **Takes out the keys the chart no longer reads** that it wrote itself
+   ([a key the chart no longer reads](#a-key-the-chart-no-longer-reads)).
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
@@ -88,6 +90,22 @@ and kept, so the Secret is the same and Helm is not run.
 Before step 3, `apply` resolves every image again, and stops if one is no
 longer the digest the plan was made with. A change that needs
 [downtime](#downtime) is made only once a person accepts it.
+
+**A broken connection to the cluster is tried again** when what broke it is
+the connection itself (`tls: bad record MAC`, `TLS handshake timeout`, a
+connection reset by the peer, a lost HTTP/2 connection), and only for a step
+that is safe to repeat: a read of the cluster (`kubectl get`, `helm status`
+and the like), `kubectl apply`, `helm pull` and `helm show` of a chart from
+its repository or registry, and a `helm upgrade` after which Helm's history
+shows no revision written since the attempt began. That history is asked
+only when the release's name comes straight after `upgrade` or `upgrade
+--install`; anywhere later a flag's value could pass for it, so such an
+upgrade is not repeated. Each is tried at most three times, 2 and then 5
+seconds apart, and `apply` prints a line each time naming the step, what
+the connection was to (the cluster, or the chart's repository or registry)
+and the break. `kubectl rollout restart` and any other step that would act
+twice is never repeated: its error is shown, and running `apply` again
+picks up from there.
 
 To see these steps written down before they run, review them in a pull
 request, or change a setting the setup file does not have,
@@ -235,6 +253,41 @@ is made at that update like any other.
 
 Nothing replaces a value on a schedule, and no command replaces one for
 you: taking the key out is the act.
+
+### A key the chart no longer reads
+
+A newer chart version can stop reading a key, as a mail server's settings
+become one `EMAIL_URL`. On a cluster, `apply` takes such a key out of the
+Secret if it wrote it, and only then. Beside the record of generated keys it
+keeps a second, `differently.dev/written-keys`: the keys it wrote from a
+need's connection, an input or address, or a credential you supply. `diff`
+lists what goes and what stays:
+
+```text
+~ stack/notes
+    secret keys: SMTP_HOST, SMTP_PASS → (removed); the description no longer reads them, and they go once the new version runs without them
+    secret keys: OLD_TOKEN kept; the description no longer reads them, and Differently never takes away a value it generated
+```
+
+- **A key it wrote** goes after `helm upgrade --wait` has rolled the
+  services out, so pods of the old version that start meanwhile still find
+  it. [`differently update`](updates.md) takes it out only once the new
+  version stayed healthy for its watch, because a rollback runs the old
+  version, which reads it. A merge patch names the keys; no value is sent.
+  The same patch takes away `kubectl.kubernetes.io/last-applied-configuration`,
+  where `kubectl apply` keeps a copy of the whole Secret it last wrote,
+  values included, so the removed value does not stay readable there. The
+  next write puts the copy back, without it.
+- **A key it generated** stays: a later version may read it again, and a
+  new value would lose what the old one protects. It is named once, and
+  the record of generated keys no longer lists it.
+- **A key in neither record** is someone else's, and stays without a word.
+  A Secret written before Differently kept the second record has no key it
+  can tell as its own: the first `apply` that writes it names the keys the
+  description does not read, with the `kubectl patch` that takes them out
+  of the data and of that copy, and keeps the record from then on.
+
+On Amazon ECS, Cloud Run and Azure Container Apps no key is taken away yet.
 
 ## The entry
 
@@ -822,7 +875,12 @@ key `{need: database, field: caCertificate}` holds one need's authorities;
 in one bundle, for an application that takes one file (Node's
 `NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
 application or its driver at it; OpenWork's chart does that with
-`customCa`. On ECS, which mounts no secret as a file, a container that
+`customCa`. A need that is an existing database or a container has no
+authorities to hand over, so its key is written empty; the value
+`{needs: [database, cache], field: hasCaCertificate}` is `false` then, and
+the chart leaves the file out (OpenWork's description sets
+`customCa.enabled` with it), so the application is never pointed at an
+empty file. On ECS, which mounts no secret as a file, a container that
 starts first writes the file into a task volume where the chart mounts it
 ([how](platforms.md#settled-by-ecs)). `apply` reads the authorities each
 time it writes the Secret, from these places only:
@@ -863,12 +921,15 @@ says that the change lifts the protection, and the cloud then lets you
 delete it with its own tools. A lock or flag does not stop a person with
 access to the data from emptying it with SQL.
 
-None of this has run against a real account. Two things the clouds do not
-document are open until it does: whether a Memorystore certificate names
-the address the application connects to, and which root signs Azure
-Managed Redis's certificate. If either is not as assumed, the connection
-fails the check and the application cannot connect: it fails closed, never
-open ([verifying stacks](verification.md)).
+On Google Cloud this ran on 2026-12-10 with Cloud SQL for MySQL and
+Memorystore for Valkey. Memorystore's certificate names the instance's IPs,
+the address the application connects to, and a check against another IP
+fails. The Cloud SQL certificate names only the instance's DNS name, which
+the URL carries. Nothing has run on AWS or Azure. One thing the clouds do
+not document is open until it does: which root signs Azure Managed Redis's
+certificate. If it is not as assumed, the connection fails the check and
+the application cannot connect: it fails closed, never open
+([verifying stacks](verification.md#run-on-google-cloud-december-10-2026)).
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
@@ -1218,7 +1279,14 @@ role, and only in the stack's own namespace:
   no role in a namespace allows it;
 - the updater in the cluster is never given a person's role. Its own Role
   or binding is missing or changed: `differently diff` names it, and
-  `differently apply --stack STACK` puts it back.
+  `differently apply --stack STACK` puts it back;
+- a refused Role or RoleBinding gets no role suggestion: the built-in
+  `view` and `edit` roles hold none, and making one grants rights, which
+  only someone who holds them may do. The step's own words
+  stay, such as the updater's "a cluster admin applies this stack once".
+
+A step of `apply` that fails on a refusal keeps its own words ("create the
+namespace notes: …") and gets the same fix.
 
 The stack's namespace itself is then looked for with the same context. When it
 does not exist, the commands start with `kubectl create namespace`. A
@@ -1281,6 +1349,16 @@ yourself before an update whose migration cannot be undone.
 
 The same snapshot is taken when the version stays and the plan changes the
 database itself, such as a larger size from another profile.
+
+**Each change to a managed database or cache says whether it restarts
+it.** The plan's line reads `restarts (settings.tier)` or
+`online (settings.disk_size)`, attribute by attribute, from what each
+provider documents: a new machine type, a new major version or turning
+high availability on or off restarts Cloud SQL, while lifting
+`deletionProtection`, growing the disk or moving the backup window does
+not. Each recipe names its pages beside its list. A setting a recipe does
+not name, in a block it names (Cloud SQL's `settings`), counts as a
+restart, so an unknown change is never said to be safe.
 
 **Going back.** Putting an older version in the file is refused when the
 chart's description says `reversible: false`: the older code would run on a

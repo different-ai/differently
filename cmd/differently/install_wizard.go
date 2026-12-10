@@ -773,8 +773,21 @@ var runInstallCommand = func(ctx context.Context, input []byte, binary string, a
 }
 
 func installExec(ctx context.Context, step string, input []byte, executable string, args ...string) ([]byte, error) {
+	started := time.Now()
 	data, err := runInstallCommand(ctx, input, executable, args...)
+	// A step whose connection to the cluster broke on the way runs again
+	// when it is safe to repeat (transient.go). The output is only searched
+	// for the break, never printed.
+	for attempt := 1; err != nil && tryAgain(ctx, attempt, executable, args, string(data)+"\n"+err.Error(), started); attempt++ {
+		data, err = runInstallCommand(ctx, input, executable, args...)
+	}
 	if err != nil {
+		// The cluster refusing a request is said in full, even when the
+		// input holds a Secret: such a line names the user, the verb and
+		// the object, never what the object holds.
+		if why := rbacRefusals(string(data)); why != "" {
+			return nil, fmt.Errorf("%s: %s", step, why)
+		}
 		if bytes.Contains(input, []byte(`"kind":"Secret"`)) || len(bytes.TrimSpace(data)) == 0 {
 			return nil, fmt.Errorf("%s: %w", step, err)
 		}

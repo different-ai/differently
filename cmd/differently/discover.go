@@ -31,14 +31,36 @@ const toolTimeout = 10 * time.Second
 // toolRun runs one external command and returns its standard output.
 // Tests replace it and toolLook with fakes.
 var (
-	toolRun  = execTool
+	toolRun  func(ctx context.Context, name string, args ...string) (string, error)
 	toolLook = exec.LookPath
 )
+
+// toolRun is set here and not by its declaration: execTool reads a
+// release's history through it before it runs helm upgrade again
+// (helmUntouched), a cycle a variable's initializer may not have.
+func init() { toolRun = execTool }
 
 func execTool(ctx context.Context, name string, args ...string) (string, error) {
 	if practiceRun != nil {
 		return "", errPracticeOnly
 	}
+	started := time.Now()
+	for attempt := 1; ; attempt++ {
+		out, errOut, err := execToolOnce(ctx, name, args)
+		if err == nil {
+			return out, nil
+		}
+		// A read of a cluster whose connection broke on the way is asked
+		// again (transient.go).
+		if !tryAgain(ctx, attempt, name, args, errOut+"\n"+err.Error(), started) {
+			return "", err
+		}
+	}
+}
+
+// execToolOnce runs the command once, within toolTimeout, and returns its
+// standard output and error.
+func execToolOnce(ctx context.Context, name string, args []string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
 	var out, errOut bytes.Buffer
@@ -46,14 +68,14 @@ func execTool(ctx context.Context, name string, args ...string) (string, error) 
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("no answer in %s", toolTimeout)
+			return "", errOut.String(), fmt.Errorf("no answer in %s", toolTimeout)
 		}
 		if msg := firstLine(errOut.String()); msg != "" {
-			return "", errors.New(msg)
+			return "", errOut.String(), errors.New(msg)
 		}
-		return "", err
+		return "", errOut.String(), err
 	}
-	return out.String(), nil
+	return out.String(), errOut.String(), nil
 }
 
 // toolProblem is a tool's complaint, short enough for one table cell.
