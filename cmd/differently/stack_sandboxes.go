@@ -167,7 +167,7 @@ func readSandboxes(ctx context.Context, srv *stackServer, w *stackWork, secrets 
 	switch {
 	case len(sb.pools) > 0:
 	case runsOn == platform.Cluster:
-		bad("needs.%s: this installation has no pool, so the application could not be given a sandbox. Add one first: `differently cloud apply` installs OpenSandbox on a target's cluster and registers it, and `pools` in this file registers one that is already running", sb.needs[0].name)
+		bad("needs.%s: this installation has no pool, so the application could not be given a sandbox. Add one first: `differently cloud apply` installs OpenSandbox on a target's cluster when the file has runtime.opensandbox, and the installation's chart registers it as the pool opensandbox (opensandbox.enabled, the default); `pools` in this file registers a runtime that is already running", sb.needs[0].name)
 	default:
 		bad("needs.%s: this installation has no pool, so the application could not be given a sandbox. The stack runs on %s, with no cluster beside it for OpenSandbox: register a pool under `pools` that runs elsewhere (a Daytona or Freestyle account, a machine of your own with devhost, or another installation with remote), or give a target a cluster with runtime.openSandbox", sb.needs[0].name, runsOn.Title())
 	}

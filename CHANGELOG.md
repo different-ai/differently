@@ -21,6 +21,25 @@ All notable changes are recorded here. The format follows
   "where do I change this?") to screens, and never to open the console in a
   browser of their own.
 
+### Fixed
+
+- **A private pool from the install wizard returns output as it is.** The
+  wizard's pool on OpenSandbox's Kubernetes runtime now sets
+  `lineEndings: kept`, which the `execd` its **Install OpenSandbox** step
+  installs (release 1.2.0) needs. Without it, output that ended without a
+  newline came back with one added (`printf ok` gave `ok\n`); seen on a
+  kind cluster.
+- **A new EKS cluster has a default StorageClass.** The EKS configuration
+  `differently cloud apply` renders turns on the EBS CSI add-on's own
+  StorageClass (`ebs-csi-default-sc`) as the cluster's default. A new EKS
+  cluster marks no class as the default, so a claim that names none, which
+  is what Differently's chart and a stack's database in a container write,
+  would never bind. The rendered files pass `validate`; they have not been
+  applied to an AWS account.
+- **The refusal of a `sandboxes` need on an installation with no pool** no
+  longer says `differently cloud apply` registers the pool: it installs
+  OpenSandbox, and the installation's chart registers it.
+
 ### Changed
 
 - **The console window is a temporary app.** `differently console` starts

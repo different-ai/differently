@@ -434,9 +434,11 @@ nothing, when:
 
 - the installation has no pool and the file adds none: the application
   could not be given a sandbox. `differently cloud apply` installs
-  OpenSandbox on a target's cluster and registers it; `pools` in the setup
-  file registers one that already runs. Installing a runtime because a
-  stack asks for sandboxes is not automatic.
+  OpenSandbox on a target's cluster when the file has
+  `runtime.opensandbox`, and the installation's chart registers it as the
+  pool `opensandbox` (`opensandbox.enabled`, the default); `pools` in the
+  setup file registers a runtime that already runs. Installing a runtime
+  because a stack asks for sandboxes is not automatic.
 - the address is this machine's own and the entry gives no `url`;
 - the chart asks for a template and the entry names none, or names one the
   installation does not have;

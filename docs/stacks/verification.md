@@ -703,8 +703,11 @@ Not verified in this run:
 
 ## What no step covers
 
-- A pod calling a production sandbox installation. Step 1 uses the key
-  issued to the worker to start a sandbox on the local development pool.
+- A pod calling a sandbox installation on AWS or Azure. Step 1 uses the key
+  issued to the worker to start a sandbox on the local development pool. On
+  Google Cloud a stack's pod did it once, on a GKE cluster with OpenSandbox
+  ([December 4](#run-on-google-cloud-december-4-2026)); the cluster of the
+  December 9 run had no OpenSandbox and no Differently server.
 - OpenWork on a cloud with a managed database: steps 3 and 6 together, after
   both pass. Its chart has not been changed to carry its own `stack.yaml`.
 - External Secrets Operator, removing a stack
