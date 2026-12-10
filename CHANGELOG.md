@@ -17,8 +17,8 @@ All notable changes are recorded here. The format follows
   opt-in and for trials only: `diff` says sslip.io is a public DNS service
   run by a third party. A cluster with no controller of Differently's, one
   whose load balancer has no address yet, a local cluster on node ports, a
-  stack with its own ingress class, and ECS, Cloud Run and Container Apps
-  are refused, with the reason
+  stack with its own ingress class or the updater in the cluster, and ECS,
+  Cloud Run and Container Apps are refused, with the reason
   ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
   In both GKE runs, on 2026-12-04 and 2026-12-10, the person looked up the
   load balancer's IP, typed sslip.io names into the setup file and applied

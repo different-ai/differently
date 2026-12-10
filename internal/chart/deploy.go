@@ -968,6 +968,9 @@ func TrialRefusal(on platform.Name, s Stack) string {
 	if s.Ingress != nil && s.Ingress.Class != "" && s.Ingress.Class != DefaultIngressClass {
 		return fmt.Sprintf("a trial address is the address of the ingress controller differently cloud apply installs (IngressClass %s), and this stack names its own class, %s, whose address Differently does not read. Take ingress.class out, or give the address of a domain you control", DefaultIngressClass, s.Ingress.Class)
 	}
+	if u := s.Updates; u != nil && u.Auto && u.Runner != RunnerExternal {
+		return "a trial address is read from the cluster's ingress controller at each update, and the updater in the cluster may not read it. Take updates.auto out for the trial, give updates.runner: external, or give the address of a domain you control"
+	}
 	return ""
 }
 

@@ -98,6 +98,15 @@ func TestATrialAddressIsRefusedWhereItCannotWork(t *testing.T) {
 	if got := strings.Join(own.Problems, "\n"); !strings.Contains(got, "this stack names its own class, nginx") {
 		t.Errorf("a stack with its own class: %s", got)
 	}
+	// The updater in the cluster may not read the ingress controller; one
+	// run elsewhere, with apply's access, may.
+	auto := trial + "updates: {auto: true}\n"
+	if got := strings.Join(d.Plan("notes", stackFrom(t, auto), platform.Cluster).Problems, "\n"); !strings.Contains(got, "the updater in the cluster may not read it") {
+		t.Errorf("a trial with the updater in the cluster: %s", got)
+	}
+	if got := d.Plan("notes", stackFrom(t, trial+"updates: {auto: true, runner: external}\n"), platform.Cluster).Problems; len(got) != 0 {
+		t.Errorf("a trial with an external updater: %v", got)
+	}
 }
 
 func TestTheFirstRunStepsFollowTheStack(t *testing.T) {

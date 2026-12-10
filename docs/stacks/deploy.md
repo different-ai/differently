@@ -986,6 +986,7 @@ one address in each zone for its whole life.
 | Its load balancer has no address yet | Run `diff` again in a minute. |
 | A local cluster whose controller listens on node ports | There is no address of its own. |
 | The stack names its own `ingress.class` | Differently reads only its own controller's address. |
+| `updates.auto` with the updater in the cluster | The updater reads the address again at each update, and its rights in the cluster do not reach the ingress controller. `runner: external` works. |
 | Amazon ECS | Its certificate comes from ACM, which waits for a validation record that a name under sslip.io cannot carry. |
 | Cloud Run | The load balancer whose address the name would carry is made by the stack's own `apply`, after the chart's values name the address. The services' own `run.app` addresses take traffic only through that load balancer, so they cannot stand in. |
 | Container Apps | A name is bound to an app only after an `asuid` TXT record proves it. Giving the chart each app's own `azurecontainerapps.io` address instead is not built. |
