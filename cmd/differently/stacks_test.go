@@ -50,7 +50,9 @@ type fakeCluster struct {
 	// ingressClasses are the IngressClasses the cluster has.
 	ingressClasses []string
 	// manifest is what helm get manifest prints.
-	manifest       string
+	manifest string
+	// servers points a kubectl context at a cluster other than its own.
+	servers        map[string]string
 	noStorageClass bool
 	// cloud answers the cloud CLIs that toolRun is asked for; nil answers none.
 	cloud func(command string) (string, error)
@@ -64,8 +66,9 @@ type fakeCluster struct {
 	// version; a version not here is the example chart packaged.
 	archives map[string][]byte
 	// notReady makes the release's workloads report no ready pod.
-	notReady  bool
-	rollbacks int
+	notReady   bool
+	rollbacks  int
+	uninstalls int
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
@@ -136,8 +139,30 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
+	case name == "kubectl" && strings.Contains(command, " get ") && strings.HasSuffix(command, " --ignore-not-found -o name") && strings.Contains(command, "/"):
+		// Objects named as kind/name: those that exist, as -o name prints them.
+		var out []string
+		for _, a := range args {
+			short, objectName, found := strings.Cut(a, "/")
+			if !found {
+				continue
+			}
+			for kind, printed := range fakeKubectlNames {
+				if _, ok := f.labels[kind+" "+flag(args, "--namespace")+"/"+objectName]; ok && strings.ToLower(kind) == short {
+					out = append(out, printed+"/"+objectName)
+				}
+			}
+		}
+		return strings.Join(out, "\n"), nil
 	case command == "kubectl config get-contexts -o name":
 		return strings.Join(f.contexts, "\n"), nil
+	case strings.HasPrefix(command, "kubectl config view --context ") && strings.Contains(command, " --minify "):
+		// Each context's server is <context>.cluster.test, unless servers
+		// points it at another cluster.
+		if server, ok := f.servers[args[3]]; ok {
+			return "https://" + server, nil
+		}
+		return "https://" + args[3] + ".cluster.test", nil
 	case name == "helm" && f.forbidden != "" && slices.Contains([]string{"list", "history", "get", "status"}, args[0]):
 		return "", errors.New(f.forbidden)
 	case name == "helm" && args[0] == "template" && f.rendered != "":
@@ -366,6 +391,10 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
 			f.labels[it.Kind+" "+id] = it.Metadata.Labels
+			if it.Kind == "StatefulSet" {
+				// The claim of its one pod's disk.
+				f.labels["PersistentVolumeClaim "+it.Metadata.Namespace+"/data-"+it.Metadata.Name+"-0"] = map[string]string{}
+			}
 			if slices.Contains([]string{"ConfigMap", "CronJob", "ServiceAccount", "Deployment", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}, it.Kind) {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
@@ -450,6 +479,12 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			}
 		}
 		return os.WriteFile(filepath.Join(flag(args, "--destination"), "notes-"+v+".tgz"), archive, 0o644)
+	case name == "helm" && args[0] == "uninstall":
+		f.release, f.version, f.uninstalls = nil, "", f.uninstalls+1
+		return nil
+	case name == "gcloud" && f.cloud != nil:
+		_, err := f.cloud(command)
+		return err
 	case name == "helm" && args[0] == "rollback":
 		f.rollbacks++
 		f.rolledBack, f.attempted = f.description, f.version
@@ -534,6 +569,7 @@ var (
 		"serviceaccount": "ServiceAccount", "secret": "Secret"}
 	fakeKubectlNames = map[string]string{"Deployment": "deployment.apps", "Service": "service",
 		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret",
+		"StatefulSet": "statefulset.apps", "PersistentVolumeClaim": "persistentvolumeclaim",
 		"RoleBinding": "rolebinding.rbac.authorization.k8s.io", "ClusterRoleBinding": "clusterrolebinding.rbac.authorization.k8s.io"}
 )
 

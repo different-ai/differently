@@ -346,8 +346,11 @@ step and what goes where.
   with the default `runner: cluster` is refused
   ([updates](platforms.md#updates)).
 - **No `egress`.** A stack with outbound rules runs on a cluster.
-- **No command removes a stack.** Taking it out of the file removes
-  nothing ([what is not built](deploy.md#what-is-not-built)).
+- **Removing is a command.** Taking a stack out of the file removes
+  nothing; [`differently remove`](deploy.md#remove-a-stack) takes it away
+  in one reviewed step. Its volume or share, their backups and its logs
+  stay: on ECS until `differently cloud destroy`, on Cloud Run and
+  Container Apps in the account.
 - **DNS writes are reviewed.** `apply` prints the records. A DNS entry
   that names the stack writes them in a zone at Cloudflare, Vercel,
   Route 53, Cloud DNS or Azure DNS, one review per zone, and never deletes

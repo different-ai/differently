@@ -8,6 +8,48 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **A trial comes down in two reviewed steps.** `differently remove STACK`
+  takes a stack away: a snapshot of each managed database whose cloud
+  keeps one past the database (on Cloud SQL after setting the instance to
+  keep its backups; on Azure, which deletes a server's backups with it,
+  none is taken and the plan says the data is lost), then the updater,
+  the Helm release or the container-service deployment, the needs it runs
+  as containers, its managed needs with the stack identity, and last the
+  stack's Secrets. `differently cloud destroy TARGET` first turns off
+  Terraform's deletion protection on a GKE cluster in the state, then
+  destroys what the target's stacks shared; deletes the cluster's
+  namespaces with LoadBalancer Services or volume claims, with each
+  volume set to `Delete`, so the cloud removes the load balancers and
+  disks before the cluster goes; destroys the cluster and network in the
+  target's state; takes the target's kubectl context out of the
+  kubeconfig; and deletes the state bucket unless `--keep-state-bucket`
+  is given. A reviewed run prints its steps and what each took away (a
+  namespace and its load balancer, a volume and its disk), and the
+  tool's own output only for a step that fails or with `--verbose`. Like `cloud dns apply`, each prints what it deletes, what data
+  is lost and what it keeps, with a review value that covers each
+  resource by its address, and runs only that plan with `--review VALUE`;
+  `-o json` prints the same. Both check that the target's kubectl context
+  points at the cluster the cloud describes before they touch it. `remove`
+  says what it read (the deployment, the namespace, the needs and updater
+  states with their resources) and, on a cluster, pulls the chart only
+  when something is left, at the version that is installed; it
+  refuses while the state says a need has deletion protection on, and
+  says how to lift it; it keeps Cloud SQL's final backup (30 days) unless
+  `--no-final-backup` turns it off first, and names the final snapshot RDS
+  keeps; it deletes Cloud Run secrets older charts left; it never deletes
+  an `existing:` need and names each DNS entry that still points at the
+  stack. `cloud destroy` refuses while a stack is deployed on the target
+  (one only in the setup file does not stop it),
+  while the cluster cannot be read, and, when the plan is printed, a file
+  that differs from the state so that turning off the protection would
+  change more. When the cloud says a resource in the state is gone, or the
+  tool could not save a state, the error gives the `state rm`,
+  `force-unlock` and `state push` commands filled in. Neither edits the
+  setup file. Tested against fakes; an earlier build of `cloud destroy`
+  took a GKE target down on a real project and left nothing
+  ([remove a stack](docs/stacks/deploy.md#remove-a-stack),
+  [destroy a target](docs/guides/infrastructure-file.md#destroy-a-target)).
+
 - **A release candidate's prep pull request takes one command.**
   `scripts/release-prep.sh vX.Y.Z-rc.N` replaces the version where the 14
   files that name the current release name it, adds the changelog heading
@@ -18,6 +60,7 @@ All notable changes are recorded here. The format follows
   and a version that does not follow the current one. `make
   release-versions`, and a CI job on every pull request, fail when those
   files name different releases.
+
 ### Changed
 
 - The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and

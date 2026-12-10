@@ -45,6 +45,20 @@ func TestRepeatableCommands(t *testing.T) {
 		{"helm rollback notes 3", false},
 		{"helm uninstall notes", false},
 		{"gcloud container clusters describe x", false},
+		// What differently remove and cloud destroy run: every delete,
+		// patch and uninstall runs once; a wait only reads, and the
+		// kubeconfig's entries are a local file, never a connection.
+		{"helm uninstall notes --kube-context k --namespace notes --wait --timeout 10m", false},
+		{"kubectl --context k patch persistentvolume pvc-1 --type merge --patch {}", false},
+		{"kubectl --context k --namespace notes delete --ignore-not-found secret/notes configmap/notes-updates", false},
+		{"kubectl --context k --namespace notes delete cronjob,configmap,secret,rolebinding,role,serviceaccount notes-updater --ignore-not-found", false},
+		{"kubectl --context k delete clusterrolebinding,clusterrole differently-updater-notes-notes --ignore-not-found", false},
+		{"kubectl --context k delete namespace differently-ingress notes --ignore-not-found --wait --timeout 15m", false},
+		{"kubectl --context k --namespace default delete persistentvolumeclaim scratch --ignore-not-found --wait --timeout 10m", false},
+		{"kubectl --context k wait --for=delete persistentvolume/pvc-1 --timeout 10m", true},
+		{"kubectl config delete-context k", true},
+		{"aws secretsmanager delete-secret --secret-id x --force-delete-without-recovery", false},
+		{"gcloud secrets delete x --quiet", false},
 	} {
 		fields := strings.Fields(c.command)
 		if got := repeatable(fields[0], fields[1:]); got != c.want {
