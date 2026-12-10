@@ -712,5 +712,6 @@ func applyFrom(cmd *cobra.Command, file, dir string, acceptDowntime bool) error 
 		return fmt.Errorf("stack %s was applied, and no step planned %s, so %s not applied: check the folder against steps.yaml", was.Stack, strings.Join(unused, ", "), map[bool]string{true: "that edit was", false: "those edits were"}[len(unused) == 1])
 	}
 	fmt.Fprintf(out, "Applied stack %s from %s.\n", was.Stack, dir)
+	printAppliedNext(cx, out, items)
 	return nil
 }

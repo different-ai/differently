@@ -150,8 +150,43 @@ func Open(envelope []byte, trusted []ed25519.PublicKey) ([]byte, ed25519.PublicK
 		}
 	}
 	ids := make([]string, 0, len(trusted))
+	isTrusted := map[string]bool{}
 	for _, k := range trusted {
 		ids = append(ids, KeyID(k))
+		isTrusted[KeyID(k)] = true
 	}
-	return nil, nil, fmt.Errorf("no trusted key signed the feed (trusted: %s)", strings.Join(ids, ", "))
+	// Every key was tried, so the ids only explain the refusal: a trusted
+	// key's signature that does not match is a feed changed after it was
+	// signed; a signature by a key not trusted is a key the author may
+	// have rotated to.
+	var byTrusted, byOthers []string
+	for _, s := range env.Signatures {
+		if isTrusted[s.KeyID] {
+			byTrusted = append(byTrusted, s.KeyID)
+		} else if s.KeyID != "" {
+			byOthers = append(byOthers, s.KeyID)
+		}
+	}
+	switch {
+	case len(byTrusted) > 0:
+		return nil, nil, fmt.Errorf("%w: the signature of %s, a key this stack trusts, does not match the feed: the feed was changed after it was signed, or damaged on the way", ErrBadSignature, strings.Join(byTrusted, ", "))
+	case len(byOthers) > 0:
+		return nil, nil, fmt.Errorf("%w: it is signed by %s, and this stack trusts %s: the author may have rotated keys", ErrUntrustedKey, strings.Join(byOthers, ", "), strings.Join(ids, ", "))
+	}
+	return nil, nil, fmt.Errorf("%w: it carries no signature (trusted: %s)", ErrUntrustedKey, strings.Join(ids, ", "))
 }
+
+// Why a feed is refused, for errors.Is: each says something different to
+// do.
+var (
+	// ErrUntrustedKey: no key the stack trusts signed it.
+	ErrUntrustedKey = errors.New("no trusted key signed the feed")
+	// ErrBadSignature: a trusted key's signature does not match it.
+	ErrBadSignature = errors.New("the feed's signature does not match it")
+	// ErrExpired: its author has not signed it again in time.
+	ErrExpired = errors.New("the feed expired")
+	// ErrOlder: it is older than a feed the stack already accepted.
+	ErrOlder = errors.New("the feed is older than one this stack accepted")
+	// ErrOtherChart: it is the feed of another chart.
+	ErrOtherChart = errors.New("the feed is for another chart")
+)

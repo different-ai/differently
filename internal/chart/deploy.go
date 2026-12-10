@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -298,6 +299,13 @@ type Deployment struct {
 	Secrets   []SecretUse       `json:"secrets,omitempty"`
 	Addresses map[string]string `json:"addresses,omitempty"`
 	Files     []string          `json:"files,omitempty"`
+	// Trial says the planner was asked about a stack with inputs.address:
+	// trial before the ingress controller's address was read, so the
+	// addresses stand for the names diff and apply will give it.
+	Trial bool `json:"trial,omitempty"`
+	// FirstRun are the chart's first-run steps for the parts turned on,
+	// with each address made a URL and each key its Secret's name.
+	FirstRun []FirstRunUse `json:"firstRun,omitempty"`
 
 	// Problems are why the stack cannot be deployed as written.
 	Problems []string `json:"problems,omitempty"`
@@ -367,6 +375,17 @@ type SecretUse struct {
 	ID   string   `json:"id"`
 	Name string   `json:"name"`
 	Keys []KeyUse `json:"keys,omitempty"`
+}
+
+// FirstRunUse is one first-run step as this stack reads it.
+type FirstRunUse struct {
+	Text string `json:"text"`
+	// URL is the address the step opens, with its path.
+	URL string `json:"url,omitempty"`
+	// Secret and Key are the Secret key the step reads. Differently never
+	// reads it: it says the person's own command that does.
+	Secret string `json:"secret,omitempty"`
+	Key    string `json:"key,omitempty"`
 }
 
 // AllSecrets is every Secret the stack writes for the chart: the main one
@@ -446,13 +465,28 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 		}
 	}
 	for _, in := range sortedKeys(eff.Inputs) {
-		if s.Inputs[in] == "" && !eff.Inputs[in].Optional {
-			bad("inputs.%s: %s", in, eff.Inputs[in].Description)
+		if def := eff.Inputs[in]; s.Inputs[in] == "" && !def.Optional {
+			example := ""
+			if def.Example != "" {
+				example = fmt.Sprintf(" For example: %s: %q", in, def.Example)
+			}
+			bad("inputs.%s: not given, and the chart needs it: %s%s", in, sentenceEnd(def.Description), example)
 		}
 	}
 	if len(eff.Addresses) > 0 {
 		p.Addresses = map[string]string{}
 		base := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(s.Inputs[AddressInput], "https://"), "http://"), "/")
+		if s.AsksTrial() {
+			// differently diff and apply put the trial address in the
+			// input before they plan (WithAddress). Asked of the planner
+			// alone, as a page that previews the stack does, it stands for
+			// the address it will be: a name no cluster accepts as a host.
+			p.Trial = true
+			base = name + "." + TrialPending + "." + TrialDomain
+			if why := TrialRefusal(on, s); why != "" {
+				bad("inputs.%s: %s", AddressInput, why)
+			}
+		}
 		for _, a := range sortedKeys(eff.Addresses) {
 			host := base
 			if sub := eff.Addresses[a].Subdomain; sub != "" && base != "" {
@@ -461,6 +495,7 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 			p.Addresses[a] = host
 		}
 	}
+	p.FirstRun = firstRunUses(eff, name, p.Addresses)
 
 	// Needs.
 	how := map[string]NeedUse{}
@@ -581,6 +616,11 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 					v.Value = host
 				}
 			case "need":
+				if src.Field == HasCACertificate {
+					// Known from the plan: whether the bundle holds any.
+					v.Value = hasAuthorities(src, how)
+					break
+				}
 				if how[src.Need].How == Unused {
 					continue
 				}
@@ -842,6 +882,109 @@ var tenantName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 // AddressInput is the input every address is built from: the name people
 // will open the application at.
 const AddressInput = "address"
+
+// A trial address is a name for a stack nobody has a domain for yet:
+// inputs.address: trial. differently diff and apply make it
+// STACK.ADDRESS.sslip.io, where ADDRESS is the IP address of the cluster's
+// ingress controller, and each address with a subdomain gets that
+// subdomain in front. sslip.io is a public DNS service run by a third
+// party that answers every such name with the IP address written in it, so
+// the application is reached, and cert-manager gets its certificate, with
+// no DNS of the person's own. It is opt-in and for trials only: the names
+// depend on that service, and they change with the load balancer's address.
+const (
+	// TrialAddress is the value of inputs.address that asks for one.
+	TrialAddress = "trial"
+	// TrialDomain is the public DNS service the names are under.
+	TrialDomain = "sslip.io"
+	// TrialPending stands for the ingress controller's address in a plan
+	// made before it was read. Upper case: no cluster takes it as a host.
+	TrialPending = "INGRESS-ADDRESS"
+)
+
+// AsksTrial reports whether the stack asks for a trial address.
+func (s Stack) AsksTrial() bool {
+	return strings.EqualFold(strings.TrimSpace(s.Inputs[AddressInput]), TrialAddress)
+}
+
+// TrialBase is the trial address of a stack whose cluster's ingress
+// controller answers at ip: STACK.1.2.3.4.sslip.io. An IPv6 address is
+// written as sslip.io reads one, with dashes: STACK.2001-db8--1.sslip.io.
+func TrialBase(stack string, ip netip.Addr) string {
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return stack + "." + ip.String() + "." + TrialDomain
+	}
+	return stack + "." + strings.ReplaceAll(ip.String(), ":", "-") + "." + TrialDomain
+}
+
+// WithAddress is the stack with its address input replaced by base, the
+// trial address once it is known. The stack's own inputs are not changed.
+func (s Stack) WithAddress(base string) Stack {
+	in := make(map[string]string, len(s.Inputs))
+	for k, v := range s.Inputs {
+		in[k] = v
+	}
+	in[AddressInput] = base
+	s.Inputs = in
+	return s
+}
+
+// firstRunUses are the description's first-run steps with the named parts
+// on (eff), for the stack name: a step that opens an address no part turned
+// on gives, or reads a key of a Secret this stack does not write, is left
+// out.
+func firstRunUses(eff *Description, name string, addresses map[string]string) []FirstRunUse {
+	var out []FirstRunUse
+	for _, step := range eff.FirstRun {
+		use := FirstRunUse{Text: step.Text}
+		if step.Address != "" {
+			host := addresses[step.Address]
+			if host == "" {
+				continue
+			}
+			use.URL = "https://" + host + step.Path
+		}
+		if step.Key != "" {
+			use.Secret, use.Key = name, step.Key
+			keys := eff.Secret.Keys
+			if step.Secret != "" {
+				use.Secret = name + "-" + step.Secret
+				keys = eff.Secrets[step.Secret].Keys
+			}
+			if _, ok := keys[step.Key]; !ok {
+				continue
+			}
+		}
+		out = append(out, use)
+	}
+	return out
+}
+
+// TrialRefusal is why a stack on platform on cannot have a trial address,
+// "" when it can. Only a cluster has an ingress controller whose address
+// is known before the stack is deployed, and a certificate issuer that
+// needs no record of the person's own.
+func TrialRefusal(on platform.Name, s Stack) string {
+	switch on {
+	case platform.ECS:
+		return "a trial address is the address of a cluster's ingress controller, and this stack runs on Amazon ECS: its certificate comes from ACM, which waits for a validation record in a DNS zone you control, and a name under " + TrialDomain + " cannot carry one. Give the address of a domain you control and a DNS entry that names the stack"
+	case platform.CloudRun:
+		return "a trial address is the address of a cluster's ingress controller, and this stack runs on Cloud Run: its load balancer, whose address the name would carry, is made by the stack's own apply, after the chart's values name the address, and the services' own run.app addresses take traffic only through it. Give the address of a domain you control and a DNS entry that names the stack"
+	case platform.ContainerApps:
+		return "a trial address is the address of a cluster's ingress controller, and this stack runs on Azure Container Apps: a name is bound to an app only after an asuid TXT record proves it, which a name under " + TrialDomain + " cannot carry, and giving the chart each app's own azurecontainerapps.io address instead is not built. Give the address of a domain you control and a DNS entry that names the stack"
+	}
+	if s.Ingress != nil && s.Ingress.Class != "" && s.Ingress.Class != DefaultIngressClass {
+		return fmt.Sprintf("a trial address is the address of the ingress controller differently cloud apply installs (IngressClass %s), and this stack names its own class, %s, whose address Differently does not read. Take ingress.class out, or give the address of a domain you control", DefaultIngressClass, s.Ingress.Class)
+	}
+	if s.Profile == "production" {
+		return "a trial address is for a trial, and this stack asks for profile production: its names change with the load balancer's address and resolve through a public DNS service run by a third party. Give the address of a domain you control and a DNS entry that names the stack, or choose profile evaluation or small for the trial"
+	}
+	if u := s.Updates; u != nil && u.Auto && u.Runner != RunnerExternal {
+		return "a trial address is read from the cluster's ingress controller at each update, and the updater in the cluster may not read it. Take updates.auto out for the trial, give updates.runner: external, or give the address of a domain you control"
+	}
+	return ""
+}
 
 func orNone(names []string) string {
 	if len(names) == 0 {
@@ -1162,6 +1305,75 @@ func Lost(keys []KeyUse, existing map[string][]byte, made []string) []string {
 	return lost
 }
 
+// Written names the keys of a Secret that Differently writes from the
+// description, sorted: a need's connection, an input or an address, a
+// credential the person supplied. It is the record kept beside the Secret
+// that tells a key Differently wrote, and may take away once a later
+// description stops reading it, from one someone else put there. A
+// generated key is in Made's record instead, and a key written empty is in
+// neither: what it holds may be a person's.
+func Written(keys []KeyUse, data map[string][]byte) []string {
+	var written []string
+	for _, k := range keys {
+		if _, ok := data[k.Key]; ok && (k.From == FromNeed || k.From == FromInput || k.From == Supplied) {
+			written = append(written, k.Key)
+		}
+	}
+	sort.Strings(written)
+	return slices.Compact(written)
+}
+
+// Stale names the keys a Secret holds that the description no longer
+// reads, from the records kept beside it, each sorted. stale are those
+// Differently wrote (written), which apply takes away; kept are those it
+// generated (made), which it never takes away, because a later version may
+// read one again and a new value would lose what the old one protects. A
+// key in neither record was put there by someone else, and neither list
+// names it.
+func Stale(keys []KeyUse, data map[string][]byte, written, made []string) (stale, kept []string) {
+	read := map[string]bool{}
+	for _, k := range keys {
+		read[k.Key] = true
+	}
+	for _, k := range made {
+		if _, ok := data[k]; ok && !read[k] {
+			kept = append(kept, k)
+		}
+	}
+	for _, k := range written {
+		if _, ok := data[k]; ok && !read[k] && !slices.Contains(made, k) {
+			stale = append(stale, k)
+		}
+	}
+	sort.Strings(stale)
+	sort.Strings(kept)
+	return slices.Compact(stale), slices.Compact(kept)
+}
+
+// Unread names the keys a Secret holds that the description does not read
+// and neither record names, sorted: keys from before Differently kept the
+// record of what it wrote, or keys someone else put there. Differently
+// leaves them.
+func Unread(keys []KeyUse, data map[string][]byte, records ...[]string) []string {
+	known := map[string]bool{}
+	for _, k := range keys {
+		known[k.Key] = true
+	}
+	for _, r := range records {
+		for _, k := range r {
+			known[k] = true
+		}
+	}
+	var unread []string
+	for k := range data {
+		if !known[k] {
+			unread = append(unread, k)
+		}
+	}
+	sort.Strings(unread)
+	return unread
+}
+
 // SecretChanges names the keys already in the Secret whose value would be
 // replaced: a need's connection that changed (a rotated password), an
 // address, or a value the person supplies. A key the Secret lacks is not
@@ -1224,4 +1436,13 @@ func random(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// sentenceEnd ends words with a full stop when they end with none.
+func sentenceEnd(words string) string {
+	words = strings.TrimSpace(words)
+	if words == "" || strings.HasSuffix(words, ".") || strings.HasSuffix(words, "?") || strings.HasSuffix(words, "!") {
+		return words
+	}
+	return words + "."
 }

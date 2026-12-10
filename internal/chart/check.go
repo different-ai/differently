@@ -677,7 +677,9 @@ func made(d *Description, s Source) (value any, traced string) {
 				return 6379, ""
 			}
 			return 3306, ""
-		case "tls":
+		case "tls", HasCACertificate:
+			// The check renders what a managed need would get: TLS, and
+			// authorities to trust.
 			return true, ""
 		case "endpoint":
 			v := "https://" + strings.ToLower(s.Need) + ".check.internal"

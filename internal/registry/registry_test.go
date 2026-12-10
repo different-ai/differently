@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -125,7 +126,8 @@ func TestASignInIsSentOnlyToItsRegistryAndNeverShown(t *testing.T) {
 	// No sign-in: the registry gives no anonymous access.
 	r := &registry.Resolver{Client: reg.Client()}
 	_, err := r.Resolve(context.Background(), image, amd64)
-	if err == nil || !strings.Contains(err.Error(), "gives no anonymous access to acme/private") {
+	var refused *registry.Refused
+	if err == nil || !strings.Contains(err.Error(), "gives no anonymous access to acme/private") || !errors.As(err, &refused) || refused.SignedIn || refused.Status != 401 {
 		t.Errorf("without a sign-in: %v", err)
 	}
 
@@ -142,7 +144,7 @@ func TestASignInIsSentOnlyToItsRegistryAndNeverShown(t *testing.T) {
 	}
 	r = &registry.Resolver{Client: reg.Client(), Credentials: creds("wrong-password")}
 	_, err = r.Resolve(context.Background(), image, amd64)
-	if err == nil || !strings.Contains(err.Error(), "refused registry.username and registry.password") || strings.Contains(err.Error(), "wrong-password") {
+	if err == nil || !strings.Contains(err.Error(), "refused registry.username and registry.password") || strings.Contains(err.Error(), "wrong-password") || !errors.As(err, &refused) || !refused.SignedIn {
 		t.Errorf("a refused sign-in: %v", err)
 	}
 

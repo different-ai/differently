@@ -40,6 +40,9 @@ type caFake struct {
 	states  map[string]bool
 	records map[string][]byte
 	vault   map[string]string
+	// deleted are the vault's deleted secrets it still keeps, which hold
+	// their names until they are recovered.
+	deleted map[string]string
 	// generation is the revision number each app's next change gets;
 	// revisions what the latest revision of each app is.
 	generation int
@@ -66,7 +69,7 @@ type caFake struct {
 }
 
 func newCAFake(t *testing.T) *caFake {
-	c := &caFake{t: t, states: map[string]bool{}, records: map[string][]byte{}, vault: map[string]string{}, generation: 1,
+	c := &caFake{t: t, states: map[string]bool{}, records: map[string][]byte{}, vault: map[string]string{}, deleted: map[string]string{}, generation: 1,
 		revisions: map[string]string{}, templates: map[string]string{}, unhealthy: map[string]bool{}, migration: "Succeeded", envLocation: "West Europe",
 		versions: map[string]int{}, applied: map[string]string{}, routes: map[string]string{}}
 	oldRun, oldEvery, oldInfra := toolRun, caEvery, infraTerraformRunner
@@ -298,6 +301,23 @@ func (c *caFake) az(args []string) ([]byte, []byte, error) {
 		return nil, nil, nil
 	case strings.HasPrefix(words, "storage account keys list"):
 		return []byte("ACCOUNT-KEY\n"), nil, nil
+	case strings.HasPrefix(words, "keyvault secret set") && c.deleted[argAfter(args, "--name")] != "":
+		name := argAfter(args, "--name")
+		return nil, []byte("(Conflict) Secret " + name + " is currently in a deleted but recoverable state, and its name cannot be reused; in this state, the secret can only be recovered or purged.\nCode: Conflict\nInner error: {\"code\": \"ObjectIsDeletedButRecoverable\"}"), errors.New("exit status 1")
+	case strings.HasPrefix(words, "keyvault secret delete"):
+		name := argAfter(args, "--name")
+		v, ok := c.vault[name]
+		if !ok {
+			return nil, []byte("(SecretNotFound) A secret with (name/id) " + name + " was not found in this key vault."), errors.New("exit status 3")
+		}
+		c.deleted[name] = v
+		delete(c.vault, name)
+		return nil, nil, nil
+	case strings.HasPrefix(words, "keyvault secret recover"):
+		name := argAfter(args, "--name")
+		c.vault[name] = c.deleted[name]
+		delete(c.deleted, name)
+		return nil, nil, nil
 	case strings.HasPrefix(words, "keyvault secret set"):
 		file := argAfter(args, "--file")
 		info, err := os.Stat(file)

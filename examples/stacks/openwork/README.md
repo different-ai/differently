@@ -292,8 +292,9 @@ first.
    and key on the installation, handed to the chart. The organization
    itself is the setup file's (`organizations`).
 4. **Not built.** External Secrets Operator as a target's choice.
-   Removing a stack is not in `v0.1.0-rc.9`;
-   [#436](https://github.com/different-ai/differently/pull/436) adds
-   `differently remove`.
+   Removing a stack is built:
+   [#436](https://github.com/different-ai/differently/pull/436) added
+   `differently remove`, tested against fakes and not yet run on a real
+   account.
 5. OpenWork ships `stack.yaml` in its chart (since 0.18.79). Left for
    OpenWork: Workbot's `ingress` block in it, and the questions above.

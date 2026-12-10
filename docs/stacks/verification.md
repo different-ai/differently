@@ -255,8 +255,8 @@ Found and fixed during the run:
 | The first `diff` of a managed MySQL on Google Cloud failed: `ow-e2e-gcp-openwork-managed-database not found`. The recipe read the instance's DNS name through a data source named by the instance, which the first plan reads before the instance exists | The zone takes the name from the instance the module returns ([#427](https://github.com/different-ai/differently/pull/427)) |
 | The first fix, `depends_on` on that data source, made every later change to the instance replace the private zone and its record: lifting deletion protection planned `-/+` for both | Replaced before merging by the same pull request, and checked on both stacks |
 
-Found and not fixed in `v0.1.0-rc.9`, with the open pull request that
-fixes each where there is one:
+Found and not fixed in `v0.1.0-rc.9`, with the pull request that
+fixes each where there is one, each merged for rc.10:
 
 - After 0.18.79 moved mail to `EMAIL_URL`, SMTP_HOST, SMTP_PORT,
   SMTP_USER, SMTP_SECURE and SMTP_PASS stayed in the stack's Secret.

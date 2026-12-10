@@ -121,7 +121,8 @@ can have a DNS entry, and either automatic updates or GitHub Actions.
 | Have new releases of that application install themselves | Automatic updates from the chart's signed update feed, inside a window | [F](#task-f-keep-a-stack-up-to-date-automatically) |
 | Reach the application at their own domain | A DNS entry that names the stack | [G](#task-g-point-a-domain-at-a-stack) |
 | Review each change on a pull request and deploy it on merge | The GitHub Actions workflow `differently setup ci github` writes | [H](#task-h-deploy-stacks-from-github-actions) |
-| Change Differently itself | | [I](#task-i-change-differently-itself) |
+| Take a trial or a test install down: a stack, then the target's cluster and network | `differently remove`, then `differently cloud destroy`, each one reviewed step | [I](#task-i-take-a-stack-or-a-target-down) |
+| Change Differently itself | | [J](#task-j-change-differently-itself) |
 
 Questions that decide between options:
 
@@ -149,7 +150,9 @@ in `~/.differently/cache`), and may run without asking:
 `differently --version`, `doctor`, `tools`, `discover`, `installation`,
 `open`, `init`, `fmt`, `chart check`, `diff`, `diff --offline`,
 `cloud diff`, `cloud render`, `cloud estimate`, `cloud inventory`,
-`render`, `status`, `update --check`, `cloud dns diff`,
+`render`, `status`, `update --check`, `cloud dns diff`, `remove` and
+`cloud destroy` without `--review` (they print the plan and the review
+value),
 `cloud bootstrap` (it writes files and a link, and creates nothing until
 someone approves the link), `console` and `console --practice`.
 
@@ -158,7 +161,9 @@ Ask first for each of these:
 | Command | What it does |
 |---|---|
 | `differently cloud apply --yes` | Creates or changes each target's network, NAT gateway, state bucket and, when one is needed, a cluster with its nodes. Billable. Show `differently cloud diff` first, and `differently cloud estimate`, which prices what each target gets: a cluster's nodes, or without one the NAT gateway on AWS and each stack's services and load balancer. |
-| `differently apply` | Deploys each stack: load balancers, running services, managed databases, caches and buckets, and on a container service the health job. Billable, and no command removes a stack afterwards: taking it out of the file removes nothing. It also writes the stack's secrets into the cloud's secret store, and changes the server's pools, policy and templates when the file names them. Show `differently diff` first. |
+| `differently apply` | Deploys each stack: load balancers, running services, managed databases, caches and buckets, and on a container service the health job. Billable. Taking a stack out of the file removes nothing: `differently remove` does. It also writes the stack's secrets into the cloud's secret store, and changes the server's pools, policy and templates when the file names them. Show `differently diff` first. |
+| `differently remove STACK --review VALUE` | Deletes a stack: its deployment, its Secrets and the generated keys in them, its managed databases, caches and buckets after a snapshot of each the recipe can take, and the needs it runs as containers. What a database gets after its snapshot, and everything in a need with no snapshot, is lost. Show the plan `differently remove STACK` prints first, with what it says is lost. |
+| `differently cloud destroy TARGET --review VALUE` | Destroys a target's cluster with everything on it, its network, what the stacks shared, what `remove` kept on ECS, and the state bucket. It cannot be undone. Show the plan `differently cloud destroy TARGET` prints first. |
 | `differently update` | Moves a stack to a newer version: a database snapshot, the migration, then the new version. |
 | `differently cloud dns apply NAME --review VALUE` | Writes public DNS records in the person's zone. |
 | `differently setup ci github --create` | Creates identities in each target's cloud (IAM roles, a workload identity pool and service accounts, managed identities). Not billed, but it changes who may sign in to the account. |
@@ -518,7 +523,8 @@ Ask first: the chart (an `oci://` address and a version, or a folder), and
 whether its registry needs a sign-in; the cloud (AWS, Google Cloud or
 Azure), the account or project and the region; whether a Kubernetes cluster
 runs there already, or whether they want none; the address people will
-reach the application at, and the DNS provider of its zone (Task G); the
+reach the application at, and the DNS provider of its zone (Task G), or, to
+try it on a cluster with no domain yet, a trial address; the
 profile (`evaluation` to try it, `small`, or `production`); and for each
 database or cache whether the cloud should run it or one they run already
 should be used.
@@ -584,7 +590,7 @@ billable resources.
        runsOn: ecs                # ecs on aws, cloud-run on gcp, container-apps on azure
        profile: small             # evaluation, small or production
        inputs:
-         address: notes.acme.com
+         address: notes.acme.com  # or trial, on a cluster: see below
        # needs:
        #   database: {existing: env:NOTES_DATABASE_URL}
        # secrets:
@@ -594,6 +600,13 @@ billable resources.
    A chart in a private registry also needs the stack's `registry`, with
    its sign-in as references
    ([a private registry](../stacks/deploy.md#a-private-registry)).
+
+   With no domain yet, a stack on a cluster may say `address: trial`: `diff`
+   names it `<stack>.<ingress address>.sslip.io` from the cluster's ingress
+   controller, every address and its certificate included, with no DNS
+   ([a trial address](../stacks/deploy.md#a-trial-address-with-no-dns)).
+   Tell the person it is for a trial only: sslip.io is a public DNS service
+   run by a third party. ECS, Cloud Run and Container Apps refuse it.
 
    For a cluster Differently creates, start with
    `differently init DIR --no-discover --target prod=aws:123456789012:us-east-1`
@@ -651,15 +664,28 @@ billable resources.
    (Task G, or by hand from the lines `apply` prints). Each record it waits
    for is printed before the wait.
 
-   Check: `apply` ends with the address the application is reached at, and
-   `differently status` exits 0. On a container service, `status` reads
-   what the health job writes every 15 minutes, so the first reading comes
-   after its first run.
+   Check: `apply` ends with `Next for stack NAME:`, the stack's addresses
+   with the first that answers marked `← open this`, and the chart's
+   first-run steps ([after apply](../stacks/deploy.md#after-apply)). Give
+   the person the URL and each step. A step that reads a Secret key, such
+   as a first administrator's code, comes with the command that reads it:
+   give the person that command to run themselves, and do not run it and
+   paste the value into the conversation. `differently status` exits 0;
+   `differently status -o json` has the same in each stack's `open` field,
+   with each address's `state` and `first`, and a `problem` when what is
+   deployed differs from the setup file. `self-signed` means the cluster's
+   issuer signs its own certificates: the address is the one to open, and
+   the person's browser warns first. `untrusted` means the certificate may
+   still be on its way: the address's `text` has the `kubectl … get
+   certificate -o wide` command that shows why. `not-ready` means it
+   answered 5xx; `no-answer` means nothing answered. On a container
+   service, `status` reads what the health job writes every 15 minutes, so
+   the first reading comes after its first run.
 
 6. Point the address at it: the records `apply` prints, or a DNS entry
    ([Task G](#task-g-point-a-domain-at-a-stack)). On Container Apps, run
    `differently apply` again once the records exist, to add the host with
-   its certificate.
+   its certificate. A trial address needs none of this.
 
 The same steps are in the local console: open a project, then
 **Configuration**. Details: [deploy with no
@@ -715,17 +741,24 @@ signed update feed. A stack that has `ci` cannot have it (Task H).
 3. Check:
 
    ```bash
-   differently update --check
+   differently update --check -o json
    ```
 
    It says what the updater would do now, what the last update did and why
-   it skips each newer version.
+   it skips each newer version. Under `waiting` is each newer version that
+   waits for a person: its `reason`, `why`, the steps in `do` and the
+   `command` that takes it. `differently status -o json` reads the same from
+   the stack's update record.
 
-What waits for a person: a version that asks for something new (a need, an
-input or a Secret key), a version that needs downtime, and a version that
-failed. `differently update` takes such a version once the file gives what
-it asks for, `--accept-downtime` takes the downtime, and `--retry` tries a
-failed version again. A range without `auto` is also useful: a person runs
+What waits for a person: a version whose `stack.yaml` changed the settings
+the stack's entry gives (`reason: settings`, with the setup file's change
+in `edit`), a version that asks for something new (a need, an input or a
+Secret key), a version that needs downtime, and a version that failed.
+`differently update STACK` takes such a version once the file gives what it
+asks for, `--accept-downtime` takes the downtime, and `--retry` tries a
+failed version again. Downtime is the person's yes: `--accept-downtime
+--in-window` records it for the updater to take inside the window, and
+changes nothing now. A range without `auto` is also useful: a person runs
 `differently update` when they want the newest version it allows.
 
 A chart's author signs the feed with `differently feed keygen`, `add`,
@@ -896,7 +929,91 @@ workflow is checked with golden files and actionlint; it has not run on
 GitHub or signed in to a real cloud account yet. Details: [deploy stacks
 from GitHub Actions](../stacks/ci.md).
 
-### Task I: change Differently itself
+### Task I: take a stack or a target down
+
+Use it to clean up a trial or a test install. Ask first: which stacks, and
+whether the target's cluster and network go too. Everything here deletes
+things that cannot be brought back: show each plan and wait for a clear yes
+for it.
+
+1. Read what removing each stack deletes, loses and keeps, with its review
+   value:
+
+   ```bash
+   differently remove notes
+   ```
+
+   The `read:` lines say what was checked: the deployment, the namespace
+   on a cluster, and the needs and updater identity states with how many
+   resources each holds. A stack with nothing left says so, with no
+   review value, and needs no registry sign-in. Report the snapshots it
+   takes, each `~` line (what it changes first,
+   such as a Cloud SQL instance set to keep its backups), each `data lost:`
+   line, each `kept:` line (volumes billed until deleted, the namespace, a
+   Cloud SQL final backup kept 30 days, an RDS final snapshot kept until
+   deleted) and each `dns:` line. On Azure no snapshot outlives the
+   server, so the plan says the database is lost: say so plainly before
+   any yes. A line starting with `!` is a refusal: deletion protection on
+   a managed need, as `small` and `production` set it. Lifting it is the
+   person's decision: they set `deletionProtection: false` under
+   `stacks.notes.needs.ROLE`, then `differently apply`, then the plan
+   again. Keeping Cloud SQL's final backup is the default; ask before
+   planning with `--no-final-backup`, which drops it. An error that says
+   the kubectl context does not point at the target's cluster means
+   another cluster answers to that name: run `differently cloud connect
+   --target TARGET`, then plan again.
+
+2. After a yes for that plan:
+
+   ```bash
+   differently remove notes --review VALUE
+   ```
+
+   A value from an older plan is refused: plan again. When a step fails it
+   says what was done; the next plan lists only what is left. An error that
+   names a `tofu ... state rm`, `force-unlock` or `state push` command
+   gives it filled in: show it to the person and run it only on a yes,
+   since it changes the state. Then take
+   `stacks.notes` out of the setup file, or the next `apply` deploys it
+   again, and delete the records each `dns:` line names with the DNS
+   provider's own tools.
+
+3. Once no stack is left on the target, read what destroying it deletes:
+
+   ```bash
+   differently cloud destroy aws
+   ```
+
+   It refuses while a stack is deployed there, and names it: go back to
+   step 1. It also refuses a cluster it cannot read, or one whose kubectl
+   context points at another cluster: run `differently cloud connect
+   --target aws`, then plan again. On Google Cloud it refuses a file that
+   differs from the state, since turning off the cluster's deletion
+   protection would change more: report the lines it names; the person
+   decides whether to put the file back or run `differently cloud apply`.
+   Before the cluster it deletes its volumes' disks and its load
+   balancers, listed as data lost; `--keep-state-bucket` keeps the state
+   bucket. After a yes for the plan:
+
+   ```bash
+   differently cloud destroy aws --review VALUE
+   ```
+
+   It waits until the cluster and the network are gone, which can take
+   many minutes: run it in the background. It prints its steps and what
+   each took away, not the tool's plans; a step that fails prints what
+   the tool said with the error, and `--verbose` prints it all. It takes
+   the target's kubectl context out of the kubeconfig once the cluster is
+   gone; the plan lists that step. Check: `differently cloud destroy aws`
+   again says `Nothing to destroy`. A `kept:` line names what stays, such
+   as the Azure resource group.
+
+`-o json` prints each plan with `deletes`, `dataLost`, `kept`, `refused`
+and `review`, and `read` and `changes` for `remove`, `notes` for `cloud destroy`. Neither command changes the setup file. Both are tested
+against fakes only. Details: [remove a stack](../stacks/deploy.md#remove-a-stack)
+and [destroy a target](infrastructure-file.md#destroy-a-target).
+
+### Task J: change Differently itself
 
 Read [`AGENTS.md`](../../AGENTS.md) in the repository. It says where to
 branch, what to run before pushing, and where each part of the code lives.

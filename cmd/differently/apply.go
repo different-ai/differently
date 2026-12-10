@@ -171,7 +171,10 @@ type planned struct {
 	// Downtime is why applying a stack stops it serving. apply takes it
 	// only when a person accepts it.
 	Downtime []downtimeReason `json:"downtime,omitempty"`
-	steps    []step
+	// SignIn is the sign-in that blocks a stack, and the commands that
+	// give it, when that is why it cannot be applied.
+	SignIn *signInError `json:"signIn,omitempty"`
+	steps  []step
 	// work is what diff read of a stack, for the console's review.
 	work *stackWork
 	// checks run before any step of any item, and stop the apply before
@@ -195,6 +198,9 @@ type step struct {
 	capture      func(response []byte, ids map[string]string)
 	// run is a step that is not an API call: deploying a stack to a cluster.
 	run func(ctx context.Context) error
+	// did says what a run step changed once it has run, for the message
+	// when a later step of the same item fails.
+	did string
 }
 
 func call(method, path string, body any) step { return step{method: method, path: path, body: body} }
@@ -792,10 +798,21 @@ func runPlan(ctx context.Context, c *client.Client, items []planned, started fun
 		if started != nil {
 			started(it)
 		}
+		// did is what earlier steps of this item changed: a step that fails
+		// after a stack was deployed must not say nothing changed.
+		var did []string
 		for _, st := range it.steps {
 			if st.run != nil {
 				if err := st.run(ctx); err != nil {
+					// The step's own words, with the fix diff and update give.
+					err = stepAccess(ctx, err, kubeUse{Namespace: it.stackNamespace(), Writes: true})
+					if len(did) > 0 {
+						return done, fmt.Errorf("%s %s: %w (applied %d of %d. Before this step failed, %s; the rest is unchanged, and applying again goes on from here)", it.Kind, it.Name, err, done, todo, strings.Join(did, ", and "))
+					}
 					return done, fmt.Errorf("%s %s: %w (applied %d of %d; the rest is unchanged, and applying again goes on from here)", it.Kind, it.Name, err, done, todo)
+				}
+				if st.did != "" {
+					did = append(did, st.did)
 				}
 				continue
 			}
@@ -1030,10 +1047,12 @@ changes (docs/stacks/render.md).`,
 				return applyFrom(cmd, file, from, acceptDowntime)
 			}
 			var items []planned
+			// A refusal while planning says what deploying takes.
+			planning := withKubeWrites(ctx())
 			if len(stacks) > 0 {
-				items, err = loadStackPlan(ctx(), c, file, stacks)
+				items, err = loadStackPlan(planning, c, file, stacks)
 			} else {
-				items, err = loadPlan(ctx(), c, file, prune)
+				items, err = loadPlan(planning, c, file, prune)
 			}
 			if err != nil {
 				return err
@@ -1071,6 +1090,7 @@ changes (docs/stacks/render.md).`,
 				fmt.Fprintf(out, ", apart from %d item(s) the file does not name", extra)
 			}
 			fmt.Fprintln(out, ".")
+			printAppliedNext(ctx(), out, items)
 			return nil
 		},
 	}
@@ -1122,4 +1142,32 @@ var askAtTerminal = func(cmd *cobra.Command, question string) (asked, yes bool) 
 	_, _ = fmt.Fscanln(in, &answer)
 	a := strings.ToLower(strings.TrimSpace(answer))
 	return true, a == "y" || a == "yes"
+}
+
+// stackNamespace is a planned stack's namespace, "" for anything else.
+func (it planned) stackNamespace() string {
+	if it.Kind != "stack" || it.work == nil || it.work.dep == nil {
+		return ""
+	}
+	return it.work.dep.Namespace
+}
+
+// stepAccess is a failed apply step's error with the fix kubeAccess gives
+// for a Kubernetes refusal in it: the step says what it was doing ("create
+// the namespace notes: ..."), and the fix follows the same rules as diff's
+// and update's.
+func stepAccess(ctx context.Context, err error, use kubeUse) error {
+	refusal := asSignIn(kubeAccess(ctx, err, use))
+	var at *kubeContextError
+	if refusal == nil || asSignIn(err) != nil {
+		return err
+	}
+	if errors.As(err, &at) {
+		// A read that names its context already says what it was doing,
+		// and kubeAccess adds whether the namespace is there.
+		return refusal
+	}
+	fixed := *refusal
+	fixed.Problem = err.Error()
+	return &fixed
 }

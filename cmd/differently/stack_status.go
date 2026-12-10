@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
 	"github.com/different-ai/differently/internal/platform/healthjob"
@@ -43,6 +44,27 @@ type stackStatus struct {
 	// DNS is each DNS entry that names the stack: whether its provider
 	// still holds every record, read as cloud dns diff reads it.
 	DNS []dnsEntryState `json:"dns,omitempty"`
+	// Open is where to open the stack and the chart's first-run steps, as
+	// apply says them once it deploys (stack_next.go): nil when nothing
+	// is deployed.
+	Open *stackNext `json:"open,omitempty"`
+	// Waiting are the newer versions the last update or check left for a
+	// person, from the stack's update record: why, and what to do, as
+	// differently update -o json gives them. UpdateChecked is when that
+	// check ran; LastUpdate what the last update did; DowntimeAccepted
+	// downtime a person accepted for the updater; UpdateRecordProblem why
+	// the record could not be read.
+	Waiting             []updateHold        `json:"waiting,omitempty"`
+	UpdateChecked       string              `json:"updateChecked,omitempty"`
+	LastUpdate          *updateResult       `json:"lastUpdate,omitempty"`
+	DowntimeAccepted    *downtimeAcceptance `json:"downtimeAccepted,omitempty"`
+	UpdateRecordProblem string              `json:"updateRecordProblem,omitempty"`
+	// UpdaterCopyOlder says the updater in the cluster was given an older
+	// setup file than this one, which the next apply refreshes.
+	UpdaterCopyOlder bool `json:"updaterCopyOlder,omitempty"`
+	// SignIn is the sign-in that kept the stack from being read, and the
+	// commands that give it.
+	SignIn *signInError `json:"signIn,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -64,10 +86,23 @@ For a stack with a version range the job also reads its signed feed, and
 status says when an update is ready. Status does not take the update.
 differently update does.
 
+For a stack with a version range or an updates block, status also reads the
+stack's update record, on a cluster too, and says each newer version the
+last update or check left for a person: why, and the steps and the command
+that move it on, the same as differently update -o json gives under
+"waiting".
+
 For each DNS entry that names a stack, status reads the entry's provider as
 differently cloud dns diff does and says whether every record matches. A
 provider it cannot read, without its token or sign-in, is unknown, and never
 makes the stack fail.
+
+For each deployed stack, status says what next, as apply does once it
+deploys: the stack's addresses, each tried once over HTTPS with the first
+that answers marked, and the first-run steps its chart describes. A step
+that reads a Secret key gives the command that reads it with your own
+access; status never reads or prints the value. With -o json this is the
+"open" field. It never makes status fail.
 
 Status changes nothing. It exits 1 when a stack is not healthy or could not
 be read, or when a DNS entry's records differ.
@@ -141,8 +176,19 @@ func readStatuses(ctx context.Context, m *manifest.Manifest, file string, only [
 }
 
 func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, now time.Time) stackStatus {
-	p, at, err := locateStack(ctx, m, file, name)
+	var p stackPlatform
+	var at stackPlace
+	// The target's cloud sign-in first: without it nothing below is read.
+	err := stackSignIn(ctx, m, name)
+	if err == nil {
+		p, at, err = locateStack(ctx, m, file, name)
+	}
 	s := readStackHealth(ctx, m, name, p, at, err, now)
+	if err == nil {
+		s.Open = readStackNext(ctx, m, file, name, p, at)
+		readStackWaiting(ctx, m, name, at, &s)
+		s.UpdaterCopyOlder, _ = updaterCopyOlder(ctx, m, file, name, at)
+	}
 	s.DNS = readStackDNS(ctx, m, name, func(ctx context.Context) (stackRecords, error) {
 		if err != nil {
 			return stackRecords{}, fmt.Errorf("the stack could not be located: %w", err)
@@ -150,6 +196,54 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 		return stackRecordsAt(ctx, p, at)
 	})
 	return s
+}
+
+// readStackWaiting reads what the stack's update record says waits for a
+// person, for a stack with a range or an updates block. A record that
+// cannot be read is said, and never fails the status.
+func readStackWaiting(ctx context.Context, m *manifest.Manifest, name string, at stackPlace, s *stackStatus) {
+	entry := m.Stacks[name]
+	if !chart.IsRange(entry.Version) && entry.Updates == nil {
+		return
+	}
+	rec, err := updateRecordAt(m, at)
+	if err != nil {
+		s.UpdateRecordProblem = firstLine(err.Error())
+		return
+	}
+	st, err := rec.read(ctx)
+	switch {
+	case err != nil:
+		s.UpdateRecordProblem = firstLine(err.Error())
+		return
+	case st == nil:
+		return
+	}
+	s.Waiting, s.LastUpdate, s.DowntimeAccepted = st.Waiting, st.Last, st.DowntimeAccepted
+	if st.Checked != nil {
+		s.UpdateChecked = st.Checked.UTC().Format(time.RFC3339)
+	}
+}
+
+// waitingLines are the holds as status and the console say them: a
+// version whose downtime a person already accepted for the updater says
+// that instead of asking again.
+func waitingLines(waiting []updateHold, accepted *downtimeAcceptance) []string {
+	var out []string
+	said := false
+	for _, h := range waiting {
+		if accepted.coversHold(h) {
+			out = append(out, accepted.words())
+			said = true
+			continue
+		}
+		out = append(out, h.lines()...)
+	}
+	// Accepted before the updater recorded any hold of that version.
+	if !said && accepted.stands(waiting) {
+		out = append(out, accepted.words())
+	}
+	return out
 }
 
 // readStackDNS reads each DNS entry that names the stack, in the file's
@@ -184,6 +278,12 @@ func readStackDNS(ctx context.Context, m *manifest.Manifest, stack string, recor
 // from the health job's record on a container service.
 func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p stackPlatform, at stackPlace, err error, now time.Time) stackStatus {
 	s := stackStatus{Stack: name}
+	read := kubeUse{Namespace: stackNamespace(name, m.Stacks[name])}
+	err = kubeAccess(ctx, err, read)
+	if signIn := asSignIn(err); signIn != nil {
+		s.State, s.Text, s.SignIn = "unknown", "could not be read: "+signIn.Problem, signIn
+		return s
+	}
 	if err != nil {
 		s.State, s.Text = "unknown", "could not be located: "+firstLine(err.Error())
 		return s
@@ -192,6 +292,11 @@ func readStackHealth(ctx context.Context, m *manifest.Manifest, name string, p s
 	if !onContainerService(at.Platform) {
 		s.Source = "live"
 		h, err := p.Health(ctx, at)
+		err = kubeAccess(ctx, err, read)
+		if signIn := asSignIn(err); signIn != nil {
+			s.State, s.Text, s.SignIn = "unknown", "could not be read: "+signIn.Problem, signIn
+			return s
+		}
 		if err != nil {
 			s.State, s.Text = "unknown", "could not be read: "+firstLine(err.Error())
 			return s
@@ -297,6 +402,11 @@ func printStatuses(w io.Writer, out []stackStatus) {
 			where = " on " + s.Where
 		}
 		fmt.Fprintf(w, "%s%s: %s\n", s.Stack, where, s.Text)
+		if s.SignIn != nil {
+			for _, line := range strings.Split(s.SignIn.Fix(), "\n") {
+				fmt.Fprintf(w, "  %s\n", line)
+			}
+		}
 		if s.Checked != "" {
 			if at, err := time.Parse(time.RFC3339, s.Checked); err == nil {
 				fmt.Fprintf(w, "  read by the health job %s ago, at %s\n", durationWords(timeNow().Sub(at)), at.UTC().Format("2006-01-02 15:04 UTC"))
@@ -305,8 +415,23 @@ func printStatuses(w io.Writer, out []stackStatus) {
 		for _, svc := range s.Services {
 			fmt.Fprintf(w, "  %s: %d of %d ready\n", svc.Name, min(svc.Ready, svc.Desired), svc.Desired)
 		}
-		if s.Update != nil {
+		if s.Update != nil && !slices.ContainsFunc(s.Waiting, func(h updateHold) bool { return h.Version == s.Update.Version }) {
 			fmt.Fprintf(w, "  %s\n", s.Update.words())
+		}
+		for _, l := range waitingLines(s.Waiting, s.DowntimeAccepted) {
+			fmt.Fprintf(w, "  %s\n", l)
+		}
+		if s.LastUpdate != nil {
+			fmt.Fprintf(w, "  %s\n", s.LastUpdate.line())
+		}
+		if at, err := time.Parse(time.RFC3339, s.UpdateChecked); err == nil && len(s.Waiting) > 0 {
+			fmt.Fprintf(w, "  from the update record, as the last update or check left it %s ago, at %s\n", durationWords(timeNow().Sub(at)), at.UTC().Format("2006-01-02 15:04 UTC"))
+		}
+		if s.UpdateRecordProblem != "" {
+			fmt.Fprintf(w, "  the update record could not be read: %s\n", s.UpdateRecordProblem)
+		}
+		if s.UpdaterCopyOlder {
+			fmt.Fprintf(w, "  %s\n", updaterCopyWords(s.Stack))
 		}
 		if s.UpdateProblem != "" {
 			fmt.Fprintf(w, "  %s\n", updateProblemWords(s.UpdateProblem))
@@ -322,6 +447,13 @@ func printStatuses(w io.Writer, out []stackStatus) {
 				for _, n := range d.Notes {
 					fmt.Fprintf(w, "    not written: %s\n", n)
 				}
+			}
+		}
+		var next strings.Builder
+		printStackNext(&next, s.Stack, s.Open)
+		for _, line := range strings.Split(strings.TrimSuffix(next.String(), "\n"), "\n") {
+			if line != "" {
+				fmt.Fprintf(w, "  %s\n", line)
 			}
 		}
 	}

@@ -608,3 +608,30 @@ func TestPlanWithTargets(t *testing.T) {
 		t.Fatalf("a plan of everything names a target:\n%s", log)
 	}
 }
+
+// A refused state bucket names the account and the permission the CLI
+// quoted, and the roles on that bucket an owner gives; it never says to
+// remove the bucket, which holds the target's state.
+func TestARefusedStateBucketNamesTheAccountAndItsRoles(t *testing.T) {
+	gcs := "ERROR: (gcloud.storage.buckets.describe) HTTPError 403: dev-runner@acme-prod.iam.gserviceaccount.com does not have storage.buckets.get access to the Google Cloud Storage bucket. Permission 'storage.buckets.get' denied on resource (or it may not exist)."
+	message, fix := StateBucketRefusal("gcp", "differently-acme-prod-state", "acme-prod", gcs)
+	for _, want := range []string{"dev-runner@acme-prod.iam.gserviceaccount.com may not use it (it lacks storage.buckets.get)", "so it stays"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("gcp message lacks %q: %s", want, message)
+		}
+	}
+	for _, want := range []string{"Ask an owner of project acme-prod", "gcloud storage buckets add-iam-policy-binding gs://differently-acme-prod-state --member=serviceAccount:dev-runner@acme-prod.iam.gserviceaccount.com --role=roles/storage.objectUser", "roles/storage.legacyBucketReader"} {
+		if !strings.Contains(fix, want) {
+			t.Errorf("gcp fix lacks %q: %s", want, fix)
+		}
+	}
+	message, fix = StateBucketRefusal("aws", "differently-acme-state", "123456789012", "An error occurred (403) when calling the HeadBucket operation: Forbidden")
+	if !strings.Contains(message, "exists and this sign-in may not use it, or it belongs to an account other than 123456789012") || !strings.Contains(fix, "s3:GetObject, s3:PutObject and s3:DeleteObject on arn:aws:s3:::differently-acme-state/*") {
+		t.Errorf("aws: %s / %s", message, fix)
+	}
+	for _, said := range []string{message, fix} {
+		if strings.Contains(strings.ToLower(said), "remove") {
+			t.Errorf("advises removing the state bucket: %s", said)
+		}
+	}
+}

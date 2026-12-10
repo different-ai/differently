@@ -19,6 +19,10 @@ inputs:
   adminEmail:
     description: Email allowed to claim the first administrator account.
     example: admin@example.test
+# Administrator setup is opened through the port forward in the README.
+firstRun:
+  - text: Administrator setup asks for a one-time bootstrap code.
+    key: DEN_INITIAL_ADMIN_BOOTSTRAP_CODE
 values:
   fullnameOverride: openwork
   secret.create: false

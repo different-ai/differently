@@ -225,10 +225,11 @@ update:
 | `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls`, a need's name or `PART-tls` for a part with an Ingress of its own, which Differently uses itself. |
 | `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own; for an `objectStorage` need, `api`: the protocols the application can reach its bucket with ([a bucket](#a-bucket)). A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). A need is not called `tls` or `pull`: a container keeps its password in a Secret written as `STACK-NAME`, and Differently writes those two itself. |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
-| `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
+| `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. A person without a domain may give `inputs.address: trial` for a [trial address](deploy.md#a-trial-address-with-no-dns); the chart needs nothing for it. |
+| `firstRun` | Optional: the steps a person takes once the application is installed, which `differently apply` and `status` say ([first-run steps](#first-run-steps)). |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
-| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, the parts it `requires`, and the chart values of an Ingress of its own under `ingress` ([a part's own Ingress](#a-parts-own-ingress)). |
+| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, the parts it `requires`, the chart values of an Ingress of its own under `ingress` ([a part's own Ingress](#a-parts-own-ingress)), and `firstRun` steps said after the description's while it is on. |
 | `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
 | `ingress.tlsSecret` | In place of `ingress.tls`, for a chart that writes the Ingress's `tls` entry itself: the chart value that takes the certificate Secret's name alone. A block names one of the two. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
@@ -249,7 +250,8 @@ A chart value or a Secret key comes from one of these:
 | `{need: NAME}` | The need's whole connection, as a URL. | `secret.keys` |
 | `{need: NAME, tlsQuery: sslaccept=strict}` | The URL of a `mysql` or `postgres` need, with this query in place of the one a managed need's URL carries (`sslmode=verify-full` for `postgres`, `sslaccept=strict` for `mysql`): how the application's driver is told to check the server, since each spells it differently. It must check the server's certificate and its name: `sslaccept=strict`, `sslmode=verify-full`, `ssl-mode=VERIFY_IDENTITY`, or Prisma's PostgreSQL form `sslmode=require&sslaccept=strict`. A form that only encrypts (`sslaccept=accept_invalid_certs`, `sslmode=require` alone, `verify-ca`, `ssl=true`) is refused. It may name the certificate authority file too, as `sslrootcert=/path` or `sslcert=/path`. A URL that already names one of its keys, as an existing database may, is written as it is. | `secret.keys` |
 | `{need: NAME, field: host}` | One part of it: `host`, `port`, `database`, `tls` in `values`; `username`, `password`, `url`, `caCertificate` in `secret.keys` only, because they are or carry a secret. `caCertificate` is a PEM file of the authorities that sign the server's certificate. Every managed database and cache has one ([where it comes from](deploy.md#a-database-on-your-cloud)); an existing need or a container writes the key empty. The chart mounts the key as a file. | both |
-| `{needs: [NAME, NAME], field: caCertificate}` | One PEM file of the authorities of every named need, each certificate once, for an application that trusts one extra file, such as Node's `NODE_EXTRA_CA_CERTS`. The needs are `mysql`, `postgres` or `redis`; one that a profile leaves out adds nothing. | `secret.keys` |
+| `{needs: [NAME, NAME], field: caCertificate}` | One PEM file of the authorities of every named need, each certificate once, for an application that trusts one extra file, such as Node's `NODE_EXTRA_CA_CERTS`. The needs are `mysql`, `postgres` or `redis`; one that a profile leaves out adds nothing. With no managed need among them the file is empty. | `secret.keys` |
+| `{needs: [NAME, NAME], field: hasCaCertificate}` or `{need: NAME, field: hasCaCertificate}` | `true` when the file above holds an authority, that is when one of the named needs is managed, and `false` when they are all existing needs or containers. A chart that mounts the file for an application that refuses an empty one (Node reads an empty `NODE_EXTRA_CA_CERTS` as an error) turns the mount on with it. Differently still writes the key, empty, so a chart that mounts it unconditionally keeps working. | `values` |
 | `{need: NAME, field: bucket}` | For an `objectStorage` need, a bucket that speaks the S3 protocol: `endpoint`, `bucket`, `region`, `pathStyle`, `api` in `values` or `secret.keys`; `accessKey`, `secretKey` in `secret.keys` only; with `azure-blob` in the need's `api`, also `accountURL` and `container`. It has no single URL, so a field is always named. | both |
 | `{need: NAME, field: key}` | For a `sandboxes` need: `key` in a Secret's keys only; `url`, `organization`, `project` and `template` in `values` or a Secret. A field is always named. | both |
 | `{generate: 32-bytes, rotate: restart}` | A random value made once. `rotate: restart` means it is safe to replace and the pods restart; `rotate: never` means replacing it loses data, so nothing ever will. `differently apply` acts on it: a `restart` key taken out of the Secret is made again and the pods restart; a `never` key that is gone is not made again, and the stack is refused until it is put back ([replacing a generated value](deploy.md#replacing-a-generated-value)). | `secret.keys` |
@@ -403,6 +405,45 @@ and no Secret under `secrets` and no need may be called `NAME-tls`.
 This is how OpenWork's Workbot is described: its chart writes the Ingress's
 `tls` entry itself and takes only the Secret's name
 ([the description](../../examples/stacks/openwork/stack.yaml)).
+
+### First-run steps
+
+A person who has just installed an application needs to know where to
+open it and what it asks for first, such as the first administrator's
+one-time code. `firstRun` says it, and `differently apply` prints it once
+it deploys the stack; `differently status -o json` gives it in each
+stack's `open` field ([after apply](deploy.md#after-apply)):
+
+```yaml
+firstRun:
+  - text: Open administrator setup and create the first administrator with the email given as adminEmail.
+    address: web
+    path: /setup
+  - text: Setup asks for a one-time bootstrap code.
+    key: DEN_INITIAL_ADMIN_BOOTSTRAP_CODE
+```
+
+| Field | Says |
+|---|---|
+| `text` | The step, on one line of at most 200 characters, in the words the person will read. |
+| `address` | One of the addresses: the step opens it, as its URL. |
+| `path` | With `address`: the path on it, such as `/setup`. |
+| `key` | A key of the main Secret: the step gives the command that reads it where the stack runs, with the person's own access. |
+| `secret` | With `key`: one of `secrets`, for a key of that Secret instead. |
+
+A step opens an address or reads a key, not both. **A key's value is never
+printed**: Differently prints the command, such as `kubectl ... get secret
+openwork -o 'jsonpath={.data.DEN_INITIAL_ADMIN_BOOTSTRAP_CODE}' | base64
+-d` on a cluster, and never reads the Secret for it. A step that names an
+address or a key a part gives is said only while that part is on.
+
+`differently chart check` checks that each step has its text on one line,
+that an address is one the description or a part declares, that a path is
+a path and not a URL, and that a key is one of the Secret named (the main
+one when none is). It cannot see whether the application answers at that
+path, whether the key holds what the text says, or whether the step is
+still needed once someone has done it: the steps are said on every
+`status`.
 
 ### A sandboxes need
 

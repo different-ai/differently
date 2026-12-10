@@ -226,7 +226,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"no target", "target: gcp-prod\n", "", "target: say which of the setup file's targets"},
 		{"no profile", "profile: small\n", "", "profile: choose one of evaluation, production, small"},
 		{"an unknown profile", "profile: small", "profile: huge", "the chart has no profile huge"},
-		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: The email address of the first administrator."},
+		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: not given, and the chart needs it: The email address of the first administrator."},
 		{"an input nobody asked for", "  adminEmail: it@acme.com", "  adminEmail: it@acme.com\n  region: eu", "inputs.region: the chart asks for no such input"},
 		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has computers, gateway, mail, runner, workbot"},
 		{"an unknown need", "profile: small", "profile: small\nneeds: {queue: {provider: managed}}", "needs.queue: the chart has no such need"},
@@ -427,6 +427,57 @@ func TestTheNeedsCertificateAuthoritiesAreOneBundle(t *testing.T) {
 	p = d.Plan("openwork", stackFrom(t, openworkAccept), platform.Cluster)
 	if files := p.NeedFiles(); len(files) != 1 || !reflect.DeepEqual(files[0].Needs, []string{"database"}) {
 		t.Errorf("need files without the cache %+v", files)
+	}
+	if value(p, "customCa.enabled") != true {
+		t.Errorf("a managed database's authorities are trusted: customCa.enabled = %v", value(p, "customCa.enabled"))
+	}
+	// Only containers: no authority to trust, so the chart is told to mount
+	// no file and set no NODE_EXTRA_CA_CERTS. The key is still written,
+	// empty, for a chart that mounts it whatever it is told.
+	p = d.Plan("openwork", stackFrom(t, strings.Replace(openworkAccept, "profile: small", "profile: evaluation", 1)+"needs:\n  database: {provider: container}\n  cache: {provider: container}\n"), platform.Cluster)
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	if v := value(p, "customCa.enabled"); v != false {
+		t.Errorf("with only containers customCa.enabled = %v, want false", v)
+	}
+	data, _, err := p.SecretData(nil, map[string]Connection{"database": {URL: "mysql://u:pw@openwork-database:3306/openwork"}, "cache": {URL: "redis://default:t@openwork-cache:6379"}},
+		func(string) (string, error) { return "", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := data["CA_CERTIFICATE"]; !ok || len(got) != 0 {
+		t.Errorf("CA_CERTIFICATE with only containers: %q, %v", got, ok)
+	}
+}
+
+// hasCaCertificate is a chart value only, for a database or a cache.
+func TestHasCACertificateIsAChartValue(t *testing.T) {
+	raw, err := os.ReadFile("../../examples/stacks/openwork/stack.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.Replace(string(raw), "  customCa.enabled: {needs: [database, cache], field: hasCaCertificate}\n", "", 1)
+	for _, c := range []struct{ add, want string }{
+		{"  customCa.enabled: {need: database, field: hasCaCertificate}\n", ""},
+		{"  customCa.enabled: {needs: [database, cache], field: caCertificate}\n", "a chart value takes field: hasCaCertificate"},
+		{"  customCa.enabled: {needs: [database, cache], field: tls}\n", "in a chart value, needs takes field: hasCaCertificate"},
+	} {
+		d, err := Parse([]byte(strings.Replace(base, "  customCa.key: CA_CERTIFICATE\n", "  customCa.key: CA_CERTIFICATE\n"+c.add, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		problems := strings.Join(d.Validate("0.18.46"), "\n")
+		if (c.want == "") != (problems == "") || !strings.Contains(problems, c.want) {
+			t.Errorf("%s: %q", c.add, problems)
+		}
+	}
+	d, err := Parse([]byte(strings.Replace(base, "    CA_CERTIFICATE: {needs: [database, cache], field: caCertificate}\n", "    CA_CERTIFICATE: {needs: [database, cache], field: hasCaCertificate}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := strings.Join(d.Validate("0.18.46"), "\n"); !strings.Contains(problems, "needs gives one bundle of certificate authorities, so it takes field: caCertificate") {
+		t.Errorf("a Secret key takes the bundle itself: %q", problems)
 	}
 }
 
@@ -668,6 +719,39 @@ func TestLostKeys(t *testing.T) {
 		if got := strings.Join(p.Lost(c.existing, c.made), ","); got != c.want {
 			t.Errorf("%s: lost %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The record of what Differently wrote tells a key a later description no
+// longer reads from one someone else put there: a written key is stale, a
+// generated one is kept, and one in neither record is left and named apart.
+func TestStaleKeys(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"), platform.Cluster)
+	full := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e")}
+	if got := strings.Join(Written(p.Keys, full), ","); got != "DATABASE_URL" {
+		t.Errorf("written = %q: only what comes from the needs, inputs and supplied credentials", got)
+	}
+	// What an earlier version wrote: SMTP_HOST from an input, SMTP_PASS
+	// supplied, OLD_TOKEN generated, and HAND_KEY put there by a person.
+	held := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e"),
+		"SMTP_HOST": []byte("smtp"), "SMTP_PASS": []byte("p"), "OLD_TOKEN": []byte("t"), "HAND_KEY": []byte("h")}
+	written := []string{"DATABASE_URL", "SMTP_HOST", "SMTP_PASS", "GONE_ALREADY"}
+	made := []string{"ENCRYPTION_KEY", "OLD_TOKEN", "SESSION_SECRET"}
+	stale, kept := Stale(p.Keys, held, written, made)
+	if strings.Join(stale, ",") != "SMTP_HOST,SMTP_PASS" || strings.Join(kept, ",") != "OLD_TOKEN" {
+		t.Errorf("stale %v, kept %v", stale, kept)
+	}
+	if got := strings.Join(Unread(p.Keys, held, written, made), ","); got != "HAND_KEY" {
+		t.Errorf("unread = %q", got)
+	}
+	// With no record, nothing is stale: every key the description does not
+	// read is someone else's until Differently has written down its own.
+	if stale, kept := Stale(p.Keys, held, nil, nil); len(stale)+len(kept) != 0 {
+		t.Errorf("stale %v, kept %v with no record", stale, kept)
+	}
+	if got := strings.Join(Unread(p.Keys, held), ","); got != "HAND_KEY,OLD_TOKEN,SMTP_HOST,SMTP_PASS" {
+		t.Errorf("unread with no record = %q", got)
 	}
 }
 

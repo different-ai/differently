@@ -81,6 +81,9 @@ type consoleStackChart struct {
 	Check string `json:"check,omitempty"`
 	// Problem is why the chart could not be found, pulled or checked.
 	Problem string `json:"problem,omitempty"`
+	// Fix is the sign-in that gives it, when a missing one is why: the
+	// commands, a line each.
+	Fix string `json:"fix,omitempty"`
 }
 
 type consoleContractItem struct {

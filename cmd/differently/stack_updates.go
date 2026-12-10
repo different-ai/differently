@@ -20,6 +20,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/registry"
 	"github.com/different-ai/differently/internal/updates"
 )
 
@@ -99,8 +100,15 @@ type updateStore struct {
 	// Next is the newest version the feed allowed at the last check, "" when
 	// the stack was current.
 	Next string `json:"next,omitempty"`
-	// Notes are why newer versions were not taken at the last check.
+	// Notes are why newer versions were not taken at the last check, one
+	// line each.
 	Notes []string `json:"notes,omitempty"`
+	// Waiting are the newer versions the last check left for a person:
+	// why, and what to do (update_holds.go).
+	Waiting []updateHold `json:"waiting,omitempty"`
+	// DowntimeAccepted is downtime a person accepted for the updater to
+	// take inside the window, nil when none is.
+	DowntimeAccepted *downtimeAcceptance `json:"downtimeAccepted,omitempty"`
 }
 
 // updateResult is one update's outcome.
@@ -120,6 +128,9 @@ func (r *updateResult) line() string {
 		result = r.Result
 	}
 	s := fmt.Sprintf("last: %s → %s %s, %s", r.From, r.To, result, r.At.Format("2 Jan 2006 15:04 MST"))
+	if r.From == "" {
+		s = fmt.Sprintf("last: %s %s, %s", r.To, result, r.At.Format("2 Jan 2006 15:04 MST"))
+	}
 	if r.By != "" {
 		s += ", by " + r.By
 	}
@@ -227,7 +238,7 @@ var (
 )
 
 // registryVersions lists a chart's versions from its registry's tags.
-func registryVersions(ctx context.Context, s chart.Stack) ([]string, error) {
+func registryVersions(ctx context.Context, name string, s chart.Stack) ([]string, error) {
 	var user, password string
 	if s.Registry != nil {
 		var err error
@@ -236,6 +247,11 @@ func registryVersions(ctx context.Context, s chart.Stack) ([]string, error) {
 		}
 	}
 	tags, err := tagList(ctx, s.Release, user, password)
+	var refused *registry.Refused
+	if errors.As(err, &refused) {
+		host, repo := ociRepository(s.Release)
+		return nil, registryRefusal(name, s, host, repo, "the versions of "+s.Release, refused.Status, refused.SignedIn)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("could not list the versions of %s: %w", s.Release, err)
 	}
@@ -284,9 +300,9 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		return "", "", "", feedErr
 	default:
 		source = "the registry's tags"
-		if available, err = registryVersions(ctx, s); err != nil {
+		if available, err = registryVersions(ctx, name, s); err != nil {
 			if installed != "" && r.Contains(installed) {
-				return installed, "", fmt.Sprintf("version: %s is %s (installed); %v", r, installed, err), nil
+				return installed, "", fmt.Sprintf("version: %s is %s (installed); %s", r, installed, errorLine(err)), nil
 			}
 			return "", "", "", err
 		}
@@ -296,6 +312,15 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		v := strings.TrimPrefix(installed, "v")
 		if newest != "" && chart.VersionBefore(v, newest) {
 			line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s: differently update takes it", r, v, newest, source)
+			// A version an update failed on is not what update takes.
+			if st != nil && slices.Contains(st.Held, newest) {
+				held := setOf(st.Held)
+				take := r.Newest(slices.DeleteFunc(slices.Clone(available), func(a string) bool { return held[a] }))
+				line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s, and it is held because an update to it failed: differently update --retry %s tries it again", r, v, newest, source, name)
+				if take != "" && chart.VersionBefore(v, take) {
+					line += fmt.Sprintf(", and differently update takes %s", take)
+				}
+			}
 		}
 		return v, digests[v], line, nil
 	}
@@ -343,14 +368,14 @@ func rangeForChoice(ctx context.Context, m *manifest.Manifest, name string, s ch
 		version, digest, _, err = resolveStackRange(ctx, m, name, s, sp, locate)
 		return version, digest, err
 	}
-	return newestInRange(ctx, s)
+	return newestInRange(ctx, name, s)
 }
 
 // newestInRange is the newest version a stack's range allows, before
 // anything says where the stack runs: from the feed the setup file trusts,
 // or else the registry's tags. The rules read its chart; the version
 // deployed is resolved where the stack runs (resolveStackRange).
-func newestInRange(ctx context.Context, s chart.Stack) (version, digest string, err error) {
+func newestInRange(ctx context.Context, name string, s chart.Stack) (version, digest string, err error) {
 	r, err := chart.ParseRange(s.Version)
 	if err != nil {
 		return "", "", fmt.Errorf("version: %w", err)
@@ -366,7 +391,7 @@ func newestInRange(ctx context.Context, s chart.Stack) (version, digest string, 
 		available, digests = feedVersions(feed, s)
 	} else {
 		source = "the registry's tags"
-		if available, err = registryVersions(ctx, s); err != nil {
+		if available, err = registryVersions(ctx, name, s); err != nil {
 			return "", "", err
 		}
 	}
@@ -400,27 +425,10 @@ func stackChartVerified(ctx context.Context, file, name string, s chart.Stack, d
 	defer os.RemoveAll(staging)
 	archives := filepath.Join(staging, "archive")
 	pull := []string{"pull", s.Release, "--version", s.Version, "--destination", archives}
-	if s.Registry != nil {
-		host, user, password, err := registrySignIn(s)
-		if err != nil {
-			return "", err
-		}
-		dir, err := os.MkdirTemp("", "differently-registry-*")
-		if err != nil {
-			return "", err
-		}
-		defer os.RemoveAll(dir)
-		config := filepath.Join(dir, "config.json")
-		if _, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
-			return "", fmt.Errorf("helm could not sign in to %s with registry.username and registry.password: check both, and that the password may read packages there", host)
-		}
-		pull = append(pull, "--registry-config", config)
-	}
 	if err := os.MkdirAll(archives, 0o755); err != nil {
 		return "", err
 	}
-	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
-	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
+	if err := helmPull(ctx, name, s, pull); err != nil {
 		return "", err
 	}
 	entries, _ := os.ReadDir(archives)
@@ -432,7 +440,7 @@ func stackChartVerified(ctx context.Context, file, name string, s chart.Stack, d
 		return "", err
 	}
 	if got := updates.Digest(b); got != digest {
-		return "", fmt.Errorf("the chart %s %s the registry sent is %s, and the signed feed says %s: it is not the chart its author signed, so it is not deployed", s.Release, s.Version, got, digest)
+		return "", &errChartDigest{release: s.Release, version: s.Version, got: got, signed: digest}
 	}
 	tree := filepath.Join(staging, "chart")
 	if err := untarChart(b, tree); err != nil {
@@ -547,7 +555,15 @@ func recordApplied(ctx context.Context, m *manifest.Manifest, w *stackWork) erro
 	st.Asks = asksOf(w)
 	st.Held = slices.DeleteFunc(st.Held, func(v string) bool { return v == w.chartVersion })
 	st.Last = &updateResult{At: timeNow().UTC(), From: w.installed, To: w.chartVersion, Result: "applied", By: "a person, with differently apply"}
-	st.Next = ""
+	// What the last check left for a person is about the version that ran
+	// before: a version this one reaches or passes no longer waits.
+	st.Next, st.Notes = "", nil
+	st.Waiting = slices.DeleteFunc(st.Waiting, func(h updateHold) bool { return !chart.VersionBefore(w.chartVersion, h.Version) })
+	// Downtime accepted for a version this one reaches or passes has
+	// nothing left to take.
+	if a := st.DowntimeAccepted; a != nil && !chart.VersionBefore(w.chartVersion, a.Version) {
+		st.DowntimeAccepted = nil
+	}
 	return rec.write(ctx, st)
 }
 
@@ -617,4 +633,12 @@ func inClusterRefusal(w *stackWork) string {
 		return w.needs.engine.UpdaterRefusal(w.needs.req)
 	}
 	return ""
+}
+
+// errChartDigest is a chart the registry sent that is not the one the
+// signed feed names for its version: nothing of it is deployed.
+type errChartDigest struct{ release, version, got, signed string }
+
+func (e *errChartDigest) Error() string {
+	return fmt.Sprintf("the chart %s %s the registry sent is %s, and the signed feed says %s: it is not the chart its author signed, so it is not deployed", e.release, e.version, e.got, e.signed)
 }

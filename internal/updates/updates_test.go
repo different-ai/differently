@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/registry"
 )
 
 const chartRef = "oci://registry.example.com/charts/notes"
@@ -110,8 +112,8 @@ func TestVerify(t *testing.T) {
 		env  []byte
 		want string
 	}{
-		"untrusted key": {signed(t, testFeed(), otherPriv), "no trusted key signed"},
-		"tampered":      {tampered(signed(t, testFeed(), priv)), "no trusted key signed"},
+		"untrusted key": {signed(t, testFeed(), otherPriv), "no trusted key signed the feed: it is signed by " + KeyID(other) + ", and this stack trusts " + KeyID(pub) + ": the author may have rotated keys"},
+		"tampered":      {tampered(signed(t, testFeed(), priv)), "the signature of " + KeyID(pub) + ", a key this stack trusts, does not match the feed: the feed was changed after it was signed"},
 		"expired":       {signed(t, expired, priv), "expired"},
 		"older":         {signed(t, older, priv), "already accepted number 5"},
 		"another chart": {signed(t, elsewhere, priv), "this stack installs"},
@@ -120,6 +122,18 @@ func TestVerify(t *testing.T) {
 	} {
 		if _, err := Verify(c.env, trust); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+	// Each refusal is told apart, so a person is told what to do.
+	for env, want := range map[string]error{
+		string(signed(t, testFeed(), otherPriv)):      ErrUntrustedKey,
+		string(tampered(signed(t, testFeed(), priv))): ErrBadSignature,
+		string(signed(t, expired, priv)):              ErrExpired,
+		string(signed(t, older, priv)):                ErrOlder,
+		string(signed(t, elsewhere, priv)):            ErrOtherChart,
+	} {
+		if _, err := Verify([]byte(env), trust); !errors.Is(err, want) {
+			t.Errorf("got %v, want %v", err, want)
 		}
 	}
 	if _, err := Verify(signed(t, testFeed(), priv), Trust{Chart: chartRef, Now: now}); err == nil {
@@ -134,10 +148,12 @@ func TestCandidates(t *testing.T) {
 	if got := versionsOf(take); !slices.Equal(got, []string{"1.5.0"}) {
 		t.Fatalf("stable in ^1.4.0: %v (skipped %v)", got, skipped)
 	}
-	if !slices.ContainsFunc(skipped, func(s string) bool { return strings.HasPrefix(s, "2.0.0: outside the range") }) {
+	if !slices.ContainsFunc(skipped, func(s Skip) bool {
+		return s.Reason == SkipRange && strings.HasPrefix(s.Text, "2.0.0: outside the range")
+	}) {
 		t.Errorf("2.0.0 should be named as outside the range: %v", skipped)
 	}
-	if !slices.Contains(skipped, "1.4.3: yanked by its author") {
+	if !slices.Contains(skipped, Skip{"1.4.3", SkipYanked, "1.4.3: yanked by its author"}) {
 		t.Errorf("1.4.3 is newer than 1.4.2 and yanked, and should be named: %v", skipped)
 	}
 
@@ -280,8 +296,27 @@ func TestListTags(t *testing.T) {
 	if err != nil || !slices.Equal(tags, []string{"1.0.0", "1.1.0", "1.2.0"}) {
 		t.Fatalf("tags %v %v", tags, err)
 	}
-	if _, err := ListTags(context.Background(), nil, ref, "u", "wrong"); err == nil || !strings.Contains(err.Error(), "refused") {
+	_, err = ListTags(context.Background(), nil, ref, "u", "wrong")
+	var refused *registry.Refused
+	if err == nil || !strings.Contains(err.Error(), "refused") || !errors.As(err, &refused) || refused.Status != http.StatusUnauthorized || !refused.SignedIn {
 		t.Fatalf("wrong password: %v", err)
+	}
+}
+
+// A registry that knows the sign-in and will not let it read the tags
+// (403, as ghcr.io answers a token without read:packages) is a refusal a
+// caller can tell from any other failure.
+func TestListTagsForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"errors":[{"code":"DENIED","message":"denied"}]}`))
+	}))
+	defer srv.Close()
+	ref := "oci://" + strings.TrimPrefix(srv.URL, "http://") + "/charts/notes"
+	_, err := ListTags(context.Background(), nil, ref, "", "")
+	var refused *registry.Refused
+	if !errors.As(err, &refused) || refused.Status != http.StatusForbidden || refused.SignedIn || !strings.Contains(err.Error(), "403 Forbidden for the tags of charts/notes") {
+		t.Fatalf("a 403: %v", err)
 	}
 }
 

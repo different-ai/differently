@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const ingressClouds = `
@@ -147,7 +149,7 @@ func TestIngressReviewsServiceType(t *testing.T) {
 		{"switch to node ports", "LoadBalancer|", "+ Install ingress", true},
 		{"switch to load balancer", "NodePort||30080|30443", "+ Install ingress", false},
 		{"load balancer awaiting IP", "LoadBalancer|||", "no address yet", false},
-		{"dual stack load balancer", "LoadBalancer| 2001:db8::10  203.0.113.20 ||", "2001:db8::10 with an AAAA record", false},
+		{"dual stack load balancer", "LoadBalancer| 2001:db8::10  203.0.113.20 ||", "203.0.113.20 with an A record", false},
 		{"node ports ready", "NodePort||30080|30443", "on every node's ports", true},
 		{"allocated ports differ", "NodePort||31735|32002", "+ Install ingress", true},
 		{"HTTPS port missing", "NodePort||30080|", "+ Install ingress", true},
@@ -338,5 +340,125 @@ func TestDNSCLIReviewsTheIngressAddressBeforeApplying(t *testing.T) {
 	}
 	if writes != 1 {
 		t.Fatalf("%d DNS writes", writes)
+	}
+}
+
+// Installing the ingress on a cloud waits, bounded, for its load balancer's
+// address and names it, so apply does not end with "run diff again in a
+// minute" (2026-12-10: the first apply on Google Cloud did).
+func TestIngressInstallWaitsForTheLoadBalancersAddress(t *testing.T) {
+	oldRun, oldTool := runInstallCommand, toolRun
+	oldWait, oldPoll, oldSay := ingressAddressWait, ingressAddressPoll, ingressAddressSay
+	t.Cleanup(func() {
+		runInstallCommand, toolRun = oldRun, oldTool
+		ingressAddressWait, ingressAddressPoll, ingressAddressSay = oldWait, oldPoll, oldSay
+	})
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) { return nil, nil }
+	var reads int
+	answer := func(n int) (string, error) { return "LoadBalancer|||", nil }
+	toolRun = func(_ context.Context, tool string, args ...string) (string, error) {
+		if line := strings.Join(args, " "); tool != "kubectl" || !strings.Contains(line, "--context gke-test") || !strings.Contains(line, "get service "+clusterIngressService) {
+			return "", errors.New("unexpected read: " + tool + " " + line)
+		}
+		reads++
+		return answer(reads)
+	}
+	install := func(nodePorts bool) []string {
+		reads = 0
+		var said []string
+		if err := installIngress(t.Context(), "gke-test", "gcp", nodePorts, infraIngress{Certificates: certificatesLetsEncrypt}, func(s string) { said = append(said, s) }); err != nil {
+			t.Fatal(err)
+		}
+		return said
+	}
+	waited := func(said []string) []string {
+		for i, s := range said {
+			if strings.HasPrefix(s, "Waiting for the load balancer's address") {
+				return said[i:]
+			}
+		}
+		return nil
+	}
+
+	// The address comes on the fourth read, and every wait is said.
+	ingressAddressWait, ingressAddressPoll, ingressAddressSay = time.Minute, time.Millisecond, 0
+	answer = func(n int) (string, error) {
+		if n < 4 {
+			return "LoadBalancer|||", nil
+		}
+		return "LoadBalancer|203.0.113.7 ||", nil
+	}
+	said := waited(install(false))
+	if reads != 4 || len(said) != 5 || said[0] != "Waiting for the load balancer's address (at most 1m0s)" ||
+		!strings.HasPrefix(said[1], "Still waiting for the load balancer's address (") || said[4] != "The load balancer's address is 203.0.113.7" {
+		t.Fatalf("%d reads, said %q", reads, said)
+	}
+
+	// An address that does not come ends the wait when it is due, and the
+	// install still succeeds: the cloud is still making it.
+	ingressAddressWait, ingressAddressSay = 30*time.Millisecond, time.Hour
+	answer = func(int) (string, error) { return "LoadBalancer|||", nil }
+	start := time.Now()
+	said = waited(install(false))
+	if time.Since(start) > 10*time.Second || reads < 2 || len(said) != 2 || !strings.HasPrefix(said[1], "The load balancer has no address after 30ms: the cloud is still making it. Run diff again") {
+		t.Fatalf("%d reads in %s, said %q", reads, time.Since(start), said)
+	}
+
+	// A Service that cannot be read is said with the reason, once the wait
+	// is due, and is not a failed install either.
+	answer = func(int) (string, error) {
+		return "", errors.New("Unable to connect to the server: dial tcp: i/o timeout")
+	}
+	said = waited(install(false))
+	if len(said) != 2 || !strings.Contains(said[1], "Could not read the load balancer's address: ") || !strings.Contains(said[1], "i/o timeout") {
+		t.Fatalf("said %q", said)
+	}
+
+	// A host name is an address too (AWS), and a cluster on node ports has
+	// no load balancer to wait for.
+	answer = func(int) (string, error) { return "LoadBalancer| a1b2.elb.us-east-1.amazonaws.com|", nil }
+	if said = waited(install(false)); reads != 1 || said[len(said)-1] != "The load balancer's address is a1b2.elb.us-east-1.amazonaws.com" {
+		t.Fatalf("%d reads, said %q", reads, said)
+	}
+	if said = waited(install(true)); reads != 0 || said != nil {
+		t.Fatalf("node ports: %d reads, said %q", reads, said)
+	}
+
+	// A canceled apply stops waiting at once.
+	ingressAddressWait = time.Hour
+	answer = func(int) (string, error) { return "LoadBalancer|||", nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var late []string
+	if err := installIngress(ctx, "gke-test", "gcp", false, infraIngress{Certificates: certificatesLetsEncrypt}, func(s string) { late = append(late, s) }); err != nil {
+		t.Fatal(err)
+	}
+	if last := late[len(late)-1]; !strings.Contains(last, "Could not read the load balancer's address") || !strings.Contains(last, "context canceled") {
+		t.Fatalf("canceled: %q", late)
+	}
+}
+
+// A dual-stack load balancer lists an IPv6 address too, first or not: the
+// IPv4 address is the one every network reaches, and the one a trial
+// address carries.
+func TestTheLoadBalancersIPv4AddressComesFirst(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	for answer, want := range map[string]string{
+		"LoadBalancer|2001:db8::a  203.0.113.7  ||":  "203.0.113.7",
+		"LoadBalancer|203.0.113.7  2001:db8::a  ||":  "203.0.113.7",
+		"LoadBalancer|2001:db8::a  ||":               "2001:db8::a",
+		"LoadBalancer| a1b2.elb.amazonaws.com ||":    "a1b2.elb.amazonaws.com",
+		"LoadBalancer|2001:db8::a  198.51.100.2  ||": "198.51.100.2",
+	} {
+		toolRun = func(context.Context, string, ...string) (string, error) { return answer, nil }
+		var s ingressState
+		if err := s.readService(t.Context(), "gke-test"); err != nil || s.Address != want {
+			t.Errorf("%q: address %q (%v), want %q", answer, s.Address, err, want)
+		}
+		trial, err := readTrialAddress(t.Context(), "notes", "gke-test")
+		if ip, perr := netip.ParseAddr(want); perr == nil && (err != nil || trial.IP != ip) {
+			t.Errorf("%q: trial %+v (%v), want %s", answer, trial, err, want)
+		}
 	}
 }

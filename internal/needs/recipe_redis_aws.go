@@ -64,6 +64,13 @@ func init() {
 			{"Shape", "One primary and at most one replica; no cluster mode.", "Cluster mode needs an application written for it."},
 		},
 		primaryType: "aws_elasticache_replication_group",
+		// https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/:
+		// scaling the node type is online but drops connections at the
+		// switch (Scaling.RedisReplGrps.html), and an engine upgrade fails
+		// over (VersionManagement-upgrade-considerations.html); replicas
+		// (increase-decrease-replica-count.html), backups
+		// (backups-automatic.html) and the window (Clusters.Modify.html)
+		// change online.
 		effects: map[string]Effect{
 			"node_type":                EffectRestart,
 			"engine_version":           EffectRestart,

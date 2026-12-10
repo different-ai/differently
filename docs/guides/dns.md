@@ -8,6 +8,10 @@ record the entry wants, beside what the provider holds, with a review value.
 only when the zone still looks as it did for that review. The commands run on
 the operator's machine, with the provider's own API or CLI, one entry at a time.
 
+To try an application on a cluster before you have a domain, a stack can ask
+for a [trial address](../stacks/deploy.md#a-trial-address-with-no-dns)
+instead: it needs no DNS entry, and is for trials only.
+
 ## Point a zone at a stack
 
 An entry that names a stack writes every record the stack's public addresses
@@ -193,6 +197,10 @@ says when this can happen:
   with its value: remove it with the provider's own tools, then run diff
   again. The old deployment keeps running and keeps the address until you
   take it down, so repoint the records before you do.
+- **A stack you remove.** `differently remove` shows a `dns:` line for
+  each DNS entry that names the stack, in the plan and again once the stack
+  is removed. Delete the records with the provider's own tools, then take
+  the entry out of the setup file.
 - **A stack that is gone.** When the stack's platform holds nothing of it
   (no Ingress of its release, no certificate on ECS, no recorded host on
   Cloud Run or Container Apps), `cloud dns diff` says that the records an
