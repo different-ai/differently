@@ -127,18 +127,16 @@ func TestTheFirstRunStepsFollowTheStack(t *testing.T) {
 
 	// A part's steps come after the description's, only with the part
 	// on, and a step reads a key of the Secret the stack writes for it.
-	d.Parts["mail"] = withSteps(d.Parts["mail"], FirstRunStep{Text: "The mail server's password.", Key: "SMTP_PASS"})
+	d.Parts["mail"] = withSteps(d.Parts["mail"], FirstRunStep{Text: "The mail service's URL.", Key: "EMAIL_URL"})
 	d.Parts["runner"] = withSteps(d.Parts["runner"], FirstRunStep{Text: "The runner's token.", Key: "HEADLESS_API_TOKEN", Secret: "runner"})
 	if steps := d.Plan("openwork", stackFrom(t, openworkAccept), platform.Cluster).FirstRun; len(steps) != 2 {
 		t.Errorf("parts that are off add steps: %#v", steps)
 	}
 	on := stackFrom(t, openworkAccept)
 	on.Parts = []string{"mail", "runner"}
-	for k, v := range map[string]string{"mailHost": "smtp.acme.com", "mailPort": "587", "mailUser": "openwork", "mailFrom": "openwork@acme.com"} {
-		on.Inputs[k] = v
-	}
+	on.Inputs["mailFrom"] = "openwork@acme.com"
 	steps := d.Plan("openwork", on, platform.Cluster).FirstRun
-	if len(steps) != 4 || steps[2] != (FirstRunUse{Text: "The mail server's password.", Secret: "openwork", Key: "SMTP_PASS"}) ||
+	if len(steps) != 4 || steps[2] != (FirstRunUse{Text: "The mail service's URL.", Secret: "openwork", Key: "EMAIL_URL"}) ||
 		steps[3] != (FirstRunUse{Text: "The runner's token.", Secret: "openwork-runner", Key: "HEADLESS_API_TOKEN"}) {
 		t.Errorf("with the parts on: %#v", steps)
 	}
