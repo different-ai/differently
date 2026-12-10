@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -35,6 +37,17 @@ func TestMain(m *testing.M) {
 	// No test reaches a real registry: images resolve to digests made from
 	// their names, unless a test points the resolver at a fake registry.
 	newImageResolver = func(registry.Credentials) imageResolver { return madeUpImages{} }
+	// Nor a real address or resolver: what next tries no address, and a
+	// load balancer's host name resolves to nothing, unless a test says so.
+	probeAddress = func(context.Context, string) (string, string) {
+		return addressNoAnswer, "no answer yet: no test reaches a real address"
+	}
+	// Installing the ingress reads its load balancer's address once instead
+	// of waiting minutes for a cloud, unless a test sets a wait.
+	ingressAddressWait, ingressAddressPoll = 0, 0
+	trialLookup = func(context.Context, string) ([]netip.Addr, error) {
+		return nil, errors.New("no test reaches a real resolver")
+	}
 	// No test asks a cloud CLI whether it is signed in: a stack's target is
 	// taken as signed in, unless a test checks the sign-in itself.
 	stackSignIn = func(context.Context, *manifest.Manifest, string) error { return nil }

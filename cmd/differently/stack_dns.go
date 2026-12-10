@@ -100,39 +100,51 @@ func stateOutputs(ctx context.Context, cfg tfrun.Config, read func(context.Conte
 	return read(ctx, cfg, map[string][]byte{tfrun.MainFile: []byte(main), tfrun.BackendFile: backend})
 }
 
+// releaseIngress is one Ingress of a stack's release, as kubectl reads it.
+type releaseIngress struct {
+	Metadata struct {
+		Name        string
+		Annotations map[string]string
+	}
+	Spec struct {
+		Rules []struct{ Host string }
+	}
+	Status struct {
+		LoadBalancer struct {
+			Ingress []struct{ IP, Hostname string }
+		}
+	}
+}
+
+// releaseIngresses reads the Ingresses Helm made for a stack's release:
+// what is deployed, whatever the setup file says now.
+func releaseIngresses(ctx context.Context, at stackPlace) ([]releaseIngress, error) {
+	out, err := toolRun(ctx, "kubectl", "--context", at.Kube, "--namespace", at.Namespace, "get", "ingress", "-o", "json")
+	if err != nil {
+		return nil, fmt.Errorf("kubectl could not read the Ingresses of stack %s: %w", at.Stack, err)
+	}
+	var list struct{ Items []releaseIngress }
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return nil, fmt.Errorf("kubectl gave Ingresses that do not read: %w", err)
+	}
+	var mine []releaseIngress
+	for _, it := range list.Items {
+		if it.Metadata.Annotations["meta.helm.sh/release-name"] == at.Stack {
+			mine = append(mine, it)
+		}
+	}
+	return mine, nil
+}
+
 // Records on a cluster: each host of the release's Ingresses, pointed at
 // the address its ingress controller gave it.
 func (clusterPlatform) Records(ctx context.Context, at stackPlace) (stackRecords, error) {
-	out, err := toolRun(ctx, "kubectl", "--context", at.Kube, "--namespace", at.Namespace, "get", "ingress", "-o", "json")
+	ingresses, err := releaseIngresses(ctx, at)
 	if err != nil {
-		return stackRecords{}, fmt.Errorf("kubectl could not read the Ingresses of stack %s: %w", at.Stack, err)
-	}
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name        string
-				Annotations map[string]string
-			}
-			Spec struct {
-				Rules []struct{ Host string }
-			}
-			Status struct {
-				LoadBalancer struct {
-					Ingress []struct{ IP, Hostname string }
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return stackRecords{}, fmt.Errorf("kubectl gave Ingresses that do not read: %w", err)
+		return stackRecords{}, err
 	}
 	r := stackRecords{Next: "cert-manager asks for each host's certificate once its name resolves there."}
-	found := false
-	for _, it := range list.Items {
-		if it.Metadata.Annotations["meta.helm.sh/release-name"] != at.Stack {
-			continue
-		}
-		found = true
+	for _, it := range ingresses {
 		var v4, v6, names []string
 		for _, in := range it.Status.LoadBalancer.Ingress {
 			switch a, err := netip.ParseAddr(in.IP); {
@@ -170,7 +182,7 @@ func (clusterPlatform) Records(ctx context.Context, at stackPlace) (stackRecords
 			}
 		}
 	}
-	if !found {
+	if len(ingresses) == 0 {
 		return r, stackGone{fmt.Errorf("stack %s has no Ingress on %s: nothing reaches it from outside the cluster", at.Stack, at.Where)}
 	}
 	return r, nil

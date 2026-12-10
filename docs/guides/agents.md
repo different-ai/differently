@@ -523,7 +523,8 @@ Ask first: the chart (an `oci://` address and a version, or a folder), and
 whether its registry needs a sign-in; the cloud (AWS, Google Cloud or
 Azure), the account or project and the region; whether a Kubernetes cluster
 runs there already, or whether they want none; the address people will
-reach the application at, and the DNS provider of its zone (Task G); the
+reach the application at, and the DNS provider of its zone (Task G), or, to
+try it on a cluster with no domain yet, a trial address; the
 profile (`evaluation` to try it, `small`, or `production`); and for each
 database or cache whether the cloud should run it or one they run already
 should be used.
@@ -589,7 +590,7 @@ billable resources.
        runsOn: ecs                # ecs on aws, cloud-run on gcp, container-apps on azure
        profile: small             # evaluation, small or production
        inputs:
-         address: notes.acme.com
+         address: notes.acme.com  # or trial, on a cluster: see below
        # needs:
        #   database: {existing: env:NOTES_DATABASE_URL}
        # secrets:
@@ -599,6 +600,13 @@ billable resources.
    A chart in a private registry also needs the stack's `registry`, with
    its sign-in as references
    ([a private registry](../stacks/deploy.md#a-private-registry)).
+
+   With no domain yet, a stack on a cluster may say `address: trial`: `diff`
+   names it `<stack>.<ingress address>.sslip.io` from the cluster's ingress
+   controller, every address and its certificate included, with no DNS
+   ([a trial address](../stacks/deploy.md#a-trial-address-with-no-dns)).
+   Tell the person it is for a trial only: sslip.io is a public DNS service
+   run by a third party. ECS, Cloud Run and Container Apps refuse it.
 
    For a cluster Differently creates, start with
    `differently init DIR --no-discover --target prod=aws:123456789012:us-east-1`
@@ -656,15 +664,28 @@ billable resources.
    (Task G, or by hand from the lines `apply` prints). Each record it waits
    for is printed before the wait.
 
-   Check: `apply` ends with the address the application is reached at, and
-   `differently status` exits 0. On a container service, `status` reads
-   what the health job writes every 15 minutes, so the first reading comes
-   after its first run.
+   Check: `apply` ends with `Next for stack NAME:`, the stack's addresses
+   with the first that answers marked `← open this`, and the chart's
+   first-run steps ([after apply](../stacks/deploy.md#after-apply)). Give
+   the person the URL and each step. A step that reads a Secret key, such
+   as a first administrator's code, comes with the command that reads it:
+   give the person that command to run themselves, and do not run it and
+   paste the value into the conversation. `differently status` exits 0;
+   `differently status -o json` has the same in each stack's `open` field,
+   with each address's `state` and `first`, and a `problem` when what is
+   deployed differs from the setup file. `self-signed` means the cluster's
+   issuer signs its own certificates: the address is the one to open, and
+   the person's browser warns first. `untrusted` means the certificate may
+   still be on its way: the address's `text` has the `kubectl … get
+   certificate -o wide` command that shows why. `not-ready` means it
+   answered 5xx; `no-answer` means nothing answered. On a container
+   service, `status` reads what the health job writes every 15 minutes, so
+   the first reading comes after its first run.
 
 6. Point the address at it: the records `apply` prints, or a DNS entry
    ([Task G](#task-g-point-a-domain-at-a-stack)). On Container Apps, run
    `differently apply` again once the records exist, to add the host with
-   its certificate.
+   its certificate. A trial address needs none of this.
 
 The same steps are in the local console: open a project, then
 **Configuration**. Details: [deploy with no

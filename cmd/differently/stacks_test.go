@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,7 @@ type fakeCluster struct {
 	notes       map[string]map[string]string // namespace/name → the Secret's annotations
 	applied     []string                     // Kind namespace/name, in order
 	release     map[string]any               // nil until helm installs
+	releaseName string
 	version     string
 	description string // description of the last successful Helm revision
 	upgrades    int
@@ -47,6 +49,13 @@ type fakeCluster struct {
 	logins  []string
 	// nodePorts says the ingress controller listens on node ports.
 	nodePorts bool
+	// balancer is the address the ingress controller's load balancer
+	// was given: an IP address, a host name, or "" for none yet; "none"
+	// for no Service at all.
+	balancer string
+	// serviceRefused is the Kubernetes user the API server refuses the
+	// ingress controller's Service to, "" when it reads it.
+	serviceRefused string
 	// ingressClasses are the IngressClasses the cluster has.
 	ingressClasses []string
 	// manifest is what helm get manifest prints.
@@ -110,7 +119,7 @@ func fakeSignedIn(args []string) bool {
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
-	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"}, balancer: "203.0.113.7",
 		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
@@ -129,6 +138,31 @@ func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 		return nil, err
 	}
 	return f
+}
+
+// valueHosts is every host a release's values name, under a key host or
+// hosts, as its Ingress would answer on them.
+func valueHosts(values map[string]any) []string {
+	seen := map[string]bool{}
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				walk(k, x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(key, x)
+			}
+		case string:
+			if key == "host" || key == "hosts" {
+				seen[v] = true
+			}
+		}
+	}
+	walk("", values)
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // fakeExitError is a command that failed and printed out.
@@ -228,15 +262,38 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		return "", nil
 	case name == "kubectl" && strings.Contains(command, " get service traefik "):
-		if f.nodePorts {
+		// readService asks for the type, the load balancer's addresses
+		// and the node ports at once; ingressOnNodePorts for the type.
+		full := strings.Contains(command, "loadBalancer.ingress")
+		switch {
+		case f.serviceRefused != "":
+			return "", fmt.Errorf(`Error from server (Forbidden): services "traefik" is forbidden: User %q cannot get resource "services" in API group "" in the namespace "differently-ingress"`, f.serviceRefused)
+		case f.nodePorts && full:
+			return fmt.Sprintf("NodePort||%d|%d", clusterIngressHTTPPort, clusterIngressHTTPSPort), nil
+		case f.nodePorts:
 			return "NodePort", nil
+		case f.balancer == "none":
+			return "", nil
+		case full:
+			return "LoadBalancer|" + f.balancer + " ||", nil
 		}
 		return "LoadBalancer", nil
 	case name == "kubectl" && strings.Contains(command, " get ingress "):
 		if f.nodePorts {
 			return "", errors.New("apply waited for an address a node-port cluster never gives")
 		}
-		return `{"items":[{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}]}`, nil
+		// The release's Ingress answers on the hosts its values name.
+		in := map[string]any{"status": map[string]any{"loadBalancer": map[string]any{"ingress": []any{map[string]any{"ip": "203.0.113.7"}}}}}
+		if f.release != nil {
+			var rules []any
+			for _, h := range valueHosts(f.release) {
+				rules = append(rules, map[string]any{"host": h})
+			}
+			in["metadata"] = map[string]any{"name": f.releaseName, "annotations": map[string]any{"meta.helm.sh/release-name": f.releaseName}}
+			in["spec"] = map[string]any{"rules": rules}
+		}
+		b, _ := json.Marshal(map[string]any{"items": []any{in}})
+		return string(b), nil
 	case name == "kubectl" && strings.Contains(command, " get storageclass "):
 		if f.rbac != "" {
 			return "", fmt.Errorf(`Error from server (Forbidden): storageclasses.storage.k8s.io is forbidden: User %q cannot list resource "storageclasses" in API group "storage.k8s.io" at the cluster scope`, f.rbac)
@@ -553,7 +610,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			return err
 		}
 		_ = yaml.Unmarshal(b, &meta)
-		f.release = values
+		f.release, f.releaseName = values, args[2]
 		if f.helmFail != "" {
 			// Helm records the attempt and leaves the old pods alone.
 			f.failed = meta.Version

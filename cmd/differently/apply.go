@@ -1090,6 +1090,7 @@ changes (docs/stacks/render.md).`,
 				fmt.Fprintf(out, ", apart from %d item(s) the file does not name", extra)
 			}
 			fmt.Fprintln(out, ".")
+			printAppliedNext(ctx(), out, items)
 			return nil
 		},
 	}

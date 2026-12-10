@@ -63,7 +63,32 @@ type Description struct {
 	// Update says which versions may move to this one and what the
 	// migration does to them.
 	Update Update `json:"update"`
+	// FirstRun are the steps a person takes once the application is
+	// installed, such as the first administrator's sign-in: differently
+	// apply and status say them, with each address as its URL and each
+	// key as the person's own command that reads it.
+	FirstRun []FirstRunStep `json:"firstRun,omitempty"`
 }
+
+// FirstRunStep is one step a person takes once the application is
+// installed: a line to read, and at most one thing it points at, an
+// address to open or a Secret key to read. A key's value is never printed:
+// Differently says the command that reads it, which runs with the person's
+// own access.
+type FirstRunStep struct {
+	// Text is the line the person reads.
+	Text string `json:"text"`
+	// Address is one of the addresses, opened at Path.
+	Address string `json:"address,omitempty"`
+	Path    string `json:"path,omitempty"`
+	// Key is a key of the main Secret, or of the Secret named in Secret,
+	// one of secrets.
+	Key    string `json:"key,omitempty"`
+	Secret string `json:"secret,omitempty"`
+}
+
+// firstRunTextLimit is the longest line a first-run step may have.
+const firstRunTextLimit = 200
 
 // IngressValues names the chart values Differently sets so that every
 // application is reached the same way on every cluster: through the
@@ -211,6 +236,9 @@ type Part struct {
 	// description's ingress block. It names annotations and a certificate
 	// exactly when that block does, so every Ingress is treated the same.
 	Ingress *IngressValues `json:"ingress,omitempty"`
+	// FirstRun are first-run steps of the part's own, said after the
+	// description's when the part is on.
+	FirstRun []FirstRunStep `json:"firstRun,omitempty"`
 }
 
 // Update is what an update from an older version involves.
@@ -397,8 +425,10 @@ func (d *Description) with(parts []string) *Description {
 	out.Needs, out.Inputs, out.Addresses = copyMap(d.Needs), copyMap(d.Inputs), copyMap(d.Addresses)
 	out.Values, out.Secret.Keys = copyMap(d.Values), copyMap(d.Secret.Keys)
 	out.Secrets = copyMap(d.Secrets)
+	out.FirstRun = append([]FirstRunStep(nil), d.FirstRun...)
 	for _, name := range parts {
 		p := d.Parts[name]
+		out.FirstRun = append(out.FirstRun, p.FirstRun...)
 		for k, v := range p.Needs {
 			out.Needs[k] = v
 		}
@@ -737,6 +767,62 @@ func (d *Description) Validate(chartVersion string) []string {
 		values("parts."+name+".values", d.Parts[name].Values)
 		keys("parts."+name+".keys", d.Parts[name].Keys)
 		secrets("parts."+name+".secrets", d.Parts[name].Secrets)
+	}
+	firstRun := func(where string, steps []FirstRunStep) {
+		for i, step := range steps {
+			at := fmt.Sprintf("%s[%d]", where, i)
+			switch {
+			case strings.TrimSpace(step.Text) == "":
+				add("%s.text: say the step in the words the person will read", at)
+			case strings.ContainsAny(step.Text, "\r\n"):
+				add("%s.text: write the step on one line", at)
+			case len(step.Text) > firstRunTextLimit:
+				add("%s.text: keep the step to %d characters; a longer guide belongs in the chart's README", at, firstRunTextLimit)
+			}
+			if step.Address != "" && step.Key != "" {
+				add("%s: a step opens an address or reads a key, not both; make two steps", at)
+			}
+			if step.Address != "" {
+				if _, ok := all.Addresses[step.Address]; !ok {
+					add("%s.address: there is no address %s", at, step.Address)
+				}
+			}
+			if step.Path != "" {
+				u, err := url.Parse(step.Path)
+				switch {
+				case step.Address == "":
+					add("%s.path: belongs with address", at)
+				case err != nil || !strings.HasPrefix(step.Path, "/") || u.Host != "" || u.Scheme != "" || strings.ContainsAny(step.Path, " \t"):
+					add("%s.path: write a path on the address, such as /setup", at)
+				}
+			}
+			if step.Secret != "" && step.Key == "" {
+				add("%s.secret: belongs with key", at)
+			}
+			if step.Key == "" {
+				continue
+			}
+			if step.Secret != "" {
+				if _, ok := all.Secrets[step.Secret]; !ok {
+					add("%s.secret: there is no Secret %s in secrets", at, step.Secret)
+					continue
+				}
+			}
+			// owner says which Secret holds each key: "secret" for the
+			// main one, "secrets.NAME" or "parts.PART.secrets.NAME".
+			switch other, ok := owner[step.Key]; {
+			case !ok:
+				add("%s.key: no Secret the chart reads has the key %s", at, step.Key)
+			case step.Secret == "" && other != "secret":
+				add("%s.key: %s is a key of %s; name that Secret with secret", at, step.Key, other)
+			case step.Secret != "" && !strings.HasSuffix(other, "secrets."+step.Secret):
+				add("%s.key: %s is not a key of the Secret %s", at, step.Key, step.Secret)
+			}
+		}
+	}
+	firstRun("firstRun", d.FirstRun)
+	for _, name := range sortedKeys(d.Parts) {
+		firstRun("parts."+name+".firstRun", d.Parts[name].FirstRun)
 	}
 	// A need's container keeps its password in a Secret written as
 	// STACK-NEED, so a need may not take a name Differently writes a

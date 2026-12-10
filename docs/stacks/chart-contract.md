@@ -225,10 +225,11 @@ update:
 | `secrets.<name>` | Another Secret the chart reads, written as `STACK-NAME`: `value` is the chart value that takes its name, `also` lists more chart values that take the same name, and `keys` are its keys, in the same forms as `secret.keys`. The name is lower-case, at most 20 characters, and not `pull`, `tls`, a need's name or `PART-tls` for a part with an Ingress of its own, which Differently uses itself. |
 | `needs.<name>` | Something the application needs: `type` is `mysql`, `postgres`, `redis`, `objectStorage`, `sandboxes`, `cloudflareWorker` or `vercelFunction`; `version` is the one it is tested with; `optional: true` when it runs without; `bundled.value` when the chart can run its own; for an `objectStorage` need, `api`: the protocols the application can reach its bucket with ([a bucket](#a-bucket)). A `sandboxes` need is met by the Differently installation that deploys the chart: [what it gives](#a-sandboxes-need). A need is not called `tls` or `pull`: a container keeps its password in a Secret written as `STACK-NAME`, and Differently writes those two itself. |
 | `inputs.<name>` | What the person installing must say, with the `description` they will read. `example` is what the check renders with. |
-| `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. |
+| `addresses.<name>` | A public name the application answers on. The first has no `subdomain`. A person without a domain may give `inputs.address: trial` for a [trial address](deploy.md#a-trial-address-with-no-dns); the chart needs nothing for it. |
+| `firstRun` | Optional: the steps a person takes once the application is installed, which `differently apply` and `status` say ([first-run steps](#first-run-steps)). |
 | `values` | Chart values by dotted path, set as written or from one of the forms below. |
 | `profiles.<name>` | What `evaluation`, `small` or `production` changes: more chart `values`, and the optional `needs` that size cannot do without. |
-| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, the parts it `requires`, and the chart values of an Ingress of its own under `ingress` ([a part's own Ingress](#a-parts-own-ingress)). |
+| `parts.<name>` | An optional piece: its own `values`, `keys` (added to the main Secret), `secrets`, `needs`, `inputs` and `addresses`, the parts it `requires`, the chart values of an Ingress of its own under `ingress` ([a part's own Ingress](#a-parts-own-ingress)), and `firstRun` steps said after the description's while it is on. |
 | `ingress.class` | The chart value that takes the IngressClass name. With `ingress.annotations` (a map) and `ingress.tls` (the Ingress's `tls` list), it lets Differently give every application the cluster's own way in and a certificate. Left out by a chart nobody reaches from outside. |
 | `ingress.tlsSecret` | In place of `ingress.tls`, for a chart that writes the Ingress's `tls` entry itself: the chart value that takes the certificate Secret's name alone. A block names one of the two. |
 | `pullSecrets.value` | The chart value that takes the image pull Secrets, as Kubernetes writes the list: `[{name: NAME}]`. Left out by a chart whose images are public. |
@@ -404,6 +405,45 @@ and no Secret under `secrets` and no need may be called `NAME-tls`.
 This is how OpenWork's Workbot is described: its chart writes the Ingress's
 `tls` entry itself and takes only the Secret's name
 ([the description](../../examples/stacks/openwork/stack.yaml)).
+
+### First-run steps
+
+A person who has just installed an application needs to know where to
+open it and what it asks for first, such as the first administrator's
+one-time code. `firstRun` says it, and `differently apply` prints it once
+it deploys the stack; `differently status -o json` gives it in each
+stack's `open` field ([after apply](deploy.md#after-apply)):
+
+```yaml
+firstRun:
+  - text: Open administrator setup and create the first administrator with the email given as adminEmail.
+    address: web
+    path: /setup
+  - text: Setup asks for a one-time bootstrap code.
+    key: DEN_INITIAL_ADMIN_BOOTSTRAP_CODE
+```
+
+| Field | Says |
+|---|---|
+| `text` | The step, on one line of at most 200 characters, in the words the person will read. |
+| `address` | One of the addresses: the step opens it, as its URL. |
+| `path` | With `address`: the path on it, such as `/setup`. |
+| `key` | A key of the main Secret: the step gives the command that reads it where the stack runs, with the person's own access. |
+| `secret` | With `key`: one of `secrets`, for a key of that Secret instead. |
+
+A step opens an address or reads a key, not both. **A key's value is never
+printed**: Differently prints the command, such as `kubectl ... get secret
+openwork -o 'jsonpath={.data.DEN_INITIAL_ADMIN_BOOTSTRAP_CODE}' | base64
+-d` on a cluster, and never reads the Secret for it. A step that names an
+address or a key a part gives is said only while that part is on.
+
+`differently chart check` checks that each step has its text on one line,
+that an address is one the description or a part declares, that a path is
+a path and not a URL, and that a key is one of the Secret named (the main
+one when none is). It cannot see whether the application answers at that
+path, whether the key holds what the text says, or whether the step is
+still needed once someone has done it: the steps are said on every
+`status`.
 
 ### A sandboxes need
 
