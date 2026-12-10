@@ -17,8 +17,11 @@ name: deep
 # run that passes closes it.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [pre-release]
+    inputs:
+      issue:
+        description: Open an issue when it fails (the nightly run asks for this)
+        type: boolean
+        default: false
   schedule:
     - cron: "17 5 * * *"
   push:
@@ -32,54 +35,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Which commit to check. A schedule starts on main, whatever the cron line
-  # is in: the nightly run checks pre-release's tip instead, and does nothing
-  # when that commit already passed.
-  plan:
-    name: which commit
+  # A schedule starts on main, whatever branch its cron line is in, and a
+  # run there that checked out pre-release would run that branch's code with
+  # main's caches. So the nightly run only starts this workflow on
+  # pre-release, the way a person would, and only when pre-release's tip has
+  # not passed already. Every other job checks out the run's own commit.
+  nightly:
+    name: start the nightly run on pre-release
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      actions: write
       statuses: read
-    outputs:
-      sha: ${{ steps.plan.outputs.sha }}
-      branch: ${{ steps.plan.outputs.branch }}
-      run: ${{ steps.plan.outputs.run }}
     steps:
-      - id: plan
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          SHA: ${{ github.sha }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
-          sha=$SHA branch=$REF_NAME run=true
-          if [ "$EVENT" = schedule ]; then
-            branch=pre-release
-            sha=$(gh api "repos/$REPO/commits/$branch" --jq .sha)
-            state=$(gh api "repos/$REPO/commits/$sha/statuses" --jq '[.[] | select(.context == "deep checks")][0].state // "none"')
-            if [ "$state" = success ]; then
-              echo "::notice::$branch is at $sha, which already passed: nothing to run"
-              run=false
-            fi
+          sha=$(gh api "repos/$REPO/commits/pre-release" --jq .sha)
+          state=$(gh api "repos/$REPO/commits/$sha/statuses" --jq '[.[] | select(.context == "deep checks")][0].state // "none"')
+          if [ "$state" = success ]; then
+            echo "::notice::pre-release is at $sha, which already passed: nothing to run"
+            exit 0
           fi
-          echo "checking $sha ($branch)"
-          { echo "sha=$sha"; echo "branch=$branch"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
+          gh workflow run deep.yml --repo "$REPO" --ref pre-release -f issue=true
+          echo "::notice::Started the deep checks on pre-release ($sha): $GITHUB_SERVER_URL/$REPO/actions/workflows/deep.yml"
 
   race:
     name: go tests with the race detector
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: race
-          commit: ${{ needs.plan.outputs.sha }}
       # internal/chart renders the example chart with the real Helm.
       - uses: azure/setup-helm@v5
       - name: every test with -race, then the acceptance scenarios on the file and SQLite stores
@@ -93,13 +83,10 @@ jobs:
   # published binaries must build for both Linux platforms.
   experimental:
     name: go (experimental adapters and cross-build)
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: race
@@ -113,8 +100,7 @@ jobs:
   # against a real Postgres. A missing database fails the run, never skips it.
   postgres:
     name: postgres conformance and acceptance
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -126,8 +112,6 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: race
@@ -142,14 +126,11 @@ jobs:
   # not microVM isolation; tests for what this runtime lacks skip themselves.
   e2e:
     name: end-to-end (docker runtime)
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: test
@@ -175,14 +156,11 @@ jobs:
   # exists. test/stacks/check.sh, on a kind cluster the runner creates.
   stacks:
     name: a stack on a kind cluster
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: test
@@ -208,8 +186,7 @@ jobs:
   # error fails it.
   compose:
     name: docker host stack (${{ matrix.image }} image)
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -218,8 +195,6 @@ jobs:
         image: [built, published]
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - name: docker and compose versions
         run: |
           docker version --format 'engine {{.Server.Version}}'
@@ -256,13 +231,10 @@ jobs:
   # providers they pin. Nothing here reaches a cloud.
   infrastructure:
     name: rendered infrastructure modules
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: opentofu/setup-opentofu@v2
         with:
           tofu_version: 1.13.11
@@ -275,14 +247,11 @@ jobs:
   # pulls charts and images from the projects' registries.
   ingress:
     name: ingress on a kind cluster
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: test
@@ -298,14 +267,11 @@ jobs:
   # images from Docker Hub.
   sandbox-cluster:
     name: sandboxes on a kind cluster
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/go
         with:
           kind: test
@@ -319,22 +285,18 @@ jobs:
   # (test/buckets). It pulls both images from their registries.
   bucket-gateway:
     name: bucket gateway against Azurite
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - name: serve an Azure container over S3 through the gateway
         run: make bucket-gateway-check
 
   # ci.yml's console job builds the console image.
   images:
     name: container image (${{ matrix.image }})
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -342,8 +304,6 @@ jobs:
         image: [server, cli]
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
       - uses: docker/setup-buildx-action@v3
       - name: build the ${{ matrix.image }} image
         uses: docker/build-push-action@v7
@@ -358,8 +318,8 @@ jobs:
   # fails in front of them and opens no issue.
   report:
     name: say what the deep checks found
-    needs: [plan, race, experimental, postgres, e2e, stacks, compose, infrastructure, ingress, sandbox-cluster, bucket-gateway, images]
-    if: always() && needs.plan.outputs.run == 'true' && !contains(needs.*.result, 'cancelled')
+    needs: [race, experimental, postgres, e2e, stacks, compose, infrastructure, ingress, sandbox-cluster, bucket-gateway, images]
+    if: always() && github.event_name != 'schedule' && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     permissions:
       statuses: write
@@ -368,9 +328,9 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          SHA: ${{ needs.plan.outputs.sha }}
-          BRANCH: ${{ needs.plan.outputs.branch }}
+          ISSUE: ${{ github.event_name == 'push' || inputs.issue == true }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
           FAILED: ${{ contains(needs.*.result, 'failure') }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -382,7 +342,7 @@ jobs:
           gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context="deep checks" \
             -f description="$description" -f target_url="$RUN_URL" >/dev/null
           echo "deep checks: $state on $SHA"
-          case "$EVENT" in schedule | push) ;; *) exit 0 ;; esac
+          [ "$ISSUE" = true ] || exit 0
 
           title="Deep checks fail on $BRANCH"
           issue=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" \
