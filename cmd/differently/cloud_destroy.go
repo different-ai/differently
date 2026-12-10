@@ -26,15 +26,20 @@ import (
 // made for one target, in the same reviewed step as differently remove:
 // without --review it prints what it would destroy with a review value
 // and changes nothing; with the value it plans again and runs only the
-// same plan. It destroys, in order:
+// same plan. In order:
 //
-//  1. what the target's stacks shared once none is left (the health job,
-//     the Container Apps environment), from their states;
-//  2. the ingress controller, so the cloud's load balancer goes with it
-//     and does not hold the network;
-//  3. the cluster, the network and everything else in the target's own
+//  1. Terraform's deletion protection on a GKE cluster, turned off in the
+//     state alone, first: a plan of it that would change anything else is
+//     refused when the plan is printed, before anything is destroyed;
+//  2. what differently remove kept of a stack, and what the target's
+//     stacks shared once none is left (the health job, the Container Apps
+//     environment), from their states;
+//  3. on the cluster, the load balancers of its Services and the disks of
+//     its volumes, which no state holds, once the kubectl context is
+//     checked to point at the cluster the cloud describes;
+//  4. the cluster, the network and everything else in the target's own
 //     state, through internal/tfrun;
-//  4. the state bucket, with every version of every state.
+//  5. the state bucket, with every version of every state.
 //
 // It refuses while a stack is deployed on the target: a stack of the
 // setup file whose platform has it, or any state in the bucket of a
@@ -55,7 +60,11 @@ type destroyPlan struct {
 	// Refused is why the target cannot be destroyed now. Review is empty
 	// then, and nothing runs.
 	Refused []string `json:"refused,omitempty"`
-	Review  string   `json:"review,omitempty"`
+	// Notes are what the tools said while the plan was read, such as why
+	// a cluster could not be: they change from one run to the next, so
+	// the review does not cover them.
+	Notes  []string `json:"notes,omitempty"`
+	Review string   `json:"review,omitempty"`
 
 	engine *tfrun.Engine
 	cfg    tfrun.Config
@@ -66,18 +75,19 @@ type destroyPlan struct {
 	cleanup [][]string
 	bucket  bool
 	// unprotect is the target's main.tf, rendered, when its GKE cluster's
-	// deletion protection must be turned off in the state first.
-	unprotect []byte
+	// deletion protection must be turned off in the state first, and
+	// unprotectPlan the plan of that, as reviewed.
+	unprotect     []byte
+	unprotectPlan tfrun.Plan
 }
 
 // protectionRE finds the cluster's deletion protection in a rendered main.tf.
 var protectionRE = regexp.MustCompile(`(?m)^(\s*deletion_protection\s*=\s*)true$`)
 
-// turnOffProtection applies the target's configuration with the GKE
-// cluster's deletion protection off, a change to the state alone, and plans
-// the destroy again. It refuses a plan that would change more, or a destroy
-// that is not the one reviewed.
-func turnOffProtection(ctx context.Context, p *destroyPlan) (tfrun.Plan, error) {
+// planUnprotect plans the target's configuration with the GKE cluster's
+// deletion protection off, a change to the state alone, and leaves main.tf
+// so: the caller writes the rendered one back, or applies the plan.
+func planUnprotect(ctx context.Context, p *destroyPlan) (tfrun.Plan, error) {
 	main := protectionRE.ReplaceAll(p.unprotect, []byte("${1}false"))
 	if bytes.Equal(main, p.unprotect) {
 		return tfrun.Plan{}, errors.New("the rendered configuration has no deletion_protection = true to turn off")
@@ -85,14 +95,34 @@ func turnOffProtection(ctx context.Context, p *destroyPlan) (tfrun.Plan, error) 
 	if err := os.WriteFile(filepath.Join(p.cfg.Dir, tfrun.MainFile), main, 0o644); err != nil {
 		return tfrun.Plan{}, err
 	}
-	off, err := p.engine.Plan(ctx, p.cfg, tfrun.PlanOptions{})
+	return p.engine.Plan(ctx, p.cfg, tfrun.PlanOptions{})
+}
+
+// unprotectChangesMore says what else a plan that turns off the
+// cluster's deletion protection would change: the file and the state
+// differ, and applying it would change the cluster or its network before
+// they are destroyed.
+func unprotectChangesMore(off tfrun.Plan) []string {
+	var more []string
+	for _, c := range off.Changes {
+		if c.Action != tfrun.ActionChange || c.Type != "google_container_cluster" {
+			more = append(more, strings.ToLower(c.Action)+" "+c.Address)
+		}
+	}
+	return more
+}
+
+// turnOffProtection applies the target's configuration with the GKE
+// cluster's deletion protection off, as reviewed, and plans the destroy
+// again. It refuses a plan that is not the one reviewed, or a destroy that
+// is not. It runs before anything is destroyed.
+func turnOffProtection(ctx context.Context, p *destroyPlan) (tfrun.Plan, error) {
+	off, err := planUnprotect(ctx, p)
 	if err != nil {
 		return tfrun.Plan{}, err
 	}
-	for _, c := range off.Changes {
-		if c.Action != tfrun.ActionChange || c.Type != "google_container_cluster" {
-			return tfrun.Plan{}, fmt.Errorf("turning off deletion protection would also %s %s; nothing was destroyed in the target's state", strings.ToLower(c.Action), c.Address)
-		}
+	if changeList(off.Changes) != changeList(p.unprotectPlan.Changes) {
+		return tfrun.Plan{}, fmt.Errorf("turning off deletion protection would %s, not %s as reviewed", orNothing(changeList(off.Changes)), orNothing(changeList(p.unprotectPlan.Changes)))
 	}
 	if !off.Empty() {
 		if err := p.engine.Apply(ctx, p.cfg, off); err != nil {
@@ -104,9 +134,16 @@ func turnOffProtection(ctx context.Context, p *destroyPlan) (tfrun.Plan, error) 
 		return tfrun.Plan{}, err
 	}
 	if changeList(again.Changes) != changeList(p.plan.Changes) {
-		return tfrun.Plan{}, fmt.Errorf("the destroy planned once deletion protection was off is not the one reviewed (%s, not %s); deletion protection is off, nothing was destroyed", changeList(again.Changes), changeList(p.plan.Changes))
+		return tfrun.Plan{}, fmt.Errorf("the destroy planned once deletion protection was off is not the one reviewed (%s, not %s); deletion protection is off in the state", changeList(again.Changes), changeList(p.plan.Changes))
 	}
 	return again, nil
+}
+
+func orNothing(s string) string {
+	if s == "" {
+		return "change nothing"
+	}
+	return s
 }
 
 // changeList is a plan's changes as one line, to compare two plans.
@@ -129,17 +166,39 @@ var systemNamespaces = []string{"default", "kube-system", "kube-public", "kube-n
 // disks of its volumes. Each volume is set to reclaim policy Delete, the
 // namespaces that hold their claims or those Services are deleted, and
 // the volumes are waited for, so the cloud deletes the disks and load
-// balancers itself. A cluster it cannot read is refused.
-func planClusterCleanup(ctx context.Context, p *destroyPlan, target, kube string, skip bool) {
-	refuse := func(err error) {
+// balancers itself. A cluster it cannot read is refused, and so is a
+// context that points at another cluster than the target's: EKS and AKS
+// contexts carry only the cluster's and the target's names, which two
+// setups in two accounts can share.
+func planClusterCleanup(ctx context.Context, p *destroyPlan, tp infraTargetPlan, skip bool) {
+	target, kube := tp.Target, tp.Context
+	refuse := func(why string, err error) {
 		if skip {
-			p.Kept = append(p.Kept, fmt.Sprintf("whatever the cluster made on the cloud that no state holds, as --skip-cluster-cleanup asks: kubectl context %q could not be read (%v), so the load balancers of its Services and the disks of its volumes, if it has any, outlive it and are billed until deleted in the cloud's console", kube, err))
+			// What the tool said changes from run to run: it is a note,
+			// which the review does not cover.
+			if err != nil {
+				p.Notes = append(p.Notes, fmt.Sprintf("%s: %v", why, err))
+			}
+			p.Kept = append(p.Kept, fmt.Sprintf("whatever the cluster made on the cloud that no state holds, as --skip-cluster-cleanup asks: %s, so the load balancers of its Services and the disks of its volumes, if it has any, outlive it and are billed until deleted in the cloud's console", why))
 			return
 		}
-		p.Refused = append(p.Refused, fmt.Sprintf("could not read the cluster through kubectl context %q (%v): its load balancers and the disks of its volumes are in no state, and would outlive it. Connect kubectl with differently cloud connect --target %s, then run this again; if the cluster cannot be reached at all, --skip-cluster-cleanup destroys it without them", kube, err, target))
+		if err != nil {
+			why += " (" + err.Error() + ")"
+		}
+		p.Refused = append(p.Refused, fmt.Sprintf("%s: its load balancers and the disks of its volumes are in no state, and would outlive it. Connect kubectl with differently cloud connect --target %s, then run this again; if the cluster cannot be reached at all, --skip-cluster-cleanup destroys it without them", why, target))
 	}
-	if kube == "" {
-		refuse(errors.New("the target has no kubectl context"))
+	switch {
+	case kube == "":
+		refuse("the target has no kubectl context", nil)
+		return
+	case !tp.connected && tp.Problem != "":
+		// A problem found once the context was checked (OpenSandbox, the
+		// ingress) does not stop the cleanup; one before it does.
+		refuse(fmt.Sprintf("could not read cluster %s of the target, to check that kubectl context %q points at it", tp.Cluster, kube), errors.New(tp.Problem))
+		return
+	case !tp.connected:
+		// Nothing on another cluster is deleted, whatever its context's name.
+		refuse(fmt.Sprintf("kubectl context %q does not point at cluster %s of the target in %s, as the cloud describes it, or kubectl does not have it", kube, tp.Cluster, tp.Account), nil)
 		return
 	}
 	k := func(args ...string) []string { return append([]string{"kubectl", "--context", kube}, args...) }
@@ -163,7 +222,7 @@ func planClusterCleanup(ctx context.Context, p *destroyPlan, target, kube string
 			err = json.Unmarshal([]byte(out), read.into)
 		}
 		if err != nil {
-			refuse(err)
+			refuse(fmt.Sprintf("could not read the cluster through kubectl context %q", kube), err)
 			return
 		}
 	}
@@ -287,18 +346,23 @@ Without --review it reads the target's state and prints everything it
 would destroy, with a review value. It changes nothing.
 
 With --review VALUE it reads everything again, and runs only a plan whose
-review value is the same. In order, it destroys what differently remove
-kept of a stack on ECS (its volume, logs, security group and
-certificates, and its backup vault after its recovery points) and what
-the target's stacks shared (the health job, the Container Apps
-environment). On the cluster it deletes the load balancers of its
-Services (the ingress controller's among them) and the disks of its
-volumes, which no state holds and which a cluster deleted under them
-leaves behind. It turns off Terraform's deletion protection on a GKE
-cluster in the state, destroys the cluster, the network and everything
-else in the target's state with OpenTofu or Terraform, exactly as shown,
-and deletes the state bucket with every version of every state, unless
+review value is the same. In order, it turns off Terraform's deletion
+protection on a GKE cluster in the state (a plan of that which would
+change anything else is refused when the plan is printed), then destroys
+what differently remove kept of a stack on ECS (its volume, logs,
+security group and certificates, and its backup vault after its recovery
+points) and what the target's stacks shared (the health job, the
+Container Apps environment). On the cluster it deletes the load balancers
+of its Services (the ingress controller's among them) and the disks of
+its volumes, which no state holds and which a cluster deleted under them
+leaves behind. It destroys the cluster, the network and everything else
+in the target's state with OpenTofu or Terraform, exactly as shown, and
+deletes the state bucket with every version of every state, unless
 --keep-state-bucket keeps it.
+
+The kubectl context must point at the cluster the cloud describes for the
+target: otherwise nothing on the cluster is deleted and the destroy is
+refused, and differently cloud connect connects it.
 
 It refuses while a stack is deployed on the target: a stack of the setup
 file whose platform has it, a stack's needs state that still holds
@@ -527,19 +591,37 @@ func planDestroy(ctx context.Context, f infraFile, m *manifest.Manifest, file, s
 		return nil, err
 	}
 	clusterGoes := slices.ContainsFunc(p.plan.Changes, func(c tfrun.ResourceChange) bool { return c.Type == infraClusterTypes[t.Cloud] })
-	if clusterGoes {
-		planClusterCleanup(ctx, p, t.Name, tp.Context, opts.skipCleanup)
-		if len(p.Refused) > 0 {
-			return p, nil
-		}
-	}
 	// GKE clusters are rendered with Terraform's own deletion protection,
 	// which the provider reads from the state before it deletes: it is
-	// turned off there first. Google Cloud itself is not changed.
+	// turned off there first, before anything is destroyed. Google Cloud
+	// itself is not changed. The plan of it is made and checked now, so a
+	// file that differs from the state is refused before anything runs.
+	var unprotect []removeStep
 	for _, c := range p.plan.Changes {
-		if c.Type == "google_container_cluster" && c.Before["deletion_protection"] == true {
-			p.unprotect = rendered[filepath.Join(t.Name, tfrun.MainFile)]
-			p.Deletes = append(p.Deletes, removeStep{What: fmt.Sprintf("Terraform's deletion protection on GKE cluster %s, which Differently renders on: turned off in the state first (deletion_protection = false), which changes nothing in Google Cloud", infraPlanName(c))})
+		if c.Type != "google_container_cluster" || c.Before["deletion_protection"] != true {
+			continue
+		}
+		p.unprotect = rendered[filepath.Join(t.Name, tfrun.MainFile)]
+		off, err := planUnprotect(ctx, p)
+		// The rendered file goes back: the destroy is planned from it.
+		if werr := os.WriteFile(filepath.Join(p.cfg.Dir, tfrun.MainFile), p.unprotect, 0o644); err == nil {
+			err = werr
+		}
+		if err != nil {
+			return nil, err
+		}
+		if more := unprotectChangesMore(off); len(more) > 0 {
+			p.Refused = append(p.Refused, fmt.Sprintf("turning off Terraform's deletion protection on GKE cluster %s applies the target's configuration, which would also %s before anything is destroyed: %s and the state differ. Put the target back in %s as it was applied, or run differently cloud apply, then run this again", infraPlanName(c), briefList(more, 4), file, file))
+			return p, nil
+		}
+		p.unprotectPlan = off
+		unprotect = append(unprotect, removeStep{What: fmt.Sprintf("Terraform's deletion protection on GKE cluster %s, which Differently renders on: turned off in the state first, before anything is destroyed (deletion_protection = false), which changes nothing in Google Cloud", infraPlanName(c)), Resources: tfChangeLines(off.Changes)})
+	}
+	p.Deletes = append(unprotect, p.Deletes...)
+	if clusterGoes {
+		planClusterCleanup(ctx, p, tp, opts.skipCleanup)
+		if len(p.Refused) > 0 {
+			return p, nil
 		}
 	}
 	if len(p.plan.Changes) > 0 {
@@ -622,17 +704,39 @@ func briefList(items []string, n int) string {
 	return strings.Join(items[:n], ", ") + fmt.Sprintf(" and %d more", len(items)-n)
 }
 
+// destroyReview is the value that approves a plan: a hash of everything it
+// says it does and of every resource each state's plan changes, by
+// address, as the lines shown count some of them.
 func destroyReview(p *destroyPlan) string {
 	shown := *p
-	shown.Review = ""
-	b, _ := json.Marshal(shown)
+	shown.Review, shown.Notes = "", nil
+	type state struct{ Key, Changes string }
+	var states []state
+	for _, sh := range p.shared {
+		states = append(states, state{sh.cfg.Key, changeList(sh.plan.Changes)})
+	}
+	states = append(states, state{p.cfg.Key, changeList(p.plan.Changes)}, state{p.cfg.Key + " unprotected", changeList(p.unprotectPlan.Changes)})
+	b, _ := json.Marshal(struct {
+		Plan   destroyPlan
+		States []state
+	}{shown, states})
 	return fmt.Sprintf("%x", sha256.Sum256(b))[:16]
 }
 
 // runDestroy runs a reviewed plan in order, and stops at the first step
 // that fails.
 func runDestroy(ctx context.Context, p *destroyPlan, say func(string, ...any)) error {
-	for _, c := range append(slices.Clone(p.shared), sharedDestroy{cfg: p.cfg, plan: p.plan}) {
+	target := p.plan
+	if p.unprotect != nil {
+		// First: it can still be refused, and nothing is destroyed yet.
+		say("%s: turning off Terraform's deletion protection on the cluster", p.Target)
+		again, err := turnOffProtection(ctx, p)
+		if err != nil {
+			return fmt.Errorf("%w; nothing was destroyed. Run differently cloud destroy %s again", err, p.Target)
+		}
+		target = again
+	}
+	for _, c := range append(slices.Clone(p.shared), sharedDestroy{cfg: p.cfg, plan: target}) {
 		if c.plan.Empty() {
 			continue
 		}
@@ -643,14 +747,6 @@ func runDestroy(ctx context.Context, p *destroyPlan, say func(string, ...any)) e
 					return fmt.Errorf("%w; the cluster was not destroyed. Run differently cloud destroy %s again", err, p.Target)
 				}
 			}
-		}
-		if c.cfg.Key == infraClusterStateKey && p.unprotect != nil {
-			say("%s: turning off Terraform's deletion protection on the cluster", p.Target)
-			again, err := turnOffProtection(ctx, p)
-			if err != nil {
-				return fmt.Errorf("%w. Run differently cloud destroy %s again", err, p.Target)
-			}
-			c.plan = again
 		}
 		for _, v := range c.vaults {
 			say("%s: deleting the recovery points in backup vault %s", p.Target, v)
@@ -688,6 +784,9 @@ func printDestroyPlan(w io.Writer, p *destroyPlan) {
 	}
 	for _, k := range p.Kept {
 		fmt.Fprintf(w, "  kept: %s\n", k)
+	}
+	for _, n := range p.Notes {
+		fmt.Fprintf(w, "  note: %s\n", n)
 	}
 	for _, r := range p.Refused {
 		fmt.Fprintf(w, "  ! %s\n", r)

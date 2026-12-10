@@ -300,12 +300,14 @@ differently cloud destroy prod             # once no stack is left on it
 differently cloud destroy prod --review VALUE
 ```
 
-Report the snapshots, each `data lost:`, `kept:` and `dns:` line. A line
-starting with `!` is a refusal: deletion protection on a need, which only
-the person decides to lift (`deletionProtection: false` under
+Report the snapshots, each `~`, `data lost:`, `kept:` and `dns:` line; on
+Azure no snapshot outlives the server, and the plan says the data is lost.
+A line starting with `!` is a refusal: deletion protection on a need,
+which only the person decides to lift (`deletionProtection: false` under
 `stacks.NAME.needs.ROLE`, then `apply`), or, for `cloud destroy`, a stack
-still deployed on the target or a cluster it cannot read (`cloud connect`
-first). `remove` keeps Cloud SQL's final backup unless the person agrees to
+still deployed on the target, a cluster it cannot read or whose kubectl
+context points at another cluster (`cloud connect` first), or a file that
+differs from the state on Google Cloud (the person decides the fix). `remove` keeps Cloud SQL's final backup unless the person agrees to
 `--no-final-backup`; `cloud destroy --keep-state-bucket` keeps the state
 bucket. An error that gives a `state rm`, `force-unlock` or `state push`
 command gives it filled in: run it only on a yes. Neither command edits the

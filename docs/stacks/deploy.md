@@ -1498,31 +1498,52 @@ keeps, with a review value, and changes nothing. With the value it reads
 everything again and runs only a plan with the same value: a stack that
 changed since the review gets another value, and the old one approves
 nothing. `-o json` prints the same plan and, after a run, what was taken
-and removed. In order, it:
+and removed.
 
-1. takes a snapshot of each managed need whose recipe has one, as
-   `differently update` does before a migration, and prints how to restore
-   it. When a snapshot fails, nothing is deleted;
-2. on a cluster, removes the updater's CronJob, so it does not deploy the
+On a target's cluster it first checks that the kubectl context points at
+the cluster the cloud describes for the target, its server being the
+cluster's endpoint: EKS and AKS contexts carry only the cluster's and the
+target's names, which another setup in another account can share. A
+context that points elsewhere is refused before anything on it is read,
+and `differently cloud connect --target TARGET` connects it. In order, it:
+
+1. takes a snapshot of each managed database whose cloud keeps one once
+   the database is deleted, as `differently update` does before a
+   migration, and prints how to restore it then. When a snapshot fails,
+   nothing is deleted. RDS keeps a manual snapshot as it is. Cloud SQL
+   deletes an instance's backups with it, so remove first sets the
+   instance to keep them (`gcloud sql instances patch NAME
+   --retain-backups-on-delete`), which keeps its automated backups for
+   their days too. Azure deletes a flexible server's backups with the
+   server and offers no way to keep one, so there no snapshot is taken and
+   the plan says that everything in the database is lost: dump it first
+   if it is wanted;
+2. with `--no-final-backup`, turns off the final backup Cloud SQL takes
+   of an instance it deletes (`gcloud sql instances patch NAME
+   --no-final-backup`). These changes are made before anything is
+   deleted, and the plan lists them on `~` lines;
+3. on a cluster, removes the updater's CronJob, so it does not deploy the
    stack again;
-3. takes the deployment away: `helm uninstall` on a cluster, with each
+4. takes the deployment away: `helm uninstall` on a cluster, with each
    volume of the release's claims set to `Retain` first, or the platform's
    own removal on ECS, Cloud Run or Container Apps;
-4. deletes the stack's Secrets, keys an older chart left included: on a
-   cluster the Secrets and the update record, on ECS the Secrets Manager
-   secret with no recovery window, on Cloud Run every Secret Manager
-   secret that carries the stack's labels, on Container Apps the key
-   vault, deleted and purged;
 5. on a cluster, deletes each need that runs as a container beside the
    stack (the `evaluation` profile's MySQL, Redis or object storage) with
    its password and its disk;
-6. with `--no-final-backup`, turns off the final backup Cloud SQL takes
-   of an instance it deletes (`gcloud sql instances patch NAME
-   --no-final-backup`), then plans the destroy again and goes on only if
-   it is the one reviewed;
-7. destroys the managed needs and the stack identity, everything in the
-   stack's needs state, with the installed OpenTofu or Terraform, and the
-   updater's identity.
+6. destroys the managed needs and the stack identity, everything in the
+   stack's needs state, with the installed OpenTofu or Terraform. After a
+   change in step 1 or 2 it plans the destroy again and goes on only if it
+   is the one reviewed;
+7. deletes the stack's Secrets, keys an older chart left included: on a
+   cluster the Secrets and the update record, on ECS the Secrets Manager
+   secret with no recovery window, on Cloud Run every Secret Manager
+   secret that carries the stack's labels, on Container Apps the key
+   vault, deleted and purged. They go after the needs, so a database a
+   failed destroy leaves still has the keys it was written with;
+8. removes the updater's identity.
+
+The review value covers each resource the tool destroys by its address,
+though the plan names it by its kind and name.
 
 When a step fails it stops, says what was done before it, and the next
 `differently remove` plans only what is left. Two failures say what to run,
@@ -1531,7 +1552,10 @@ filled in:
 - the cloud says something the state holds is gone (a 404), as a Cloud
   SQL user and database are once a run that stopped half way deleted their
   instance: `tofu -chdir=DIR state rm ADDRESS...` with the addresses from
-  the tool's error, then `differently remove` again;
+  the tool's error, then `differently remove` again. Each of the tool's
+  errors is read on its own: a resource that failed for another reason,
+  such as a 403, is never named, since forgetting it would leave it
+  running, and billed, with nothing that knows of it;
 - the tool could not save the state, as when a sign-in expires half way:
   it kept the state in `errored.tfstate`, and may have left the state
   locked. The error gives `tofu -chdir=DIR force-unlock ID` when it did,
@@ -1554,6 +1578,9 @@ with them cannot be read, even from a snapshot. It keeps:
   it off before the destroy instead, and the plan then lists it as data
   lost. Turning it off is a patch, because Cloud SQL refuses a delete that
   asks for no final backup while the instance has one configured;
+- the final snapshot RDS takes of a database it deletes, under the
+  `small` and `production` profiles: kept and billed until you delete it.
+  The plan names it on a `kept:` line, with the command that deletes it;
 
 - on a cluster, the volumes of the release's claims, set to `Retain`, and
   the namespace. `differently cloud destroy` deletes them, and their
@@ -1562,7 +1589,7 @@ with them cannot be read, even from a snapshot. It keeps:
   its logs. On ECS `differently cloud destroy` destroys them with the
   target; on Cloud Run and Container Apps they leave the state, so delete
   them in the cloud's console;
-- the snapshots it took.
+- the snapshots it took, billed until you delete them.
 
 A DNS entry that names the stack keeps pointing at the address the stack
 had: the plan says so on a `dns:` line ([when a stack is taken
@@ -1589,7 +1616,8 @@ once no stack is left on it.
 | A stack on Container Apps on a real subscription | Built and tested against a fake `az` and `tofu` with the real Helm; its files pass `validate`. Nothing has run on Azure. |
 | Rolling a stack on a container service back outside an update | Each platform can, but only an update that does not stay healthy calls the rollback. |
 | Deleting the volumes `differently remove` keeps | On a cluster the volumes of the release's claims stay, set to `Retain`, with the namespace, until `differently cloud destroy` deletes them before the cluster. On ECS the volume, its backups and the logs stay in the stack's state until `differently cloud destroy`; on Cloud Run and Container Apps they leave the state and stay in the account. No command deletes them alone. |
-| `differently remove` on a real cluster or account | Tested against a fake cluster with the real Helm, a fake tool and fake cloud CLIs only. Its steps follow the GCP teardown done by hand on 2026-12-10 (the final backup patch, the `state rm` after a 404, the lock and `errored.tfstate`), but `remove` itself has not run on a cloud. |
+| `differently remove` on a real cluster or account | Tested against a fake cluster with the real Helm, a fake tool and fake cloud CLIs only. Its steps follow the GCP teardown done by hand on 2026-12-10 (the final backup patch, the `state rm` after a 404, the lock and `errored.tfstate`), but `remove` itself has not run on a cloud, and neither has `--retain-backups-on-delete` or a restore from a backup kept that way. |
+| A snapshot of a managed database on Azure before `differently remove` | None is taken: Azure deletes a flexible server's backups with the server. Dump the data yourself first; the plan says it is lost. |
 | A change to a target's shared pieces, shown for a stack already installed | For a stack already installed on ECS or Container Apps, `differently diff` does not show a change to the target's shared pieces (the ECS cluster and listener, the Container Apps environment): they are shown at the first install. |
 | Naming the parts that keep a chart off a platform | `differently chart check` names each object a platform cannot run, not the part that renders it. A stack is judged with its own parts, so `diff` on the stack says whether it runs there ([what a chart may contain](platforms.md#what-a-chart-may-contain)). |
 | A credential stored in Differently (`secret:NAME`) for `existing:` and `secrets:` | Refused: the CLI cannot read a stored value back. Use `env:` or `file:`. |

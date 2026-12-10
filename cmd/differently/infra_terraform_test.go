@@ -49,6 +49,12 @@ type fakeTerraform struct {
 	others map[string][]string
 	// recoveryPoints are the ARNs in each AWS Backup vault, by name.
 	recoveryPoints map[string][]string
+	// drift makes the file differ from a GKE state: the plan that turns
+	// off deletion protection changes the node pool too. network is the
+	// name of the GKE network's resource in the state, "network" when
+	// empty.
+	drift   bool
+	network string
 }
 
 type fakeState struct {
@@ -409,7 +415,7 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		case want.Destroy && want.Cloud == "gcp":
 			change("google_container_cluster", "cluster", destroyed, map[string]any{"name": have.Name, "deletion_protection": !have.Unprotected}, nil)
 			change("google_container_node_pool", "nodes", destroyed, map[string]any{"name": "differently"}, nil)
-			change("google_compute_network", "network", destroyed, map[string]any{"name": have.Name}, nil)
+			change("google_compute_network", cmp.Or(f.network, "network"), destroyed, map[string]any{"name": have.Name}, nil)
 		case want.Destroy && want.Network:
 			change("aws_vpc", "this", destroyed, map[string]any{"cidr_block": "10.42.0.0/16"}, nil)
 		case want.Destroy:
@@ -455,6 +461,9 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		case want.Cloud == "gcp" && want.Unprotected != have.Unprotected:
 			// Terraform's own field: a change to the state alone.
 			change("google_container_cluster", "cluster", []string{"update"}, map[string]any{"name": want.Name, "deletion_protection": !have.Unprotected}, map[string]any{"name": want.Name, "deletion_protection": !want.Unprotected})
+			if f.drift {
+				change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": have.Nodes + 1})
+			}
 		case want.Cloud == "gcp" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
 			change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": want.Nodes})
 		case want.Cloud == "gcp":

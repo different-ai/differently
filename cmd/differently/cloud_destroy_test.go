@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -185,7 +185,7 @@ func TestCloudDestroyTurnsOffGKEDeletionProtectionFirst(t *testing.T) {
 		t.Fatal(err, stderr)
 	}
 	for _, want := range []string{
-		"Terraform's deletion protection on GKE cluster differently, which Differently renders on: turned off in the state first (deletion_protection = false), which changes nothing in Google Cloud",
+		"Terraform's deletion protection on GKE cluster differently, which Differently renders on: turned off in the state first, before anything is destroyed (deletion_protection = false), which changes nothing in Google Cloud",
 		"delete GKE cluster differently",
 		"the state bucket " + bucket + ", with every version of the 1 states in it",
 		"gcloud storage rm --recursive --all-versions gs://" + bucket,
@@ -237,14 +237,18 @@ func TestCloudDestroyRefusesAClusterItCannotRead(t *testing.T) {
 		t.Fatal(err, stderr)
 	}
 	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	// kubectl's errors carry the time, as klog's lines do.
+	calls := 0
 	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
 		if name == "kubectl" && slices.Contains(args, "persistentvolumes") {
-			return "", errors.New("Unable to connect to the server: dial tcp: lookup differently.gke.test: no such host")
+			calls++
+			return "", fmt.Errorf("E1209 15:04:%02d.123456   %d memcache.go:265] Unable to connect to the server: dial tcp: lookup differently.gke.test: no such host", calls, 4000+calls)
 		}
 		return old(ctx, name, args...)
 	}
 	out, _, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path)
-	if err == nil || !strings.Contains(out, `could not read the cluster through kubectl context "gke_demo-project_us-central1-a_differently" (Unable to connect to the server`) ||
+	if err == nil || !strings.Contains(out, `could not read the cluster through kubectl context "gke_demo-project_us-central1-a_differently" (E1209 15:04:01.123456   4001 memcache.go:265] Unable to connect to the server`) ||
 		!strings.Contains(out, "Connect kubectl with differently cloud connect --target gcp, then run this again") || reviewValue.MatchString(out) {
 		t.Fatalf("a cluster it cannot read is refused, with no review value: %v\n%s", err, out)
 	}
@@ -252,5 +256,148 @@ func TestCloudDestroyRefusesAClusterItCannotRead(t *testing.T) {
 	out = mustCLI(t, "cloud", "destroy", "gcp", "-f", path, "--skip-cluster-cleanup")
 	if !strings.Contains(out, "kept: whatever the cluster made on the cloud that no state holds, as --skip-cluster-cleanup asks") || !reviewValue.MatchString(out) {
 		t.Fatalf("--skip-cluster-cleanup plans the destroy and says what outlives it:\n%s", out)
+	}
+	// What kubectl said is a note, which the review does not cover: the
+	// value is the same though the words changed, and it runs.
+	if !strings.Contains(out, "note: could not read the cluster through kubectl context") {
+		t.Errorf("the plan does not say what kubectl said:\n%s", out)
+	}
+	first := reviewValue.FindStringSubmatch(out)[1]
+	out = mustCLI(t, "cloud", "destroy", "gcp", "-f", path, "--skip-cluster-cleanup")
+	if again := reviewValue.FindStringSubmatch(out); again == nil || again[1] != first {
+		t.Fatalf("the review changed with kubectl's words: %s, then %v", first, again)
+	}
+	if out = mustCLI(t, "cloud", "destroy", "gcp", "-f", path, "--skip-cluster-cleanup", "--review", first); !strings.Contains(out, "Target gcp is destroyed.") {
+		t.Fatalf("the reviewed plan did not run:\n%s", out)
+	}
+}
+
+// gkeTarget is a target whose GKE cluster cloud apply made, with the
+// fakes it runs against.
+func gkeTarget(t *testing.T) (*fakeClouds, *fakeTerraform, string) {
+	t.Helper()
+	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	path := writeInfra(t, twoClouds)
+	if _, stderr, err := runCLI(t, "", "cloud", "apply", "--yes", "-f", path, "--target", "gcp"); err != nil {
+		t.Fatal(err, stderr)
+	}
+	return clouds, tf, path
+}
+
+const gkeContext = "gke_demo-project_us-central1-a_differently"
+
+// A kubectl context that points at another cluster than the target's is
+// refused: nothing on that cluster is read or deleted.
+func TestCloudDestroyRefusesAContextOfAnotherCluster(t *testing.T) {
+	clouds, tf, path := gkeTarget(t)
+	clouds.volumes[gkeContext] = []fakeVolume{{Name: "pvc-1", Policy: "Retain", ClaimNamespace: "notes", Claim: "data"}}
+	clouds.contexts[gkeContext] = "prod.gke.test"
+	before := len(clouds.ran)
+	out, _, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path)
+	if err == nil || !strings.Contains(out, `kubectl context "`+gkeContext+`" does not point at cluster differently of the target in demo-project, as the cloud describes it`) || reviewValue.MatchString(out) {
+		t.Fatalf("a context of another cluster is refused, with no review value: %v\n%s", err, out)
+	}
+	for _, line := range clouds.ran[before:] {
+		if strings.HasPrefix(line, "kubectl --context") {
+			t.Errorf("destroy touched the other cluster: %s", line)
+		}
+	}
+	if tf.applied() != 1 || clouds.volumes[gkeContext][0].Policy != "Retain" {
+		t.Fatalf("a refused plan changed something: %v", tf.ran)
+	}
+}
+
+// A file that differs from the state makes turning off deletion protection
+// change more than the protection: that is refused when the plan is
+// printed, before anything is deleted, not half way through the run.
+func TestCloudDestroyRefusesADriftedFileBeforeAnythingRuns(t *testing.T) {
+	clouds, tf, path := gkeTarget(t)
+	clouds.volumes[gkeContext] = []fakeVolume{{Name: "pvc-1", Policy: "Retain", ClaimNamespace: "notes", Claim: "data"}}
+	tf.drift = true
+	out, _, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path)
+	if err == nil || !strings.Contains(out, "turning off Terraform's deletion protection on GKE cluster differently applies the target's configuration, which would also change module.x.google_container_node_pool.nodes before anything is destroyed") ||
+		!strings.Contains(out, "Put the target back in "+path+" as it was applied, or run differently cloud apply, then run this again") || reviewValue.MatchString(out) {
+		t.Fatalf("a drifted file is refused, with no review value: %v\n%s", err, out)
+	}
+	if tf.applied() != 1 || clouds.volumes[gkeContext][0].Policy != "Retain" {
+		t.Fatalf("the refused plan changed something: %v %v", tf.ran, clouds.volumes)
+	}
+	// Without the drift, the plan says the protection goes first.
+	tf.drift = false
+	out = mustCLI(t, "cloud", "destroy", "gcp", "-f", path)
+	if first, cleanup := strings.Index(out, "Terraform's deletion protection"), strings.Index(out, "the disks of the cluster's"); first < 0 || cleanup < first {
+		t.Errorf("the protection is not turned off first:\n%s", out)
+	}
+}
+
+// The review binds each resource the state's plan destroys, by address,
+// though the plan counts some of them: a state that changed since it was
+// printed is refused.
+func TestCloudDestroyRefusesAPlanThatChangedSinceTheReview(t *testing.T) {
+	_, tf, path := gkeTarget(t)
+	value := reviewValue.FindStringSubmatch(mustCLI(t, "cloud", "destroy", "gcp", "-f", path, "--skip-cluster-cleanup"))
+	if value == nil {
+		t.Fatal("no review value")
+	}
+	// Another network, of the same kind and so the same count.
+	tf.network = "network_2"
+	_, _, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path, "--skip-cluster-cleanup", "--review", value[1])
+	if err == nil || !strings.Contains(err.Error(), "differs or is out of date") || tf.applied() != 1 {
+		t.Fatalf("a plan that changed since the review ran: %v %v", err, tf.ran)
+	}
+}
+
+// A state in the bucket that no part of Differently wrote is refused:
+// what made it destroys it.
+func TestCloudDestroyRefusesAStateItDoesNotKnow(t *testing.T) {
+	clouds := newFakeClouds(t)
+	tf := newFakeTerraform(t, clouds)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	path := writeInfra(t, awsClouds)
+	if _, stderr, err := runCLI(t, "", "cloud", "apply", "--yes", "-f", path, "--target", "aws"); err != nil {
+		t.Fatal(err, stderr)
+	}
+	const bucket = "differently-sandbox-eu-aws-123456789012-state"
+	tf.others[bucket+"/manual/logs.tfstate"] = []string{"aws_s3_bucket.logs"}
+	out, _, err := runCLI(t, "", "cloud", "destroy", "aws", "-f", path)
+	if err == nil || !strings.Contains(out, "s3://"+bucket+"/manual/logs.tfstate holds 1 resources (aws_s3_bucket.logs), and Differently does not know what made it: destroy it with the tool that wrote it, or delete the object, then run this again") ||
+		reviewValue.MatchString(out) || tf.applied() != 1 {
+		t.Fatalf("a state of something else is refused: %v\n%s", err, out)
+	}
+}
+
+// A step that fails part way stops the run before the cluster is
+// destroyed; once the cause is gone, the next plan is what is left, and it
+// finishes.
+func TestCloudDestroyGoesOnAfterAFailedStep(t *testing.T) {
+	clouds, tf, path := gkeTarget(t)
+	// The cloud is slow to delete this volume's disk.
+	clouds.volumes[gkeContext] = []fakeVolume{{Name: "pvc-1", Policy: "Retain", ClaimNamespace: "notes", Claim: "data", Stuck: true}}
+	value := reviewValue.FindStringSubmatch(mustCLI(t, "cloud", "destroy", "gcp", "-f", path))
+	if value == nil {
+		t.Fatal("no review value")
+	}
+	_, _, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path, "--review", value[1])
+	if err == nil || !strings.Contains(err.Error(), "timed out waiting for the condition on persistentvolumes/pvc-1; the cluster was not destroyed. Run differently cloud destroy gcp again") {
+		t.Fatalf("a wait that timed out: %v", err)
+	}
+	if clouds.clusters["gcp/demo-project/differently"] == nil || len(clouds.orphaned) != 0 {
+		t.Fatalf("the cluster went under its volume: %v", clouds.orphaned)
+	}
+
+	clouds.volumes[gkeContext][0].Stuck = false
+	out := mustCLI(t, "cloud", "destroy", "gcp", "-f", path)
+	if strings.Contains(out, "Terraform's deletion protection") {
+		t.Errorf("the protection, off since the first run, is turned off again:\n%s", out)
+	}
+	again := reviewValue.FindStringSubmatch(out)
+	if again == nil || again[1] == value[1] {
+		t.Fatalf("what is left needs its own review value: %v\n%s", again, out)
+	}
+	mustCLI(t, "cloud", "destroy", "gcp", "-f", path, "--review", again[1])
+	if clouds.clusters["gcp/demo-project/differently"] != nil || len(clouds.orphaned) != 0 || len(tf.states) != 0 {
+		t.Fatalf("the cluster is gone, and nothing outlives it: %v %v", clouds.orphaned, tf.states)
 	}
 }

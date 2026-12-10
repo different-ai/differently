@@ -57,8 +57,9 @@ type fakeService struct{ Namespace, Name string }
 // fakeVolume is a PersistentVolume with its claim and its disk.
 type fakeVolume struct {
 	Name, Policy, ClaimNamespace, Claim string
-	// Released is set once its claim is gone while the policy kept it.
-	Released bool
+	// Released is set once its claim is gone while the policy kept it, or
+	// while the cloud is slow to delete it (Stuck).
+	Released, Stuck bool
 }
 
 // readKubernetes answers kubectl's reads of Services and volumes.
@@ -124,7 +125,7 @@ func (f *fakeClouds) changeKubernetes(kube string, args []string) error {
 			switch {
 			case !gone(v):
 				kept = append(kept, v)
-			case v.Policy == "Delete":
+			case v.Policy == "Delete" && !v.Stuck:
 				// The cloud deletes the disk with the volume.
 			default:
 				v.Released = true
@@ -152,6 +153,8 @@ func (f *fakeClouds) changeKubernetes(kube string, args []string) error {
 		releaseClaims(func(v fakeVolume) bool { return !v.Released && v.ClaimNamespace == namespace && v.Claim == rest[1] })
 	case verb == "wait":
 		name := strings.TrimPrefix(rest[0], "persistentvolume/")
+		// A released volume set to Delete goes once the cloud gets to it.
+		f.volumes[kube] = slices.DeleteFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Released && v.Policy == "Delete" && !v.Stuck })
 		if slices.ContainsFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Name == name }) {
 			return errors.New("error: timed out waiting for the condition on persistentvolumes/" + name)
 		}

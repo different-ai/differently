@@ -63,7 +63,7 @@ func TestRemoveDeletesAStackAfterASnapshotInOneReviewedStep(t *testing.T) {
 	out = mustCLI(t, "remove", "notes", "-f", file)
 	for _, want := range []string{
 		"remove stack/notes: version 1.4.2 deployed on the target's Kubernetes cluster (target prod (kubectl context differently-prod))",
-		"snapshot: needs.database: Amazon RDS for MySQL, before anything is deleted.",
+		"snapshot: needs.database: Amazon RDS for MySQL, taken before anything is deleted, kept until you delete it and billed while kept. RDS keeps it after the database is deleted",
 		"- Helm release notes (notes 1.4.2) in namespace notes on target prod (kubectl context differently-prod): helm uninstall",
 		"- the stack's Secrets in namespace notes (notes)",
 		"kubectl --context differently-prod --namespace notes delete --ignore-not-found secret/notes",
@@ -73,11 +73,17 @@ func TestRemoveDeletesAStackAfterASnapshotInOneReviewedStep(t *testing.T) {
 		"data lost: The database of stack notes would be deleted.",
 		"data lost: the keys Differently generated for the stack (notes/ENCRYPTION_KEY, notes/SESSION_SECRET)",
 		"kept: namespace notes on target prod",
+		"kept: needs.database: the final snapshot final-acme-notes-database-1a2b3c4d RDS takes of database acme-notes-database as it is deleted, kept and billed until you delete it: aws rds delete-db-snapshot --db-snapshot-identifier final-acme-notes-database-1a2b3c4d --region eu-west-1",
 		"Review what is deleted and lost above, then run differently remove notes --review",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the plan lacks %q:\n%s", want, out)
 		}
+	}
+	// The Secrets go after the needs: a database a failed destroy leaves
+	// keeps the keys it was written with.
+	if needs, secrets := strings.Index(out, "- the managed needs"), strings.Index(out, "- the stack's Secrets"); needs < 0 || secrets < needs {
+		t.Errorf("the Secrets are not deleted after the needs:\n%s", out)
 	}
 	review := reviewValue.FindStringSubmatch(out)
 	if review == nil {
@@ -163,7 +169,7 @@ func TestRemoveKeepsCloudSQLsFinalBackupUnlessAsked(t *testing.T) {
 	out = mustCLI(t, "remove", "notes", "-f", file, "--no-final-backup")
 	off := reviewValue.FindStringSubmatch(out)
 	for _, want := range []string{
-		"- needs.database: the final backup Cloud SQL would keep 30 days of instance acme-notes-sql, turned off first\n      gcloud sql instances patch acme-notes-sql --no-final-backup --project=",
+		"~ needs.database: the final backup Cloud SQL would keep 30 days of instance acme-notes-sql, turned off\n      gcloud sql instances patch acme-notes-sql --no-final-backup --project=",
 		"data lost: needs.database: no final backup of instance acme-notes-sql is kept (--no-final-backup)",
 	} {
 		if !strings.Contains(out, want) {
@@ -321,5 +327,153 @@ func TestRemoveWantsAStackOfTheFile(t *testing.T) {
 	file := setup(t, stackFile(notesChart(t), evaluation))
 	if _, _, err := runCLI(t, "", "remove", "nope", "-f", file); err == nil || !strings.Contains(err.Error(), "has no stack nope (it has notes)") {
 		t.Errorf("remove of a stack the file does not have: %v", err)
+	}
+}
+
+// A destroy that fails on one resource for another reason than its being
+// gone (a 403 on the instance) never has it forgotten: forgetting it would
+// leave a billed database nothing knows of. The Secrets are still there,
+// since they go after the needs; once the cause is fixed, remove runs
+// again and finishes.
+func TestRemoveForgetsOnlyWhatIsGoneAndGoesOnAfterAFailure(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	file := setup(t, managedFile(notesChart(t), ""))
+	mustCLI(t, "apply", "-f", file)
+	cloud.deniedOnDestroy = true
+	value := reviewValue.FindStringSubmatch(mustCLI(t, "remove", "notes", "-f", file))
+	if value == nil {
+		t.Fatal("no review value")
+	}
+	_, _, err := runCLI(t, "", "remove", "notes", "-f", file, "--review", value[1])
+	if err == nil || !strings.Contains(err.Error(), "state rm 'google_sql_user.database'`") || strings.Contains(err.Error(), "google_sql_database_instance.this'") {
+		t.Fatalf("only the user, which is gone, is to be forgotten: %v", err)
+	}
+	if !strings.Contains(err.Error(), "Done before it: the deployment. Run differently remove notes again for what is left") {
+		t.Errorf("the error says what was done: %v", err)
+	}
+	if f.secrets["notes/notes"] == nil {
+		t.Fatal("the Secrets went before the needs did")
+	}
+
+	// The cause fixed, the next plan is what is left, and it runs.
+	cloud.deniedOnDestroy = false
+	out := mustCLI(t, "remove", "notes", "-f", file)
+	if strings.Contains(out, "Helm release notes") || !strings.Contains(out, "- the managed needs") {
+		t.Fatalf("the plan after a failure is what is left:\n%s", out)
+	}
+	again := reviewValue.FindStringSubmatch(out)
+	if again == nil || again[1] == value[1] {
+		t.Fatalf("what is left needs its own review value: %v\n%s", again, out)
+	}
+	mustCLI(t, "remove", "notes", "-f", file, "--review", again[1])
+	if cloud.applied || f.secrets["notes/notes"] != nil {
+		t.Errorf("the needs (%v) or the Secrets are left", cloud.applied)
+	}
+}
+
+// A kubectl context named after the cluster and the target can point at
+// another setup's cluster: remove refuses, before it reads or deletes
+// anything there.
+func TestRemoveRefusesAContextThatIsAnotherCluster(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	file := setup(t, managedFile(notesChart(t), ""))
+	mustCLI(t, "apply", "-f", file)
+	f.servers = map[string]string{"differently-prod": "differently-prod.other-account.test"}
+	before := len(f.ran)
+	_, _, err := runCLI(t, "", "remove", "notes", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "kubectl context differently-prod does not point at cluster differently of target prod in 123456789012, as the cloud describes it: nothing on it is removed. differently cloud connect --target prod connects it") {
+		t.Fatalf("a context of another cluster: %v", err)
+	}
+	if ran := strings.Join(f.ran[before:], "\n"); strings.Contains(ran, "helm ") || strings.Contains(ran, "kubectl --context differently-prod") || f.version == "" || !cloud.applied {
+		t.Errorf("remove read or changed the other cluster:\n%s", ran)
+	}
+}
+
+// On Google Cloud, Cloud SQL deletes an instance's backups with it unless
+// it is set to keep them: remove sets it first, so the snapshot it takes
+// outlives the instance, and the restore it prints does not name the
+// instance that is gone.
+func TestRemoveKeepsTheSnapshotOfACloudSQLInstance(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	const kube = "gke_acme-prod-1234_europe-west1_differently"
+	f := newFakeCluster(t, kube)
+	cloud := newFakeCloud(t, f)
+	cloud.cloud, cloud.bucket = "gcp", true
+	cloud.cluster = `{"cluster":{"value":{"name":"differently","location":"europe-west1","workload_pool":"acme-prod-1234.svc.id.goog"}},"network":{"value":{"network":"projects/acme-prod-1234/global/networks/differently","subnetwork":"projects/acme-prod-1234/regions/europe-west1/subnetworks/differently","region":"europe-west1"}}}`
+	file := setup(t, "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: gcp, account: acme-prod-1234, location: europe-west1}\n"+
+		"stacks:\n  notes:\n    target: prod\n    release: "+notesChart(t)+"\n    profile: small\n    inputs: {address: notes.acme.com}\n")
+	mustCLI(t, "apply", "-f", file)
+	if !cloud.applied {
+		t.Fatal("apply made no database")
+	}
+	out := mustCLI(t, "remove", "notes", "-f", file)
+	for _, want := range []string{
+		"snapshot: needs.database: Cloud SQL for MySQL, taken before anything is deleted, kept until you delete it and billed while kept. Cloud SQL keeps it in project acme-prod-1234 after instance acme-prod-notes-database is deleted, until you delete it: `gcloud sql backups list --project acme-prod-1234 --filter=instance:acme-prod-notes-database` names it",
+		"~ needs.database: the Cloud SQL for MySQL set to keep its backups once it is deleted, so the snapshot outlives it",
+		"gcloud sql instances patch acme-prod-notes-database --retain-backups-on-delete --project acme-prod-1234 --quiet",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "--backup-instance") {
+		t.Errorf("the restore names the instance that is deleted:\n%s", out)
+	}
+	value := reviewValue.FindStringSubmatch(out)
+	if value == nil || cloud.retained {
+		t.Fatalf("no review value, or the plan changed the instance:\n%s", out)
+	}
+	mustCLI(t, "remove", "notes", "-f", file, "--review", value[1])
+	if !cloud.retained || len(cloud.snapshots) != 1 || cloud.applied {
+		t.Fatalf("the instance kept its backups (%v), one snapshot was taken (%v) and the needs destroyed (%v)", cloud.retained, cloud.snapshots, !cloud.applied)
+	}
+	// The snapshot, then the instance set to keep it, then the destroy.
+	backup, patch := -1, -1
+	for i, line := range cloud.ran {
+		if strings.Contains(line, "sql backups create") {
+			backup = i
+		}
+	}
+	for i, line := range f.ran {
+		if strings.Contains(line, "--retain-backups-on-delete") {
+			patch = i
+		}
+	}
+	if backup < 0 || patch < 0 {
+		t.Errorf("the snapshot (%d) and the patch (%d) both ran", backup, patch)
+	}
+}
+
+// What a tool says when the thing a command deletes is gone already lets
+// remove run again; anything else not found, such as the resource group,
+// stops it.
+func TestRemoveTakesOnlyTheThingsOwnNotFoundAsGone(t *testing.T) {
+	for _, tc := range []struct {
+		command []string
+		said    string
+		gone    bool
+	}{
+		{[]string{"az", "keyvault", "delete", "--name", "v"}, "ERROR: (ResourceNotFound) The Resource 'Microsoft.KeyVault/vaults/v' was not found.", true},
+		{[]string{"az", "keyvault", "delete", "--name", "v"}, "ERROR: (ResourceGroupNotFound) Resource group 'acme' could not be found.", false},
+		{[]string{"az", "keyvault", "delete", "--name", "v"}, "ERROR: (SubscriptionNotFound) The subscription 'x' could not be found.", false},
+		{[]string{"az", "keyvault", "purge", "--name", "v"}, "ERROR: (DeletedVaultNotFound) Deleted vault v not found", true},
+		{[]string{"gcloud", "secrets", "delete", "s"}, "ERROR: (gcloud.secrets.delete) NOT_FOUND: Secret [projects/p/secrets/s] not found or has no versions.", true},
+		{[]string{"gcloud", "secrets", "delete", "s"}, "ERROR: (gcloud.secrets.delete) NOT_FOUND: Project [p] not found.", false},
+		{[]string{"aws", "secretsmanager", "delete-secret", "--secret-id", "s"}, "An error occurred (ResourceNotFoundException) when calling the DeleteSecret operation", true},
+		{[]string{"kubectl", "--context", "k", "patch", "persistentvolume", "pv-1"}, `Error from server (NotFound): persistentvolumes "pv-1" not found`, true},
+		{[]string{"gcloud", "sql", "instances", "patch", "i", "--retain-backups-on-delete"}, "HTTPError 404: The Cloud SQL instance does not exist.", false},
+	} {
+		gone := alreadyGoneRE(tc.command)
+		if got := gone != nil && gone.MatchString(tc.said); got != tc.gone {
+			t.Errorf("%s, %q: gone %v, want %v", strings.Join(tc.command, " "), tc.said, got, tc.gone)
+		}
 	}
 }

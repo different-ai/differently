@@ -915,15 +915,21 @@ for it.
    differently remove notes
    ```
 
-   Report the snapshots it takes, each `data lost:` line, each `kept:` line
-   (volumes billed until deleted, the namespace, a Cloud SQL final backup
-   kept 30 days) and each `dns:` line. A line starting with `!` is a
-   refusal: deletion protection on a managed need, as `small` and
-   `production` set it. Lifting it is the person's decision: they set
-   `deletionProtection: false` under `stacks.notes.needs.ROLE`, then
-   `differently apply`, then the plan again. Keeping Cloud SQL's final
-   backup is the default; ask before planning with `--no-final-backup`,
-   which drops it.
+   Report the snapshots it takes, each `~` line (what it changes first,
+   such as a Cloud SQL instance set to keep its backups), each `data lost:`
+   line, each `kept:` line (volumes billed until deleted, the namespace, a
+   Cloud SQL final backup kept 30 days, an RDS final snapshot kept until
+   deleted) and each `dns:` line. On Azure no snapshot outlives the
+   server, so the plan says the database is lost: say so plainly before
+   any yes. A line starting with `!` is a refusal: deletion protection on
+   a managed need, as `small` and `production` set it. Lifting it is the
+   person's decision: they set `deletionProtection: false` under
+   `stacks.notes.needs.ROLE`, then `differently apply`, then the plan
+   again. Keeping Cloud SQL's final backup is the default; ask before
+   planning with `--no-final-backup`, which drops it. An error that says
+   the kubectl context does not point at the target's cluster means
+   another cluster answers to that name: run `differently cloud connect
+   --target TARGET`, then plan again.
 
 2. After a yes for that plan:
 
@@ -947,10 +953,15 @@ for it.
    ```
 
    It refuses while a stack is deployed there, and names it: go back to
-   step 1. It also refuses a cluster it cannot read: run `differently
-   cloud connect --target aws`, then plan again. Before the cluster it
-   deletes its volumes' disks and its load balancers, listed as data lost;
-   `--keep-state-bucket` keeps the state bucket. After a yes for the plan:
+   step 1. It also refuses a cluster it cannot read, or one whose kubectl
+   context points at another cluster: run `differently cloud connect
+   --target aws`, then plan again. On Google Cloud it refuses a file that
+   differs from the state, since turning off the cluster's deletion
+   protection would change more: report the lines it names; the person
+   decides whether to put the file back or run `differently cloud apply`.
+   Before the cluster it deletes its volumes' disks and its load
+   balancers, listed as data lost; `--keep-state-bucket` keeps the state
+   bucket. After a yes for the plan:
 
    ```bash
    differently cloud destroy aws --review VALUE
@@ -962,7 +973,7 @@ for it.
    stays, such as the kubectl context and, on Azure, the resource group.
 
 `-o json` prints each plan with `deletes`, `dataLost`, `kept`, `refused`
-and `review`. Neither command changes the setup file. Both are tested
+and `review`, and `changes` for `remove`, `notes` for `cloud destroy`. Neither command changes the setup file. Both are tested
 against fakes only. Details: [remove a stack](../stacks/deploy.md#remove-a-stack)
 and [destroy a target](infrastructure-file.md#destroy-a-target).
 

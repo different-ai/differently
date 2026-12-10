@@ -31,14 +31,18 @@ import (
 // nothing. With the value it plans again, and runs only a plan whose
 // review is the same:
 //
-//  1. a snapshot of each managed database whose recipe takes one;
+//  1. a snapshot of each managed database whose cloud keeps one past
+//     the database, and the changes that make it keep it (Cloud SQL's
+//     backups kept once the instance is deleted, its final backup off);
 //  2. the updater in the cluster, so it cannot deploy the stack again;
 //  3. the deployment, by the platform's own Remove (stack_platform.go),
 //     which keeps the volumes and logs;
-//  4. the stack's Secrets where the platform keeps them;
+//  4. the needs run as containers beside the stack;
 //  5. the managed needs and the stack identity, by an OpenTofu plan that
 //     destroys their state, shown resource by resource;
-//  6. the updater's identity.
+//  6. the stack's Secrets where the platform keeps them, once nothing
+//     that their keys open is left;
+//  7. the updater's identity.
 //
 // It never deletes a need the stack names with existing:, a volume, a
 // log or a DNS record, and refuses while the cloud protects a need
@@ -56,6 +60,9 @@ type removePlan struct {
 	Installed string `json:"installed,omitempty"`
 	// Snapshots are taken before anything is deleted, and kept.
 	Snapshots []string `json:"snapshots,omitempty"`
+	// Changes are made before anything is deleted, so that what is kept
+	// outlives what is deleted: a cloud set to keep a database's backups.
+	Changes []removeStep `json:"changes,omitempty"`
 	// Deletes are the steps, in the order they run.
 	Deletes []removeStep `json:"deletes"`
 	// DataLost is what no snapshot keeps.
@@ -79,10 +86,10 @@ type removePlan struct {
 	secrets   [][]string
 	// containers delete the needs run as containers beside the stack.
 	containers [][]string
-	// noFinalBackup turns off Cloud SQL's final backup first, with the
-	// commands in finalBackups.
+	// changes are the commands of Changes. noFinalBackup turns off Cloud
+	// SQL's final backup among them.
+	changes       [][]string
 	noFinalBackup bool
-	finalBackups  [][]string
 	needsPlan     needs.Plan
 	identity      *updaterIdentity
 }
@@ -106,16 +113,24 @@ deleted, what data is lost, what is kept and which DNS records still point
 at the stack, with a review value. It changes nothing.
 
 With --review VALUE it reads everything again, and runs only a plan whose
-review value is the same: it takes a snapshot of each managed need whose
-recipe takes one, removes the updater in the cluster, takes the deployment
-away (helm uninstall on a cluster; the services and jobs on a container
-service), deletes the stack's Secrets and the needs it runs as containers
-with their disks, then destroys the managed needs and the stack identity
-with OpenTofu or Terraform, exactly as shown.
+review value is the same: it takes a snapshot of each managed database
+whose cloud keeps one once the database is deleted (on Cloud SQL, after
+setting the instance to keep its backups), removes the updater in the
+cluster, takes the deployment away (helm uninstall on a cluster; the
+services and jobs on a container service), deletes the needs it runs as
+containers with their disks, destroys the managed needs and the stack
+identity with OpenTofu or Terraform, exactly as shown, and then deletes
+the stack's Secrets. Azure deletes a server's backups with the server, so
+there the plan says that the data is lost and takes no snapshot.
 
 Cloud SQL keeps the final backup it takes of an instance it deletes for as
 long as the profile says (30 days for small and production), billed until
-it expires; --no-final-backup turns it off first.
+it expires; --no-final-backup turns it off first. RDS keeps the final
+snapshot it takes until you delete it; the plan names it.
+
+On a target's cluster, the kubectl context must point at the cluster the
+cloud describes for that target: otherwise remove refuses, and
+differently cloud connect connects it.
 
 It never deletes a need the stack names with existing:, the volumes of the
 release (set to Retain), a log or a DNS record. While the cloud protects a
@@ -244,6 +259,13 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 		return nil, err
 	}
 	w.kube = w.at.Kube
+	if w.onCluster() && w.stack.Context == "" {
+		// The context's name says only the cluster and the target, which
+		// another setup in another account can share.
+		if err := checkTargetContext(ctx, m, w.stack.Target, w.kube); err != nil {
+			return nil, err
+		}
+	}
 	p := &removePlan{Stack: name, Target: w.stack.Target, Platform: string(pl.Name()), Where: w.at.Where, Deletes: []removeStep{}, w: w, noFinalBackup: noFinalBackup}
 
 	release, err := pl.Installed(ctx, w.at, w.chartName)
@@ -281,9 +303,6 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 		return nil, err
 	}
 	p.secrets = secrets
-	if len(secrets) > 0 {
-		p.Deletes = append(p.Deletes, removeStep{What: what, Commands: secrets})
-	}
 	p.DataLost = append(p.DataLost, lost...)
 	p.Kept = append(p.Kept, kept...)
 	containers, lost, err := removeContainerNeeds(ctx, w)
@@ -308,6 +327,15 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 
 	if err := planRemovalNeeds(ctx, p); err != nil {
 		return nil, err
+	}
+	// The Secrets go once the needs are destroyed: a database left by a
+	// destroy that failed still has the keys it was written with.
+	if len(secrets) > 0 {
+		at := len(p.Deletes)
+		if p.identity != nil {
+			at-- // the updater's identity, last
+		}
+		p.Deletes = slices.Insert(p.Deletes, at, removeStep{What: what, Commands: secrets})
 	}
 	for _, n := range w.dep.Needs {
 		if n.How == chart.Existing {
@@ -355,9 +383,14 @@ func planRemovalNeeds(ctx context.Context, p *removePlan) error {
 		}
 		p.Refused = append(p.Refused, why+". "+lift+".")
 	}
-	// Cloud SQL takes a final backup of an instance it deletes and keeps
-	// it: kept unless the person says otherwise, and said either way.
+	// The cloud's own copy of what it deletes: RDS keeps the final
+	// snapshot it takes until someone deletes it, and Cloud SQL the final
+	// backup it takes for its days, unless the person says otherwise. Both
+	// are billed, and said.
 	for _, c := range plan.Changes {
+		if c.FinalSnapshot != "" {
+			p.Kept = append(p.Kept, fmt.Sprintf("needs.%s: the final snapshot %s RDS takes of database %s as it is deleted, kept and billed until you delete it: aws rds delete-db-snapshot --db-snapshot-identifier %s --region %s", c.Role, c.FinalSnapshot, c.Name, c.FinalSnapshot, n.req.Target.Location))
+		}
 		if c.FinalBackupDays == 0 {
 			continue
 		}
@@ -366,8 +399,8 @@ func planRemovalNeeds(ctx context.Context, p *removePlan) error {
 			continue
 		}
 		command := []string{"gcloud", "sql", "instances", "patch", c.Name, "--no-final-backup", "--project=" + n.req.Target.Account, "--quiet"}
-		p.finalBackups = append(p.finalBackups, command)
-		p.Deletes = append(p.Deletes, removeStep{What: fmt.Sprintf("needs.%s: the final backup Cloud SQL would keep %d days of instance %s, turned off first", c.Role, c.FinalBackupDays, c.Name), Commands: [][]string{command}})
+		p.changes = append(p.changes, command)
+		p.Changes = append(p.Changes, removeStep{What: fmt.Sprintf("needs.%s: the final backup Cloud SQL would keep %d days of instance %s, turned off", c.Role, c.FinalBackupDays, c.Name), Commands: [][]string{command}})
 		p.DataLost = append(p.DataLost, fmt.Sprintf("needs.%s: no final backup of instance %s is kept (--no-final-backup)", c.Role, c.Name))
 	}
 	if len(plan.Changes) > 0 {
@@ -387,13 +420,24 @@ func planRemovalNeeds(ctx context.Context, p *removePlan) error {
 		if r.Provider != needs.ProviderManaged || !deleted[r.Role] {
 			continue
 		}
-		if err := n.engine.CanSnapshot(n.req, r.Role); err == nil {
-			p.snapshots = append(p.snapshots, r.Role)
-			p.Snapshots = append(p.Snapshots, fmt.Sprintf("needs.%s: %s, before anything is deleted. %s", r.Role, r.Product, needs.RestoreHelp(r.Type, n.req.Target.Cloud)))
-			p.DataLost = append(p.DataLost, fmt.Sprintf("needs.%s: what is written to it after the snapshot", r.Role))
-		} else {
+		if err := n.engine.CanSnapshot(n.req, r.Role); err != nil {
 			p.DataLost = append(p.DataLost, fmt.Sprintf("needs.%s: everything in the %s (%s): no snapshot is taken of it", r.Role, r.Type, r.Product))
+			continue
 		}
+		// A snapshot is taken only where it outlives the database: one the
+		// cloud deletes with it would keep nothing.
+		keep, restore, err := n.engine.KeepSnapshot(n.req, r.Role)
+		if err != nil {
+			p.DataLost = append(p.DataLost, fmt.Sprintf("needs.%s: everything in the %s (%s), which deletes a server's backups with it, so no snapshot would outlive it and none is taken: dump the data first if it is wanted", r.Role, r.Type, r.Product))
+			continue
+		}
+		p.snapshots = append(p.snapshots, r.Role)
+		p.Snapshots = append(p.Snapshots, fmt.Sprintf("needs.%s: %s, taken before anything is deleted, kept until you delete it and billed while kept. %s", r.Role, r.Product, restore))
+		if len(keep) > 0 {
+			p.changes = append(p.changes, keep...)
+			p.Changes = append(p.Changes, removeStep{What: fmt.Sprintf("needs.%s: the %s set to keep its backups once it is deleted, so the snapshot outlives it; its automated backups are kept too, each until its own days end, billed while kept", r.Role, r.Product), Commands: keep})
+		}
+		p.DataLost = append(p.DataLost, fmt.Sprintf("needs.%s: what is written to it after the snapshot", r.Role))
 	}
 	for _, line := range plan.Irreversible {
 		if !slices.Contains(p.DataLost, line) {
@@ -417,6 +461,40 @@ func planRemovalNeeds(ctx context.Context, p *removePlan) error {
 		}
 	}
 	return nil
+}
+
+// checkTargetContext makes sure a kubectl context points at the cluster
+// the cloud describes for the target, as cloud connect and the wizard
+// check before they trust one. EKS and AKS contexts are named after the
+// cluster and the target alone, so two setups in two accounts can share
+// one: without the check, a removal planned for one would delete on the
+// other.
+func checkTargetContext(ctx context.Context, m *manifest.Manifest, target, kube string) error {
+	f, err := infraFromManifest(m)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(f.Targets, func(t infraTarget) bool { return t.Name == target })
+	if i < 0 {
+		return fmt.Errorf("the setup file has no target %s to check kubectl context %s against", target, kube)
+	}
+	t := f.Targets[i]
+	host, problem := infraTargetHost(ctx, t)
+	if problem == "" {
+		var observed infraObserved
+		var missing bool
+		observed, missing, problem = readInfraCluster(ctx, host, f.Cluster.Name, t)
+		switch {
+		case problem != "":
+		case missing:
+			return fmt.Errorf("target %s has no cluster %s in %s, so kubectl context %s points at another cluster: nothing on it is removed", target, f.Cluster.Name, t.Account, kube)
+		case !infraContextMatches(ctx, kube, observed.Endpoints):
+			return fmt.Errorf("kubectl context %s does not point at cluster %s of target %s in %s, as the cloud describes it: nothing on it is removed. differently cloud connect --target %s connects it; then run this again", kube, f.Cluster.Name, target, t.Account, target)
+		default:
+			return nil
+		}
+	}
+	return fmt.Errorf("could not check that kubectl context %s points at cluster %s of target %s: %s", kube, f.Cluster.Name, target, problem)
 }
 
 // removeDeploymentWords say what the platform's Remove takes away.
@@ -612,7 +690,16 @@ func removeKeptVolumes(ctx context.Context, w *stackWork, installed bool) ([]str
 func removeReview(p *removePlan) string {
 	shown := *p
 	shown.Review, shown.SetupFile = "", ""
-	b, _ := json.Marshal(shown)
+	// The resources the tool deletes, by address: the lines shown name
+	// a resource by its type and name, which two can share.
+	var identity string
+	if p.identity != nil {
+		identity = needsChangeList(p.identity.plan.Changes)
+	}
+	b, _ := json.Marshal(struct {
+		Plan            removePlan
+		Needs, Identity string
+	}{shown, needsChangeList(p.needsPlan.Changes), identity})
 	return fmt.Sprintf("%x", sha256.Sum256(b))[:16]
 }
 
@@ -638,6 +725,14 @@ func runRemoval(ctx context.Context, p *removePlan, say func(string, ...any)) ([
 		say("Snapshot %s is complete", name)
 		taken = append(taken, fmt.Sprintf("needs.%s: %s", role, name))
 	}
+	if len(p.changes) > 0 {
+		say("Setting what the cloud keeps of the databases before they are deleted")
+		for _, command := range p.changes {
+			if err := runRemoveCommand(ctx, command); err != nil {
+				return stop(err)
+			}
+		}
+	}
 	if p.updater {
 		say("Removing the updater of %s", p.Stack)
 		if err := removeUpdater(ctx, w.kube, w.dep.Namespace, p.Stack); err != nil {
@@ -652,15 +747,6 @@ func runRemoval(ctx context.Context, p *removePlan, say func(string, ...any)) ([
 		}
 		done = append(done, "the deployment")
 	}
-	if len(p.secrets) > 0 {
-		say("Deleting the stack's Secrets")
-		for _, command := range p.secrets {
-			if err := runRemoveCommand(ctx, command); err != nil {
-				return stop(err)
-			}
-		}
-		done = append(done, "the Secrets")
-	}
 	if len(p.containers) > 0 {
 		say("Deleting the needs that run as containers beside %s", p.Stack)
 		for _, command := range p.containers {
@@ -672,22 +758,16 @@ func runRemoval(ctx context.Context, p *removePlan, say func(string, ...any)) ([
 	}
 	if len(p.needsPlan.Changes) > 0 {
 		plan := p.needsPlan
-		if len(p.finalBackups) > 0 {
-			say("Turning off the final backup of what Cloud SQL deletes")
-			for _, command := range p.finalBackups {
-				if err := runRemoveCommand(ctx, command); err != nil {
-					return stop(err)
-				}
-			}
-			done = append(done, "the final backup turned off")
-			// The state reads the instance again, so the tool deletes it
-			// as it now is; what is deleted must be what was reviewed.
+		if len(p.changes) > 0 {
+			// The state reads the instances again as the changes left
+			// them, so the tool deletes them as they now are; what is
+			// deleted must be what was reviewed.
 			again, err := w.needs.engine.Plan(ctx, w.needs.req, needs.PlanOptions{Destroy: true})
 			if err != nil {
 				return stop(fmt.Errorf("needs: %w", err))
 			}
 			if needsChangeList(again.Changes) != needsChangeList(plan.Changes) {
-				return stop(fmt.Errorf("needs: the destroy planned once the final backup was off is not the one reviewed (%s, not %s)", needsChangeList(again.Changes), needsChangeList(plan.Changes)))
+				return stop(fmt.Errorf("needs: the destroy planned once the databases were set to keep their backups is not the one reviewed (%s, not %s)", needsChangeList(again.Changes), needsChangeList(plan.Changes)))
 			}
 			plan = again
 		}
@@ -701,6 +781,15 @@ func runRemoval(ctx context.Context, p *removePlan, say func(string, ...any)) ([
 				return stop(err)
 			}
 		}
+	}
+	if len(p.secrets) > 0 {
+		say("Deleting the stack's Secrets")
+		for _, command := range p.secrets {
+			if err := runRemoveCommand(ctx, command); err != nil {
+				return stop(err)
+			}
+		}
+		done = append(done, "the Secrets")
 	}
 	if p.identity != nil {
 		say("Removing the updater's identity")
@@ -721,20 +810,27 @@ func needsChangeList(changes []needs.Change) string {
 	return strings.Join(out, ", ")
 }
 
-// tofuWithRE finds the resources a tool's error is about, as it names them
-// ("with google_sql_user.database,").
+// tofuWithRE finds the resource one of a tool's errors is about, as it
+// names it ("with google_sql_user.database,").
 var tofuWithRE = regexp.MustCompile(`with ([A-Za-z0-9_.\[\]"-]+),`)
+
+// goneRE is what a cloud says of a thing that is not there: an HTTP 404,
+// or its own not-found code.
+var goneRE = regexp.MustCompile(`\b404\b|\bnotFound\b|\bNOT_FOUND\b|\bResourceNotFound\b|\bDBInstanceNotFound(Fault)?\b|(?i:\bnot found\b)|does not exist`)
 
 // alreadyGoneHint is how to go on when the cloud says something the state
 // holds is gone, as a user and a database are once their instance was
-// deleted by a run that stopped half way: forget them in the state.
+// deleted by a run that stopped half way: forget them in the state. Each
+// of the tool's errors is read on its own, so a resource that failed for
+// another reason (a 403, a quota) is never one to forget: forgetting it
+// would leave it running, and billed, with nothing that knows of it.
 func alreadyGoneHint(err error, plan needs.Plan) string {
-	text := err.Error()
-	if !strings.Contains(text, "404") && !strings.Contains(strings.ToLower(text), "not found") {
-		return ""
-	}
 	var addresses []string
-	for _, m := range tofuWithRE.FindAllStringSubmatch(text, -1) {
+	for _, block := range strings.Split(err.Error(), "Error: ")[1:] {
+		m := tofuWithRE.FindStringSubmatch(block)
+		if m == nil || !goneRE.MatchString(block) {
+			continue
+		}
 		if a := "'" + m[1] + "'"; !slices.Contains(addresses, a) {
 			addresses = append(addresses, a)
 		}
@@ -745,20 +841,43 @@ func alreadyGoneHint(err error, plan needs.Plan) string {
 	return fmt.Sprintf(". If what the cloud says is gone is gone, forget it in the state, then run differently remove again: `%s -chdir=%s state rm %s`", plan.Tool.Name, plan.Dir, strings.Join(addresses, " "))
 }
 
-// runRemoveCommand runs one command of the plan. A thing that is already
-// gone is not an error: remove may run again after a step failed.
+// runRemoveCommand runs one command of the plan. The thing a command
+// deletes being gone already is not an error, as its own tool says it:
+// remove may run again after a step failed. Anything else not found, such
+// as the resource group or the subscription, is.
 func runRemoveCommand(ctx context.Context, command []string) error {
 	_, err := installExec(ctx, strings.Join(command, " "), nil, command[0], command[1:]...)
 	if err == nil {
 		return nil
 	}
-	text := strings.ToLower(err.Error())
-	for _, gone := range []string{"resourcenotfoundexception", "not_found", "notfound", "was not found", "not found", "deletedvaultnotfound", "vaultnotfound"} {
-		if strings.Contains(text, gone) {
-			return nil
-		}
+	if gone := alreadyGoneRE(command); gone != nil && gone.MatchString(err.Error()) {
+		return nil
 	}
 	return err
+}
+
+// alreadyGoneRE is what a command's tool says when the thing the command
+// deletes or waits on is already gone; nil for a command whose every
+// failure is one.
+func alreadyGoneRE(command []string) *regexp.Regexp {
+	is := func(words ...string) bool {
+		return len(command) > len(words) && slices.Equal(command[1:1+len(words)], words)
+	}
+	switch {
+	case command[0] == "kubectl":
+		// Deletes carry --ignore-not-found; a volume already deleted is
+		// what a patch or a wait on it was for.
+		return regexp.MustCompile(`Error from server \(NotFound\)|no matching resources found`)
+	case command[0] == "aws" && is("secretsmanager", "delete-secret"):
+		return regexp.MustCompile(`\(ResourceNotFoundException\)`)
+	case command[0] == "gcloud" && is("secrets", "delete"):
+		return regexp.MustCompile(`NOT_FOUND: Secret \[`)
+	case command[0] == "az" && is("keyvault", "delete"):
+		return regexp.MustCompile(`\((ResourceNotFound|VaultNotFound)\)`)
+	case command[0] == "az" && is("keyvault", "purge"):
+		return regexp.MustCompile(`\(DeletedVaultNotFound\)`)
+	}
+	return nil
 }
 
 // printRemovePlan prints a removal: where, what is snapshotted, deleted,
@@ -771,6 +890,12 @@ func printRemovePlan(w io.Writer, p *removePlan) {
 	fmt.Fprintf(w, "remove stack/%s: %s on %s (%s)\n", p.Stack, installed, platform.Name(p.Platform).Title(), p.Where)
 	for _, s := range p.Snapshots {
 		fmt.Fprintf(w, "  snapshot: %s\n", s)
+	}
+	for _, c := range p.Changes {
+		fmt.Fprintf(w, "  ~ %s\n", c.What)
+		for _, command := range c.Commands {
+			fmt.Fprintf(w, "      %s\n", strings.Join(command, " "))
+		}
 	}
 	for _, d := range p.Deletes {
 		fmt.Fprintf(w, "  - %s\n", d.What)

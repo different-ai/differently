@@ -52,8 +52,11 @@ type fakeCloud struct {
 	// it off.
 	finalBackup, finalBackupOff bool
 	// goneOnDestroy makes the destroy of the needs fail as Cloud SQL does
-	// for a user and a database whose instance is already gone.
-	goneOnDestroy bool
+	// for a user and a database whose instance is already gone, and
+	// deniedOnDestroy makes the instance itself fail with a 403 besides.
+	goneOnDestroy, deniedOnDestroy bool
+	// retained is set once gcloud set the instance to keep its backups.
+	retained bool
 }
 
 func (c *fakeCloud) cloudName() string {
@@ -139,6 +142,18 @@ func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 	// What `aws` says about the cluster's network.
 	f.cloud = func(command string) (string, error) {
 		switch {
+		// The target's cluster as the cloud describes it: its endpoint is
+		// the server of kubectl's context differently-prod.
+		case strings.HasPrefix(command, "aws sts get-caller-identity "):
+			return `{"Account":"123456789012"}`, nil
+		case strings.Contains(command, "eks describe-cluster") && !strings.Contains(command, "--query"):
+			return `{"cluster":{"arn":"arn:aws:eks:eu-west-1:123456789012:cluster/differently","status":"ACTIVE","endpoint":"https://differently-prod.cluster.test"}}`, nil
+		case strings.Contains(command, "eks list-nodegroups"):
+			return `{"nodegroups":[]}`, nil
+		case command == "gcloud config get-value account":
+			return "ops@acme.example\n", nil
+		case strings.HasPrefix(command, "gcloud container clusters describe differently "):
+			return `{"status":"RUNNING","location":"europe-west1","endpoint":"gke_acme-prod-1234_europe-west1_differently.cluster.test","currentNodeCount":2}`, nil
 		case strings.Contains(command, "eks describe-cluster"):
 			return `{"vpcId":"vpc-0abc","clusterSecurityGroupId":"sg-0cluster","subnetIds":["subnet-0aaa","subnet-0bbb","subnet-0pub"]}`, nil
 		case strings.Contains(command, "ec2 describe-subnets"):
@@ -150,6 +165,9 @@ func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 			return `["sg-0nodes","sg-0cluster","sg-0nodes"]`, nil
 		case strings.HasPrefix(command, "gcloud sql instances patch acme-notes-sql --no-final-backup "):
 			c.finalBackupOff = true
+			return "", nil
+		case strings.HasPrefix(command, "gcloud sql instances patch acme-prod-notes-database --retain-backups-on-delete "):
+			c.retained = true
 			return "", nil
 		}
 		return "", fmt.Errorf("the fake cloud does not answer %q", command)
@@ -282,13 +300,17 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		switch {
 		case c.destroying && !c.applied:
 			return []byte(`{"resource_changes":[]}`), nil, nil
+		case c.destroying && c.cloudName() == "gcp":
+			return []byte(`{"resource_changes":[
+				{"address":"google_sql_database_instance.database","mode":"managed","type":"google_sql_database_instance","name":"database","change":{"actions":["delete"],"before":{"name":"acme-prod-notes-database"}}},
+				{"address":"google_sql_user.database","mode":"managed","type":"google_sql_user","name":"database","change":{"actions":["delete"],"before":{"name":"notes"}}}]}`), nil, nil
 		case c.destroying:
 			sql := ""
 			if c.finalBackup {
 				sql = fmt.Sprintf(`,{"address":"module.database.google_sql_database_instance.this","mode":"managed","type":"google_sql_database_instance","name":"this","change":{"actions":["delete"],"before":{"name":"acme-notes-sql","settings":[{"final_backup_config":[{"enabled":%v,"retention_days":30}]}]}}}`, !c.finalBackupOff)
 			}
 			return []byte(fmt.Sprintf(`{"resource_changes":[
-				{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["delete"],"before":{"identifier":"acme-notes-database","deletion_protection":%v}}},
+				{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["delete"],"before":{"identifier":"acme-notes-database","deletion_protection":%v,"skip_final_snapshot":false,"final_snapshot_identifier":"final-acme-notes-database-1a2b3c4d"}}},
 				{"address":"aws_security_group.database","mode":"managed","type":"aws_security_group","name":"database","change":{"actions":["delete"],"before":{"name":"acme-notes-database"}}}%s]}`, c.protected, sql)), nil, nil
 		case c.replace:
 			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
@@ -316,6 +338,9 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 	case has("tofu apply"):
 		if !c.bucket {
 			return nil, []byte("no state bucket"), errors.New("exit status 1")
+		}
+		if c.destroying && c.deniedOnDestroy {
+			return nil, []byte("Error: Error when reading or editing SQL User \"notes\" in instance \"acme-notes-sql\": googleapi: Error 404: The Cloud SQL instance does not exist., instanceDoesNotExist\n\n  with google_sql_user.database,\n  on main.tf line 80, in resource \"google_sql_user\" \"database\":\n\nError: Error, failed to delete instance acme-notes-sql: googleapi: Error 403: The client is not authorized to make this request., notAuthorized\n\n  with module.database.google_sql_database_instance.this,\n  on .terraform/modules/database/main.tf line 30:\n"), errors.New("exit status 1")
 		}
 		if c.destroying && c.goneOnDestroy {
 			return nil, []byte("Error: Error when reading or editing SQL User \"notes\" in instance \"acme-notes-sql\": googleapi: Error 404: The Cloud SQL instance does not exist., instanceDoesNotExist\n\n  with google_sql_user.database,\n  on main.tf line 80, in resource \"google_sql_user\" \"database\":\n\nError: Error when reading or editing Database: googleapi: Error 404: Not Found\n\n  with module.database.google_sql_database.default[0],\n  on .terraform/modules/database/main.tf line 12:\n"), errors.New("exit status 1")

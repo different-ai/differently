@@ -49,7 +49,9 @@ type fakeCluster struct {
 	// ingressClasses are the IngressClasses the cluster has.
 	ingressClasses []string
 	// manifest is what helm get manifest prints.
-	manifest       string
+	manifest string
+	// servers points a kubectl context at a cluster other than its own.
+	servers        map[string]string
 	noStorageClass bool
 	// cloud answers the cloud CLIs that toolRun is asked for; nil answers none.
 	cloud func(command string) (string, error)
@@ -111,6 +113,13 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return strings.Join(out, "\n"), nil
 	case command == "kubectl config get-contexts -o name":
 		return strings.Join(f.contexts, "\n"), nil
+	case strings.HasPrefix(command, "kubectl config view --context ") && strings.Contains(command, " --minify "):
+		// Each context's server is <context>.cluster.test, unless servers
+		// points it at another cluster.
+		if server, ok := f.servers[args[3]]; ok {
+			return "https://" + server, nil
+		}
+		return "https://" + args[3] + ".cluster.test", nil
 	case name == "helm" && args[0] == "list":
 		if slices.Contains(args, "--all") {
 			// Helm 4 dropped the flag; the states are named instead.

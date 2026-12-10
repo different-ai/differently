@@ -113,8 +113,11 @@ func init() {
 				{"aws", "rds", "wait", "db-snapshot-available", "--db-snapshot-identifier", name, "--region", c.req.Target.Location},
 			}
 		},
-		restore:    "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network. Check the data, then point the stack at it with `existing:`.",
-		protection: "RDS deletion protection",
+		restore: "A snapshot restores into a new database, never this one: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible`, with the subnet group, security group and parameter group of this database: without them the copy lands in the default network. Check the data, then point the stack at it with `existing:`.",
+		// RDS keeps a manual snapshot after the database is deleted.
+		snapshotOutlives: true,
+		restoreRemoved:   rdsRestoreRemoved(false),
+		protection:       "RDS deletion protection",
 	})
 }
 

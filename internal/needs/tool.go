@@ -129,6 +129,9 @@ type Change struct {
 	// FinalBackupDays is how long Cloud SQL keeps the backup it takes of
 	// an instance this change deletes; 0 when it takes none.
 	FinalBackupDays int
+	// FinalSnapshot is the snapshot RDS takes of a database this change
+	// deletes, and keeps until someone deletes it; "" when it takes none.
+	FinalSnapshot string
 }
 
 // Plan is what applying would do.
@@ -758,6 +761,33 @@ func (e *Engine) snapshotCommands(req Request, role, stamp string) (string, [][]
 		return name, commands, nil
 	}
 	return "", nil, refuse("", "Stack %s has no need named %s.", req.Stack, role)
+}
+
+// KeepSnapshot says how a snapshot Snapshot takes of a need outlives the
+// need's deletion: the commands that make the cloud keep it, to run before
+// the need is deleted (none when the cloud keeps it anyway), and how to
+// restore it once the need is gone. An error says why none can: the cloud
+// deletes the need's backups with it. It runs nothing.
+func (e *Engine) KeepSnapshot(req Request, role string) (keep [][]string, restore string, err error) {
+	res, err := e.Resolve(req)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, n := range res.Needs {
+		if n.Role != role || n.Provider != ProviderManaged {
+			continue
+		}
+		r := findRecipe(n.Type, req.Target.Cloud)
+		c := renderContext{req: req, role: role, need: n, name: r.nameOf(req, role), recipe: r, version: n.Version}
+		switch {
+		case r.snapshotOutlives && r.restoreRemoved != nil:
+			return nil, r.restoreRemoved(c), nil
+		case r.keepSnapshots != nil && r.restoreRemoved != nil:
+			return r.keepSnapshots(c), r.restoreRemoved(c), nil
+		}
+		return nil, "", refuse("", "The %s of stack %s keeps no snapshot once it is deleted: %s deletes its backups with it.", role, req.Stack, r.product)
+	}
+	return nil, "", refuse("", "Stack %s has no managed need named %s.", req.Stack, role)
 }
 
 // RestoreHelp is what a person is told when data must go back: the recipe's

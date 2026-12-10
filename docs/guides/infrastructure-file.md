@@ -739,15 +739,26 @@ differently cloud destroy aws --review VALUE
 Without `--review` it reads every state in the target's state bucket and
 prints what it would destroy, with a review value. It changes nothing.
 With the value it reads everything again and runs only a plan with the same
-value. `-o json` prints the same plan. In order, it destroys:
+value. The value covers each resource every state's plan destroys by its
+address, though the plan counts some of them; what the tools said while
+the plan was read, such as why a cluster could not be, is printed on
+`note:` lines, which it does not cover. `-o json` prints the same plan. In
+order, it:
 
-1. what `differently remove` kept of a stack on ECS (its volume, its
+1. on Google Cloud, turns off Terraform's deletion protection on the GKE
+   cluster in the state, before anything is destroyed. It is a change to
+   the state alone, applied from the target's configuration: when the file
+   and the state differ, that would change more, and the plan is refused
+   when it is printed. Put the target back as it was applied, or run
+   `differently cloud apply`, then destroy again. The destroy that follows
+   must be the one reviewed, or it stops;
+2. destroys what `differently remove` kept of a stack on ECS (its volume, its
    logs, its security group and certificates, and its backup vault after
    every recovery point in it, which AWS refuses to delete the vault
    with), and what the target's stacks shared once none is left (the
    health job, the Container Apps environment), each from its own state
    with a configuration that declares only the provider;
-2. on the cluster, what makes things on the cloud that no state holds and
+3. deletes, on the cluster, what makes things on the cloud that no state holds and
    that a cluster deleted under them leaves behind, still billed: it sets
    every volume to reclaim policy `Delete`, deletes the namespaces that
    hold the claims of volumes or LoadBalancer Services (the ingress
@@ -755,15 +766,21 @@ value. `-o json` prints the same plan. In order, it destroys:
    waits until each volume is gone. The cloud then deletes the disks and
    the load balancers with their forwarding rules itself. The plan lists
    each volume as data lost; a volume bound to no claim is never released,
-   so the plan names it on a `kept:` line instead;
-3. on Google Cloud, Terraform's deletion protection on the GKE cluster,
-   turned off in the state first: the destroy that follows must be the one
-   reviewed, or it stops;
-4. the cluster, the network and everything else in the target's state,
+   so the plan names it on a `kept:` line instead. Before it plans this,
+   it checks that the target's kubectl context points at the cluster the
+   cloud describes, its server being the cluster's endpoint: EKS and AKS
+   contexts carry only the cluster's and the target's names, which another
+   setup in another account can share, so a context that points elsewhere
+   is refused and nothing on that cluster is read or deleted;
+4. destroys the cluster, the network and everything else in the target's state,
    with the installed OpenTofu or Terraform;
-5. the state bucket with every version of every state in it, or on Azure
+5. deletes the state bucket with every version of every state in it, or on Azure
    the state's storage account. `--keep-state-bucket` keeps it, with its
    emptied states, and the plan says so on a `kept:` line.
+
+When a step fails it stops before the cluster is destroyed, and the next
+`differently cloud destroy` plans only what is left, with its own review
+value.
 
 When the tool cannot save a state half way, as when a sign-in expires, the
 error says what to run before anything else, filled in: `tofu -chdir=DIR
@@ -775,9 +792,10 @@ a stack of the setup file whose platform has it, a stack's needs state that
 still holds resources, or a stack's state that still runs a service, a job,
 an app or a load balancer. It names the stack and says to run `differently
 remove` first. It also refuses a state in the bucket that it does not know,
-and a cluster it cannot read through the target's kubectl context, since
-what that cluster made would outlive it: connect kubectl with `differently
-cloud connect`, or, for a cluster that cannot be reached at all, pass
+and a cluster it cannot read through the target's kubectl context, or
+whose context points at another cluster, since what that cluster made
+would outlive it: connect kubectl with `differently cloud connect`, or,
+for a cluster that cannot be reached at all, pass
 `--skip-cluster-cleanup`, and the plan says what may be left.
 The plan lists as data lost what `remove` kept on ECS. It keeps the
 existing network a target names, the Azure resource group, a cluster the

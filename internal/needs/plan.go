@@ -88,6 +88,9 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 		if action == ActionDestroy && rc.Type == "google_sql_database_instance" {
 			c.FinalBackupDays = finalBackupDays(rc.Change.Before)
 		}
+		if action == ActionDestroy && rc.Type == "aws_db_instance" && rc.Change.Before["skip_final_snapshot"] == false {
+			c.FinalSnapshot, _ = rc.Change.Before["final_snapshot_identifier"].(string)
+		}
 		if action == ActionDestroy {
 			if why := protectedBy(rc.Type, rc.Change.Before); why != "" {
 				what := c.Type

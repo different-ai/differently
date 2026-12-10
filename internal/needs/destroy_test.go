@@ -95,3 +95,48 @@ func TestCanSnapshot(t *testing.T) {
 		t.Error("an existing database was said to have a snapshot")
 	}
 }
+
+// A snapshot outlives the database only where its cloud keeps it: RDS
+// keeps one as it is, Cloud SQL once the instance is set to keep its
+// backups, and Azure deletes a server's backups with the server.
+func TestKeepSnapshot(t *testing.T) {
+	e := &Engine{}
+	keep, restore, err := e.KeepSnapshot(request(), "database")
+	if err != nil || len(keep) != 0 || !strings.Contains(restore, "RDS keeps it after the database is deleted") || !strings.Contains(restore, "--region") {
+		t.Errorf("RDS: %v %q, %v", keep, restore, err)
+	}
+	keep, restore, err = e.KeepSnapshot(gcpRequest(), "database")
+	if err != nil || len(keep) != 1 || strings.Join(keep[0], " ") != "gcloud sql instances patch acme-gcp-prod-openwork-database --retain-backups-on-delete --project acme-prod-1234 --quiet" {
+		t.Errorf("Cloud SQL: %v, %v", keep, err)
+	}
+	if !strings.Contains(restore, "gcloud sql backups list --project acme-prod-1234 --filter=instance:acme-gcp-prod-openwork-database") || strings.Contains(restore, "--backup-instance") {
+		t.Errorf("the restore of a deleted Cloud SQL instance: %q", restore)
+	}
+	if _, _, err := e.KeepSnapshot(azureRequest(), "database"); err == nil || !strings.Contains(err.Error(), "deletes its backups with it") {
+		t.Errorf("Azure keeps no snapshot past the server: %v", err)
+	}
+	req := request()
+	req.Needs["database"] = Need{Type: "mysql", Existing: "env:DATABASE_URL"}
+	if _, _, err := e.KeepSnapshot(req, "database"); err == nil {
+		t.Error("an existing database was said to keep a snapshot")
+	}
+}
+
+// A destroy plan names the final snapshot RDS keeps of a database, which
+// is billed until someone deletes it.
+func TestADestroyPlanNamesRDSsFinalSnapshot(t *testing.T) {
+	raw := strings.Replace(planDestroy, `"deletion_protection": %s}`, `"deletion_protection": false, "skip_final_snapshot": false, "final_snapshot_identifier": "final-acme-prod-openwork-database-1a2b"}`, 1)
+	res, err := (&Engine{}).Resolve(request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := parsePlan([]byte(raw), request(), res)
+	if err != nil || plan.Changes[0].FinalSnapshot != "final-acme-prod-openwork-database-1a2b" || plan.Changes[1].FinalSnapshot != "" {
+		t.Fatalf("%+v, %v", plan.Changes, err)
+	}
+	// The evaluation profile skips it.
+	raw = strings.Replace(planDestroy, `"deletion_protection": %s}`, `"deletion_protection": false, "skip_final_snapshot": true, "final_snapshot_identifier": null}`, 1)
+	if plan, err = parsePlan([]byte(raw), request(), res); err != nil || plan.Changes[0].FinalSnapshot != "" {
+		t.Fatalf("%+v, %v", plan.Changes, err)
+	}
+}
