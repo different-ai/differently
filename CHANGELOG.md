@@ -18,9 +18,26 @@ All notable changes are recorded here. The format follows
   and a version that does not follow the current one. `make
   release-versions`, and a CI job on every pull request, fail when those
   files name different releases.
+### Changed
+
+- The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
+  replace levels use the description the chart now carries. The full
+  example keeps this folder's copy, the same with Workbot's Ingress added.
+  Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
+  2026-12-10 on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
+  on Cloud SQL and Memorystore with verified TLS.
 
 ### Fixed
 
+- **`diff` after a rollback asks for no second apply.** `helm
+  rollback`, which an update that does not stay healthy runs, describes the
+  revision it makes as "Rollback to N" and records no chart source. `diff`
+  read the source from that description and showed "chart source:
+  (previous source unrecorded) → …" with one change to apply, even when
+  nothing differed. It now follows the rollback to the revision it went
+  back to and takes that revision's source.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
