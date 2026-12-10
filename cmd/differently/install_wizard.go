@@ -772,6 +772,12 @@ var runInstallCommand = func(ctx context.Context, input []byte, binary string, a
 func installExec(ctx context.Context, step string, input []byte, executable string, args ...string) ([]byte, error) {
 	data, err := runInstallCommand(ctx, input, executable, args...)
 	if err != nil {
+		// The cluster refusing a request is said in full, even when the
+		// input holds a Secret: such a line names the user, the verb and
+		// the object, never what the object holds.
+		if why := rbacRefusals(string(data)); why != "" {
+			return nil, fmt.Errorf("%s: %s", step, why)
+		}
 		if bytes.Contains(input, []byte(`"kind":"Secret"`)) || len(bytes.TrimSpace(data)) == 0 {
 			return nil, fmt.Errorf("%s: %w", step, err)
 		}

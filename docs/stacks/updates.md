@@ -231,7 +231,7 @@ installs, in the stack's namespace:
 |---|---|---|
 | ServiceAccount | `<stack>-updater` | Annotations from `updates.cluster.serviceAccount`. For a stack with managed needs, the [updater identity](#a-stack-with-managed-needs)'s: on Google Cloud its Google service account, on Azure its client and tenant IDs. Those win over the entry's. |
 | Role and RoleBinding | `<stack>-updater` | Everything in the stack's namespace, which is what Helm needs to upgrade a release there. Nothing outside it. |
-| ClusterRole and binding | `differently-updater-<namespace>-<stack>` | Read and patch that one namespace, and read ingress classes and storage classes. |
+| ClusterRole and binding | `differently-updater-<namespace>-<stack>` | Read that one namespace, ingress classes and storage classes. |
 | ConfigMap | `<stack>-updater` | A setup file holding this one stack, with its credential references pointing at the Secret below. For a stack with managed needs, `needs.json` beside it: where the needs are, the cluster's network, and the fingerprint of the files `apply` applied. |
 | Secret | `<stack>-updater` | The credentials that stack's entry references, such as the registry sign-in. |
 | CronJob | `<stack>-updater` | Runs `differently update --due` in the window, one at a time, with no retries, from the [updater's image by digest](#pin-exactly-what-runs). |

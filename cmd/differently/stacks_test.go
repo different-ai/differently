@@ -68,6 +68,14 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// namespaces are there before anything is applied; a Namespace
+	// applied is there after.
+	namespaces []string
+	// rbac stands for a kubectl context whose role covers only the
+	// stack's namespace: it refuses creating a Namespace, reading ingress
+	// classes and storage classes, and granting roles, as the API
+	// server's RBAC says so.
+	rbac string
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
@@ -82,10 +90,21 @@ func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
 	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
-		return nil, f.change(input, name, args)
+		err := f.change(input, name, args)
+		// A command that printed why it failed, as kubectl does.
+		var printed *fakeExitError
+		if errors.As(err, &printed) {
+			return []byte(printed.out), errors.New("exit status 1")
+		}
+		return nil, err
 	}
 	return f
 }
+
+// fakeExitError is a command that failed and printed out.
+type fakeExitError struct{ out string }
+
+func (e *fakeExitError) Error() string { return "exit status 1" }
 
 func (f *fakeCluster) read(name string, args []string) (string, error) {
 	f.mu.Lock()
@@ -122,6 +141,9 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	case name == "helm" && args[0] == "get" && args[1] == "manifest":
 		return f.manifest, nil
 	case name == "kubectl" && strings.Contains(command, " get ingressclass "):
+		if f.rbac != "" {
+			return "", fmt.Errorf(`Error from server (Forbidden): ingressclasses.networking.k8s.io %q is forbidden: User %q cannot get resource "ingressclasses" in API group "networking.k8s.io" at the cluster scope`, args[4], f.rbac)
+		}
 		if slices.Contains(f.ingressClasses, args[4]) {
 			return "ingressclass.networking.k8s.io/" + args[4], nil
 		}
@@ -137,6 +159,9 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		return `{"items":[{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}]}`, nil
 	case name == "kubectl" && strings.Contains(command, " get storageclass "):
+		if f.rbac != "" {
+			return "", fmt.Errorf(`Error from server (Forbidden): storageclasses.storage.k8s.io is forbidden: User %q cannot list resource "storageclasses" in API group "storage.k8s.io" at the cluster scope`, f.rbac)
+		}
 		if f.noStorageClass {
 			return `{"items":[{"metadata":{"name":"slow"}}]}`, nil
 		}
@@ -183,6 +208,12 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 			}
 		}
 		return strings.Join(out, "\n"), nil
+	case name == "kubectl" && strings.Contains(command, " get namespace ") && strings.HasSuffix(command, " --ignore-not-found -o name"):
+		ns := args[len(args)-4]
+		if slices.Contains(f.namespaces, ns) || slices.Contains(f.applied, "Namespace /"+ns) {
+			return "namespace/" + ns, nil
+		}
+		return "", nil
 	case name == "kubectl" && strings.Contains(command, " get namespace "):
 		return "6f1d0c1e-namespace-uid", nil
 	case name == "kubectl" && strings.Contains(command, " get deployment/"):
@@ -229,6 +260,23 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			Items []json.RawMessage `json:"items"`
 		}
 		_ = json.Unmarshal(input, &raw)
+		if f.rbac != "" {
+			var refused []string
+			for _, it := range list.Items {
+				switch it.Kind {
+				case "Namespace":
+					refused = append(refused, fmt.Sprintf(`Error from server (Forbidden): error when creating "STDIN": namespaces %q is forbidden: User %q (groups=["dfy:team" "system:authenticated"]) cannot create resource "namespaces" in API group "" at the cluster scope`, it.Metadata.Name, f.rbac))
+				case "Role":
+					refused = append(refused, fmt.Sprintf(`Error from server (Forbidden): error when creating "STDIN": roles.rbac.authorization.k8s.io %q is forbidden: user %q (groups=["dfy:team" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:["*"], Resources:["*"], Verbs:["*"]}`, it.Metadata.Name, f.rbac))
+				case "ClusterRole":
+					refused = append(refused, fmt.Sprintf(`from server for: "STDIN": clusterroles.rbac.authorization.k8s.io %q is forbidden: User %q cannot get resource "clusterroles" in API group "rbac.authorization.k8s.io" at the cluster scope`, it.Metadata.Name, f.rbac))
+				}
+			}
+			if len(refused) > 0 {
+				return &fakeExitError{out: strings.Join(refused, "\n")}
+			}
+		}
 		for i, it := range list.Items {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)

@@ -197,7 +197,14 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 		// apply writes does.
 		secret := secretObject(ns, updaterName(w.name), w.name, secretData)
 		all := append([]map[string]any{secret}, objects...)
-		return kubectlApply(ctx, "install the updater of "+w.name, w.kube, all...)
+		err := kubectlApply(ctx, "install the updater of "+w.name, w.kube, all...)
+		if err != nil && rbacRefusal.MatchString(err.Error()) {
+			// Granting a role needs every right it grants: a Role over
+			// all of the namespace, and a ClusterRole, which a person
+			// who may change only that namespace cannot make.
+			return fmt.Errorf("%w. The updater's ClusterRole and ClusterRoleBinding belong to no namespace, and its Role grants everything in %s, so only someone with those rights can create them: a cluster admin applies this stack once, or set updates.runner: external and run differently update --due on a schedule of yours", err, ns)
+		}
+		return err
 	}}, nil
 }
 
@@ -645,7 +652,8 @@ func updaterObjects(m *manifest.Manifest, file string, w *stackWork, image strin
 		"roleRef": map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}, "subjects": subject}
 	clusterRole := map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": meta(clusterName, false),
 		"rules": []any{
-			map[string]any{"apiGroups": []any{""}, "resources": []any{"namespaces"}, "resourceNames": []any{ns}, "verbs": []any{"get", "patch"}},
+			// Read only: apply leaves a namespace that is there as it is.
+			map[string]any{"apiGroups": []any{""}, "resources": []any{"namespaces"}, "resourceNames": []any{ns}, "verbs": []any{"get"}},
 			map[string]any{"apiGroups": []any{"networking.k8s.io"}, "resources": []any{"ingressclasses"}, "verbs": []any{"get", "list"}},
 			map[string]any{"apiGroups": []any{"storage.k8s.io"}, "resources": []any{"storageclasses"}, "verbs": []any{"get", "list"}},
 		}}
