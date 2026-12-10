@@ -119,8 +119,11 @@ resource "google_compute_forwarding_rule" "database" {
 }
 
 # The module returns no DNS name for a MySQL instance; the instance does.
+# The name is known before the instance exists, so without depends_on the plan
+# reads an instance that is not there yet and fails on the first apply.
 data "google_sql_database_instance" "database" {
-  name = module.database.instance_name
+  name       = module.database.instance_name
+  depends_on = [module.database]
 }
 
 # The instance's name, which its certificate carries, at the endpoint's address.

@@ -581,6 +581,12 @@ func TestRenderMySQLOnGoogleCloud(t *testing.T) {
 			t.Errorf("main.tf puts a password in state: %s", never)
 		}
 	}
+	// The instance's name is known at plan time, so a data source without
+	// depends_on is read during the first plan, before the instance exists,
+	// and the plan fails with "not found" (seen on Google Cloud, 2026-12-10).
+	if !regexp.MustCompile(`(?s)data "google_sql_database_instance" "database" \{[^}]*depends_on = \[module\.database\]`).MatchString(main) {
+		t.Error("the instance data source does not wait for the instance")
+	}
 	backend := regexp.MustCompile(` +=`).ReplaceAllString(string(files[backendFile]), " =")
 	if !strings.Contains(backend, `bucket = "differently-acme-gcp-prod-acme-prod-1234-state"`) || !strings.Contains(backend, `prefix = "stacks/openwork/needs"`) {
 		t.Errorf("backend.hcl:\n%s", backend)

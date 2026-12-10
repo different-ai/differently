@@ -6,6 +6,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Fixed
+
+- **A first Cloud SQL for MySQL on Google Cloud is created again.** The
+  recipe reads the instance's DNS name, for the private zone its verified
+  TLS needs, through a data source whose name is known before the instance
+  exists. The first plan read an instance that was not there yet and
+  stopped with `ow-…-database not found`, so `diff` and `apply` of any
+  stack with a managed MySQL on Google Cloud failed until the instance was
+  made some other way. The data source now waits for the instance. Found
+  by OpenWork 0.18.79 on GKE on 2026-12-10.
+
 ## [0.1.0-rc.9] — release candidate
 
 ### Added
