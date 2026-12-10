@@ -21,6 +21,15 @@ All notable changes are recorded here. The format follows
   request that only renames the release waits for half a minute, and
   `release.yml` runs its checks and its four builds side by side
   ([what CI runs](docs/maintaining.md#what-ci-runs)).
+- **The CLI no longer sends you to the console.** A command that finds no
+  server on this machine now says to start `differently-server --dev` in
+  another terminal. It used to say to run `differently console`, which
+  opens a window. `differently doctor -o json` gives the same command as
+  its next step. `differently --help` starts with commands that stay in
+  the terminal, `differently discover` suggests
+  `differently run -- echo hello`, and the install script ends with
+  `differently run` and `differently-server --dev`. `differently console`
+  works as before, for you or for an agent that shows you a screen.
 
 ## [0.1.0-rc.11] — release candidate
 

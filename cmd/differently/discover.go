@@ -185,7 +185,7 @@ func discover(ctx context.Context) discovery {
 	if !dockerUp && len(x.d.Possible) == 0 {
 		x.possible("Try Differently on this machine in dev mode",
 			"you can explore application setup locally or try trusted sandbox commands in dev mode without isolation",
-			"differently console   (starts one; "+docsBase+"guides/quickstart/)")
+			"differently run -- echo hello   (starts a local server for the command; "+docsBase+"guides/quickstart/)")
 	}
 	return x.d
 }
