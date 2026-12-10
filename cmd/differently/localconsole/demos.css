@@ -1,0 +1,313 @@
+#recommended,
+#demo-result,
+#gallery {
+  margin: 16px 0;
+}
+#recommended,
+#demo-result {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px;
+}
+#recommended .demo-card {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+#demo-project-field {
+  margin: 1rem 0;
+  max-width: 23rem;
+}
+
+/* A tinted tile with the demo's picture, beside its title. */
+.demo-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  color: var(--hue, var(--muted));
+  background: color-mix(in srgb, var(--hue, var(--muted)) 14%, var(--card));
+}
+#recommended .demo-tile,
+#demo-result .demo-tile {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+}
+#recommended .demo-tile svg,
+#demo-result .demo-tile svg {
+  width: 24px;
+  height: 24px;
+}
+.demo-head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.demo-head > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.demo-head h2,
+.demo-head h3 {
+  margin: 0;
+}
+#demo-result .demo-head > div {
+  display: block;
+}
+#demo-list .demo-head > div {
+  display: grid;
+  justify-items: start;
+}
+#demo-description {
+  margin: 3px 0 0;
+}
+#demo-description:empty {
+  display: none;
+}
+
+#demo-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+.demo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--card);
+}
+.demo-card p {
+  margin: 0;
+}
+.demo-card.coming-soon {
+  background: transparent;
+  border-style: dashed;
+}
+.demo-card.coming-soon .demo-tile {
+  filter: grayscale(1);
+  opacity: 0.7;
+}
+.demo-card .reason {
+  font-size: 13px;
+}
+.demo-card > a {
+  font-size: 13px;
+  margin-top: auto;
+}
+.demo-card label {
+  max-width: 15rem;
+}
+#recommended .demo-card > p {
+  margin-left: 62px;
+}
+#recommended .demo-card > label,
+#recommended .demo-card > button {
+  margin-left: 62px;
+}
+
+/* Launch progress: four steps, the current one marked. */
+#demo-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 0;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  font-size: 13px;
+}
+#demo-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  counter-increment: step;
+}
+/* Connector, then the numbered circle, then the name. */
+#demo-steps li + li::before {
+  order: -2;
+  content: "";
+  width: 28px;
+  height: 1px;
+  margin: 0 4px;
+  background: var(--line);
+}
+#demo-steps li::after {
+  order: -1;
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+#demo-steps li.done {
+  color: var(--fg);
+}
+#demo-steps li.done::after {
+  content: "✓";
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+#demo-steps li.done + li::before {
+  background: var(--accent);
+}
+#demo-steps li.current {
+  color: var(--fg);
+  font-weight: 600;
+}
+#demo-steps li.current::after {
+  border: 2px solid var(--accent);
+  color: var(--accent);
+}
+#demo-steps li.failed {
+  color: var(--bad);
+  font-weight: 600;
+}
+#demo-steps li.failed::after {
+  content: "!";
+  color: var(--bad);
+  border: 2px solid var(--bad);
+}
+
+#demo-progress,
+.demo-card p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#demo-progress {
+  margin: 14px 0 0;
+}
+#demo-progress:empty {
+  display: none;
+}
+
+/* What the sandbox ran on, as labels. */
+#observed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+#observed:empty {
+  display: none;
+}
+#observed .fact {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--bg);
+}
+#observed .fact > span {
+  color: var(--muted);
+  font-weight: 500;
+}
+#observed .expiry {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+#observed .sandbox-id {
+  align-self: center;
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#demo-actions {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 18px;
+}
+#demo-actions:empty {
+  display: none;
+}
+#demo-actions > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Nothing ready: say why and where to go next. */
+#gallery-state {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+#gallery-state p {
+  margin: 0;
+  color: var(--muted);
+}
+#gallery-state .actions {
+  margin-top: 14px;
+}
+.wizard a.button {
+  display: inline-block;
+  padding: 7px 13px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+  text-decoration: none;
+}
+.wizard a.button:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+}
+.wizard a.button.secondary {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font-weight: 550;
+}
+.wizard a.button.secondary:hover {
+  background: var(--selected);
+}
+
+/* "Publish link" sits in the row of buttons until it is opened. */
+#demo-actions details > summary {
+  min-height: 0;
+  padding: 6px 13px;
+}
+#demo-actions details[open] {
+  flex-basis: 100%;
+}
+#demo-actions details > p:first-of-type {
+  margin-top: 12px;
+}
+#demo-actions details button {
+  margin: 0 8px 12px 16px;
+}
+
+@media (max-width: 610px) {
+  #recommended .demo-card > p,
+  #recommended .demo-card > label,
+  #recommended .demo-card > button {
+    margin-left: 0;
+  }
+  #demo-steps {
+    gap: 8px 14px;
+  }
+  #demo-steps li + li::before {
+    display: none;
+  }
+}

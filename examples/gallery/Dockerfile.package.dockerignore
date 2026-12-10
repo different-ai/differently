@@ -1,0 +1,11 @@
+*
+!LICENSE
+!NOTICE
+!IMAGES.md
+!android
+!android/**
+!android-sdk.lock
+!scene.py
+!start-*
+!viewer.html
+!web.py

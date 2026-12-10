@@ -120,6 +120,8 @@ func (m *Manager) Sync(pools []api.Pool) {
 			// A pool stored by a build that had the kind (an experimental
 			// adapter, say) stays registered and reports why it cannot run.
 			e.buildErr = errors.New(config.UnavailableAdapter(p.Adapter))
+		} else if err := config.ValidatePoolEgress(p.Adapter, p.Config); err != nil {
+			e.buildErr = err
 		} else if a, err := f(p, m.deps); err != nil {
 			e.buildErr = err
 		} else {
@@ -199,16 +201,22 @@ func factoryFor(kind string) Factory {
 
 // Adapter returns the adapter for a pool.
 func (m *Manager) Adapter(name string) (adapter.ExecutionAdapter, error) {
+	a, _, err := m.AdapterView(name)
+	return a, err
+}
+
+// AdapterView reads an adapter and the configuration it was built with together.
+func (m *Manager) AdapterView(name string) (adapter.ExecutionAdapter, policy.PoolView, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	e, ok := m.entries[name]
 	switch {
 	case !ok:
-		return nil, api.Errorf(api.CodeNotFound, "pool %s is not registered", name)
+		return nil, policy.PoolView{}, api.Errorf(api.CodeNotFound, "pool %s is not registered", name)
 	case e.adapter == nil:
-		return nil, api.Errorf(api.CodeProviderUnavailable, "pool %s: %v", name, e.buildErr)
+		return nil, policy.PoolView{}, api.Errorf(api.CodeProviderUnavailable, "pool %s: %v", name, e.buildErr)
 	}
-	return e.adapter, nil
+	return e.adapter, policy.PoolView{Pool: e.pool, Capabilities: e.caps}, nil
 }
 
 // Refresh probes every pool's health, capabilities and capacity.
@@ -257,19 +265,25 @@ func (m *Manager) Refresh(ctx context.Context) {
 // Supports reports whether a pool advertises feature (declared by the
 // adapter and backed by an implemented interface).
 func (m *Manager) Supports(ctx context.Context, name, feature string) bool {
+	// Refresh writes the entry's fields under the lock, so copy what is
+	// needed before releasing it; the adapter call below runs unlocked.
 	m.mu.RLock()
 	e, ok := m.entries[name]
+	var a adapter.ExecutionAdapter
+	var caps adapter.Capabilities
+	if ok {
+		a, caps = e.adapter, e.caps
+	}
 	m.mu.RUnlock()
-	if !ok || e.adapter == nil {
+	if a == nil {
 		return false
 	}
-	caps := e.caps
 	if caps.Features == nil {
-		c, err := e.adapter.Capabilities(ctx)
+		c, err := a.Capabilities(ctx)
 		if err != nil {
 			return false
 		}
-		c.Features = adapter.EffectiveFeatures(e.adapter, c.Features)
+		c.Features = adapter.EffectiveFeatures(a, c.Features)
 		caps = c
 	}
 	return caps.Has(feature)

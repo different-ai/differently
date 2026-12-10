@@ -8,7 +8,7 @@
 # into a directory. It never uses sudo and changes nothing else.
 #
 # Settings (environment variables):
-#   DIFFERENTLY_VERSION       release to install, e.g. v0.1.0-alpha.7
+#   DIFFERENTLY_VERSION       release to install, e.g. v0.1.0-rc.10
 #                             (default: the newest release, pre-releases included)
 #   DIFFERENTLY_INSTALL_DIR   where the two binaries go (default: ~/.local/bin)
 #   DIFFERENTLY_DOWNLOAD_URL  where releases are served from, for a mirror
@@ -34,16 +34,53 @@ fetch() {
   fi
 }
 
+# newest_of reads release tags, one per line, and prints the highest version.
+# Numbers compare as numbers, so rc.10 is above rc.9, and a release is above
+# its own candidates. Anything that is not vMAJOR.MINOR.PATCH is skipped.
+newest_of() {
+  LC_ALL=C awk '
+    function key(tag,    v, pre, i, n, m, parts, ids, k) {
+      v = tag
+      sub(/^v/, "", v)
+      sub(/\+.*$/, "", v)
+      pre = ""
+      i = index(v, "-")
+      if (i > 0) {
+        pre = substr(v, i + 1)
+        v = substr(v, 1, i - 1)
+      }
+      n = split(v, parts, ".")
+      k = ""
+      for (i = 1; i <= 3; i++) k = k sprintf("%09d.", (i <= n ? parts[i] : 0) + 0)
+      if (pre == "") return k "~"
+      m = split(pre, ids, ".")
+      k = k "-"
+      for (i = 1; i <= m; i++) k = k (ids[i] ~ /^[0-9]+$/ ? sprintf("%09d", ids[i] + 0) : ids[i]) "."
+      return k
+    }
+    /^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]*)?$/ {
+      k = key($0)
+      if (best == "" || k > bestkey) {
+        best = $0
+        bestkey = k
+      }
+    }
+    END { if (best != "") print best }
+  '
+}
+
 # newest_version prints the tag of the newest release. Every release so far is
 # a pre-release, which GitHub's "latest" link skips, so the list is read
 # instead: the API first, then the releases feed when the API does not answer
-# (its unauthenticated limit is shared by everyone behind one address).
+# (its unauthenticated limit is shared by everyone behind one address). The
+# highest version in the list is taken, not the first one listed: GitHub
+# orders releases of one day by name, which puts rc.9 before rc.10.
 newest_version() {
-  tag=$(fetch "https://api.github.com/repos/$REPO/releases?per_page=1" 2>/dev/null |
-    sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || true
+  tag=$(fetch "https://api.github.com/repos/$REPO/releases?per_page=30" 2>/dev/null |
+    tr ',' '\n' | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | newest_of) || true
   if [ -z "${tag:-}" ]; then
     tag=$(fetch "https://github.com/$REPO/releases.atom" 2>/dev/null |
-      sed -n 's|.*/releases/tag/\([^"]*\)".*|\1|p' | head -n 1) || true
+      sed -n 's|.*/releases/tag/\([^"]*\)".*|\1|p' | newest_of) || true
   fi
   printf '%s' "${tag:-}"
 }
@@ -77,7 +114,7 @@ main() {
   version="${DIFFERENTLY_VERSION:-}"
   if [ -z "$version" ]; then
     version=$(newest_version)
-    [ -n "$version" ] || fail "could not find the newest release. Set DIFFERENTLY_VERSION, for example DIFFERENTLY_VERSION=v0.1.0-alpha.7 (see https://github.com/$REPO/releases)"
+    [ -n "$version" ] || fail "could not find the newest release. Set DIFFERENTLY_VERSION, for example DIFFERENTLY_VERSION=v0.1.0-rc.10 (see https://github.com/$REPO/releases)"
   fi
   case "$version" in
     v*) ;;
@@ -85,10 +122,10 @@ main() {
   esac
   case "$version" in
     v[0-9]*) ;;
-    *) fail "'$version' is not a release version such as v0.1.0-alpha.7" ;;
+    *) fail "'$version' is not a release version such as v0.1.0-rc.10" ;;
   esac
   case "$version" in
-    *[!A-Za-z0-9.+-]*) fail "'$version' is not a release version such as v0.1.0-alpha.7" ;;
+    *[!A-Za-z0-9.+-]*) fail "'$version' is not a release version such as v0.1.0-rc.10" ;;
   esac
 
   base="${DIFFERENTLY_DOWNLOAD_URL:-https://github.com/$REPO/releases/download}"
@@ -132,8 +169,17 @@ main() {
   esac
   say ""
   say "Next:"
+  # Newer CLIs start a local server themselves; older ones need it started
+  # by hand, and releases up to v0.1.0-alpha.5 have no "run" at all.
+  if "$dir/differently" console --help 2>/dev/null | grep -q DIFFERENTLY_NO_LOCAL_SERVER; then
+    say "  differently run -- echo hello    # runs echo in a new sandbox, on a local server it starts for the command"
+    say "  differently console              # opens the local console and keeps a local server running while it is open"
+    say "The local server runs in dev mode. Commands run on this machine as you, with no isolation."
+    say ""
+    say "Guide: https://different-ai.github.io/differently/docs/guides/quickstart/"
+    return
+  fi
   say "  differently-server --dev         # a local server; commands run on this machine with no isolation"
-  # Releases up to v0.1.0-alpha.5 have no "run": show what works with this one.
   if "$dir/differently" run --help >/dev/null 2>&1; then
     say "  differently run -- echo hello    # in another terminal"
   else

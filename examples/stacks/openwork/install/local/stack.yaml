@@ -1,0 +1,49 @@
+# Differently's description for the Den control plane in OpenWork EE 0.18.75.
+# The operator supplies the official chart. All Services stay in the cluster.
+release: openwork
+pullSecrets:
+  value: imagePullSecrets
+secret:
+  value: secret.existingSecret
+  keys:
+    DATABASE_URL: {need: database, tlsQuery: sslaccept=strict}
+    DATABASE_REDIS_URL: {need: cache}
+    BETTER_AUTH_SECRET: {generate: 32-bytes, rotate: restart}
+    DEN_DB_ENCRYPTION_KEY: {generate: 32-bytes, rotate: never}
+    DEN_INITIAL_ADMIN_BOOTSTRAP_CODE: {generate: 16-bytes, rotate: never}
+    DEN_MAINTENANCE_TOKEN: {generate: 32-bytes, rotate: restart}
+needs:
+  database: {type: mysql, version: "8.4"}
+  cache: {type: redis, optional: true}
+inputs:
+  adminEmail:
+    description: Email allowed to claim the first administrator account.
+    example: admin@example.test
+# Administrator setup is opened through the port forward in the README.
+firstRun:
+  - text: Administrator setup asks for a one-time bootstrap code.
+    key: DEN_INITIAL_ADMIN_BOOTSTRAP_CODE
+values:
+  fullnameOverride: openwork
+  secret.create: false
+  ingress.enabled: false
+  config.tenancy.mode: single_org
+  config.tenancy.allowPublicSignup: "false"
+  config.tenancy.ownerEmails: {input: adminEmail}
+  config.public.bootstrapAdminEmails: {input: adminEmail}
+  config.public.webOrigin: http://127.0.0.1:18480
+  config.public.apiOrigin: http://127.0.0.1:18481
+  config.public.authCallbackUrl: http://127.0.0.1:18480
+  config.public.mcpResourceUrl: http://127.0.0.1:18481/mcp
+  config.public.mcpClaimNamespace: http://127.0.0.1:18480
+  config.public.corsOrigins: http://127.0.0.1:18480,http://127.0.0.1:18481
+  config.public.betterAuthTrustedOrigins: http://127.0.0.1:18480
+  config.public.webAppHosts: "127.0.0.1"
+  config.public.automationsEnabled: "false"
+  config.public.automationsRuntimeEnabled: "false"
+  config.provisioner.mode: stub
+profiles:
+  evaluation: {}
+update:
+  from: ">=0.18.75"
+  migration: {rolling: false, reversible: false}

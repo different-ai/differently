@@ -16,6 +16,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -28,10 +29,13 @@ type Config struct {
 	Store           StoreConfig          `json:"store"`
 	Auth            AuthConfig           `json:"auth"`
 	Secrets         SecretsConfig        `json:"secrets"`
+	Storage         *StorageConfig       `json:"storage,omitempty"`
+	Workspaces      *WorkspaceConfig     `json:"workspaces,omitempty"`
 	Defaults        Defaults             `json:"defaults"`
 	Classifications []api.Classification `json:"classifications"`
 	Profiles        []api.Profile        `json:"profiles"`
 	Templates       []api.Template       `json:"templates,omitempty"`
+	DemoGallery     *api.DemoConfig      `json:"demoGallery,omitempty"`
 	Pools           []PoolConfig         `json:"pools"`
 	Policy          api.PlacementPolicy  `json:"policy"`
 	Scheduler       SchedulerConfig      `json:"scheduler"`
@@ -44,7 +48,10 @@ type Config struct {
 
 // StoreConfig selects persistence.
 type StoreConfig struct {
-	Driver string `json:"driver"` // memory | postgres
+	// Driver names a registered store driver: memory, file, sqlite and
+	// postgres in the default build. Left out, it is store.DefaultDriver:
+	// file in the server. See internal/store.Register.
+	Driver string `json:"driver"`
 	DSNEnv string `json:"dsnEnv,omitempty"`
 }
 
@@ -193,8 +200,48 @@ func ValidateBudget(b *api.Budget, cost api.CostModel) error {
 		return nil
 	case b.Monthly < 0 || math.IsNaN(b.Monthly) || math.IsInf(b.Monthly, 0):
 		return fmt.Errorf("budget.monthly must be a positive amount, not %v", b.Monthly)
-	case cost.CPUHour <= 0 && cost.MemoryGiBHour <= 0 && cost.DiskGiBHour <= 0 && cost.SandboxHour <= 0:
+	case !cost.HasRates():
 		return errors.New("a budget needs a costModel: spend is estimated from the pool's prices, and without any it would always be 0")
+	}
+	return nil
+}
+
+// ValidatePoolEgress rejects settings that the adapter would silently ignore.
+// Stored pools go through the same check when their adapters are rebuilt.
+func ValidatePoolEgress(adapter string, cfg map[string]string) error {
+	mode, allow := cfg["egress"], strings.TrimSpace(cfg["egressAllow"])
+	if cfg["egressDeny"] != "" && adapter != "groundbox" {
+		return fmt.Errorf("%s does not apply config.egressDeny", adapter)
+	}
+	if allow != "" && mode != "allowlist" {
+		return errors.New("config.egressAllow needs config.egress: allowlist")
+	}
+	if mode == "" {
+		return nil
+	}
+	switch adapter {
+	case "opensandbox", "groundbox":
+		if mode == "allowlist" && strings.Trim(allow, ", \t\r\n") == "" {
+			return errors.New("config.egress: allowlist needs destinations in config.egressAllow")
+		}
+		return ValidateEgressModes([]string{mode})
+	case "freestyle", "e2b", "azuresandboxes":
+		if mode == "none" || mode == "public" {
+			return nil
+		}
+		return fmt.Errorf("%s supports config.egress none or public", adapter)
+	default:
+		return fmt.Errorf("%s does not apply config.egress; use a pool that enforces the required egress mode", adapter)
+	}
+}
+
+func ValidateEgressModes(modes []string) error {
+	for _, mode := range modes {
+		switch mode {
+		case api.EgressNone, api.EgressAllowlist, api.EgressPublic:
+		default:
+			return fmt.Errorf("unknown egress mode %q (use none, allowlist or public)", mode)
+		}
 	}
 	return nil
 }
@@ -369,7 +416,7 @@ func (c *Config) applyDefaults() {
 		c.DataDir = "/var/lib/differently"
 	}
 	if c.Store.Driver == "" {
-		c.Store.Driver = "memory"
+		c.Store.Driver = store.DefaultDriver()
 	}
 	if c.Store.Driver == "postgres" && c.Store.DSNEnv == "" {
 		c.Store.DSNEnv = "DIFFERENTLY_DATABASE_URL"
@@ -444,21 +491,41 @@ func (c *Config) applyDefaults() {
 
 // Load reads, defaults and validates a YAML or JSON config file.
 func Load(path string) (Config, error) {
+	c, err := Read(path)
+	if err != nil {
+		return c, err
+	}
+	return c, c.Validate()
+}
+
+// Read reads and defaults a YAML or JSON config file without validating
+// it, for a caller that changes the result first (command-line overrides
+// such as --dev, which decide whether a devhost pool is allowed). That
+// caller must call Validate before using the config.
+func Read(path string) (Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, err
 	}
-	return Parse(b)
+	return decode(b)
 }
 
 // Parse defaults and validates raw YAML or JSON.
 func Parse(b []byte) (Config, error) {
+	c, err := decode(b)
+	if err != nil {
+		return c, err
+	}
+	return c, c.Validate()
+}
+
+func decode(b []byte) (Config, error) {
 	var c Config
 	if err := yaml.UnmarshalStrict(b, &c); err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
 	c.applyDefaults()
-	return c, c.Validate()
+	return c, nil
 }
 
 // Validate reports every configuration problem at once.
@@ -468,6 +535,24 @@ func (c Config) Validate() error {
 	}
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if gallery := c.DemoGallery; gallery != nil {
+		if err := ValidateDemos(*gallery); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if c.Defaults.ProjectQuota.MaxStorageBytes < 0 || c.Defaults.OrgQuota.MaxStorageBytes != 0 {
+		bad("maxStorageBytes must be nonnegative and set only in projectQuota")
+	}
+	if c.Storage != nil {
+		if err := c.Storage.Validate(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if w := c.Workspaces; w != nil {
+		if err := w.Validate(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for name, d := range map[string]int{"maxRunSeconds": c.Defaults.MaxRunSeconds, "maxPausedSeconds": c.Defaults.MaxPausedSeconds} {
 		if d != 0 && d < 60 {
 			bad("defaults.%s must be 0 (off) or at least 60, not %d", name, d)
@@ -484,6 +569,9 @@ func (c Config) Validate() error {
 			bad("pool %s: %v", p.Name, err)
 		}
 	}
+	if err := ValidateEgressModes(c.Policy.AllowedEgress); err != nil {
+		bad("policy.allowedEgress: %v", err)
+	}
 	if err := ValidateAttestationNames(c.Policy.RequiredAttestations...); err != nil {
 		bad("policy.requiredAttestations: %v", err)
 	}
@@ -493,8 +581,10 @@ func (c Config) Validate() error {
 			bad("cors.allowedOrigins: %q must be an exact origin such as https://console.example.com", o)
 		}
 	}
-	if c.Store.Driver != "memory" && c.Store.Driver != "postgres" {
-		bad("store.driver must be memory or postgres, got %q", c.Store.Driver)
+	// The drivers are whatever this build registered: the name is checked
+	// against them, not against a fixed list.
+	if _, ok := store.Lookup(c.Store.Driver); !ok {
+		bad("store.driver %q is not in this build (it has: %s)", c.Store.Driver, strings.Join(store.Drivers(), ", "))
 	}
 	classes := map[string]bool{}
 	for _, cl := range c.Classifications {
@@ -537,6 +627,9 @@ func (c Config) Validate() error {
 		case p.Trust != api.TrustPrivate && p.Trust != api.TrustExternal:
 			bad("pool %s: trust must be private or external", p.Name)
 		}
+		if err := ValidatePoolEgress(p.Adapter, p.Config); err != nil {
+			bad("pool %s: %v", p.Name, err)
+		}
 		if p.Adapter == "opensandbox" && p.Config["apiURL"] == "" {
 			bad("pool %s: the opensandbox adapter needs config.apiURL", p.Name)
 		}
@@ -544,7 +637,7 @@ func (c Config) Validate() error {
 			bad("pool %s: the cubesandbox adapter needs config.apiURL (CubeAPI, e.g. http://cube-api:3000)", p.Name)
 		}
 		if p.Adapter == "devhost" && !c.Dev {
-			bad("pool %s: the devhost adapter has no isolation and is only allowed with dev: true", p.Name)
+			bad("pool %s: the devhost adapter has no isolation and is only allowed in dev mode (dev: true or --dev)", p.Name)
 		}
 		if p.Adapter == "remote" && p.Config["endpoint"] == "" {
 			bad("pool %s: remote adapter needs config.endpoint", p.Name)

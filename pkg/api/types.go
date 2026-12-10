@@ -70,9 +70,10 @@ type Resources struct {
 // Placement is a request-level placement preference. A request can only
 // narrow what operator, organization and project policies allow.
 type Placement struct {
-	Strategy     string   `json:"strategy,omitempty"`
-	AllowedPools []string `json:"allowedPools,omitempty"`
-	Regions      []string `json:"regions,omitempty"`
+	Strategy      string   `json:"strategy,omitempty"`
+	AllowedPools  []string `json:"allowedPools,omitempty"`
+	Regions       []string `json:"regions,omitempty"`
+	AllowedEgress []string `json:"allowedEgress,omitempty"`
 	// External can lower the effective external mode (e.g. "never"), never raise it.
 	External string `json:"external,omitempty"`
 	// RequiredAttestations names attestations a pool must hold to take this
@@ -83,18 +84,20 @@ type Placement struct {
 
 // CreateSandboxRequest is the body of POST /v1/sandboxes.
 type CreateSandboxRequest struct {
-	ProjectID      string            `json:"projectId,omitempty"`
-	Template       string            `json:"template,omitempty"`
-	Profile        string            `json:"profile,omitempty"`
-	Resources      *Resources        `json:"resources,omitempty"`
-	Capabilities   []string          `json:"capabilities,omitempty"`
-	Classification string            `json:"classification,omitempty"`
-	Placement      *Placement        `json:"placement,omitempty"`
-	TTLSeconds     int               `json:"ttlSeconds,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	Labels         map[string]string `json:"labels,omitempty"`
-	Priority       int               `json:"priority,omitempty"`
-	FromSnapshot   string            `json:"fromSnapshot,omitempty"`
+	ProjectID             string            `json:"projectId,omitempty"`
+	Template              string            `json:"template,omitempty"`
+	Profile               string            `json:"profile,omitempty"`
+	Resources             *Resources        `json:"resources,omitempty"`
+	Capabilities          []string          `json:"capabilities,omitempty"`
+	PreferredCapabilities []string          `json:"preferredCapabilities,omitempty"`
+	Classification        string            `json:"classification,omitempty"`
+	Placement             *Placement        `json:"placement,omitempty"`
+	TTLSeconds            int               `json:"ttlSeconds,omitempty"`
+	Env                   map[string]string `json:"env,omitempty"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	Metadata              Metadata          `json:"metadata,omitempty"`
+	Priority              int               `json:"priority,omitempty"`
+	FromSnapshot          string            `json:"fromSnapshot,omitempty"`
 	// IdleTimeoutSeconds stops (or pauses) the sandbox after this long with
 	// no exec, file, port or keepalive call; the next such call wakes it.
 	// 0 uses the operator default; -1 turns it off.
@@ -111,6 +114,58 @@ type CreateSandboxRequest struct {
 	Preemptible *bool `json:"preemptible,omitempty"`
 }
 
+// PreviewSandboxRequest is the body of POST /v1/sandboxes/preview: a create
+// request, and how many sandboxes like it to ask about.
+type PreviewSandboxRequest struct {
+	CreateSandboxRequest
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	// Count is how many identical sandboxes to ask about, 1 to
+	// MaxPreviewCount. 0 means 1.
+	Count int `json:"count,omitempty"`
+}
+
+// MaxPreviewCount is the largest count a preview answers for.
+const MaxPreviewCount = 1000
+
+// SandboxPreview is what POST /v1/sandboxes would do now with the same body,
+// sent Count times. Nothing is created, queued, reserved or audited, and the
+// answer can change by the time the sandboxes are created.
+type SandboxPreview struct {
+	StorageLocality *StorageLocality `json:"storageLocality,omitempty"`
+	Count           int              `json:"count"`
+	// Accepted is how many of the Count requests would be accepted: 0 when
+	// placement or a per-request quota refuses them, fewer than Count when a
+	// queue limit is reached part way.
+	Accepted int `json:"accepted"`
+	// StartNow estimates how many accepted sandboxes could start at once:
+	// it counts the tenant's concurrency quotas and the free slots and
+	// capacity of every pool that could take one now, an external pool held
+	// for overflow included, but not other tenants' queued work. The rest
+	// wait in the queue.
+	StartNow int `json:"startNow"`
+	// Refusal is the error POST /v1/sandboxes would return for the first
+	// request past Accepted.
+	Refusal *Error `json:"refusal,omitempty"`
+	// Waits says why accepted sandboxes beyond StartNow would wait.
+	Waits string `json:"waits,omitempty"`
+	// Resolved is the request after operator defaults and the profile apply.
+	Resolved ResolvedSandbox `json:"resolved"`
+	// Decision is the placement decision for one sandbox of this request.
+	Decision *PlacementDecision `json:"decision"`
+}
+
+// ResolvedSandbox is what a create request asks for once defaults apply.
+type ResolvedSandbox struct {
+	Template              string    `json:"template,omitempty"`
+	Profile               string    `json:"profile,omitempty"`
+	Resources             Resources `json:"resources"`
+	Capabilities          []string  `json:"capabilities,omitempty"`
+	PreferredCapabilities []string  `json:"preferredCapabilities,omitempty"`
+	Classification        string    `json:"classification"`
+	TTLSeconds            int       `json:"ttlSeconds"`
+	ProjectID             string    `json:"projectId"`
+}
+
 // UpdateSandboxRequest is the body of PATCH /v1/sandboxes/{id}.
 type UpdateSandboxRequest struct {
 	Labels             map[string]string `json:"labels,omitempty"`
@@ -123,26 +178,29 @@ type UpdateSandboxRequest struct {
 
 // Sandbox is an isolated compute environment.
 type Sandbox struct {
-	ID             string            `json:"id"`
-	OrgID          string            `json:"orgId"`
-	ProjectID      string            `json:"projectId"`
-	Status         SandboxStatus     `json:"status"`
-	StatusReason   string            `json:"statusReason,omitempty"`
-	Template       string            `json:"template,omitempty"`
-	Profile        string            `json:"profile,omitempty"`
-	Resources      Resources         `json:"resources"`
-	Capabilities   []string          `json:"capabilities,omitempty"`
-	Classification string            `json:"classification"`
-	Placement      *Placement        `json:"placement,omitempty"`
-	Pool           string            `json:"pool,omitempty"`
-	Adapter        string            `json:"adapter,omitempty"`
-	Trust          string            `json:"trust,omitempty"`
-	Region         string            `json:"region,omitempty"`
-	Labels         map[string]string `json:"labels,omitempty"`
-	EnvKeys        []string          `json:"envKeys,omitempty"`
-	Priority       int               `json:"priority"`
-	TTLSeconds     int               `json:"ttlSeconds,omitempty"`
-	ExpiresAt      *time.Time        `json:"expiresAt,omitempty"`
+	ID                    string            `json:"id"`
+	OrgID                 string            `json:"orgId"`
+	ProjectID             string            `json:"projectId"`
+	Status                SandboxStatus     `json:"status"`
+	StatusReason          string            `json:"statusReason,omitempty"`
+	Template              string            `json:"template,omitempty"`
+	Profile               string            `json:"profile,omitempty"`
+	Resources             Resources         `json:"resources"`
+	Capabilities          []string          `json:"capabilities,omitempty"`
+	PreferredCapabilities []string          `json:"preferredCapabilities,omitempty"`
+	Classification        string            `json:"classification"`
+	Placement             *Placement        `json:"placement,omitempty"`
+	Pool                  string            `json:"pool,omitempty"`
+	Adapter               string            `json:"adapter,omitempty"`
+	Trust                 string            `json:"trust,omitempty"`
+	Region                string            `json:"region,omitempty"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	Metadata              Metadata          `json:"metadata,omitempty"`
+	WorkspaceID           string            `json:"workspaceId,omitempty"`
+	EnvKeys               []string          `json:"envKeys,omitempty"`
+	Priority              int               `json:"priority"`
+	TTLSeconds            int               `json:"ttlSeconds,omitempty"`
+	ExpiresAt             *time.Time        `json:"expiresAt,omitempty"`
 	// IdleTimeoutSeconds is the idle auto-stop threshold (0: off).
 	IdleTimeoutSeconds int `json:"idleTimeoutSeconds,omitempty"`
 	// LastActivityAt is the last exec, file, port or keepalive call.
@@ -183,6 +241,7 @@ type PlacementDecision struct {
 	Reason      string                `json:"reason"`
 	Policies    []string              `json:"policies"`
 	Candidates  []CandidateEvaluation `json:"candidates"`
+	Selected    *RuntimeSelection     `json:"selected,omitempty"`
 	EvaluatedAt time.Time             `json:"evaluatedAt"`
 	// RequiredAttestations is what the policies, the classification and the
 	// request together required of a pool.
@@ -191,13 +250,15 @@ type PlacementDecision struct {
 
 // CandidateEvaluation is the verdict for one pool during placement.
 type CandidateEvaluation struct {
-	Pool          string   `json:"pool"`
-	Trust         string   `json:"trust"`
-	Eligible      bool     `json:"eligible"`
-	HasCapacity   bool     `json:"hasCapacity"`
-	EstimatedCost float64  `json:"estimatedCostPerHour"`
-	Rank          int      `json:"rank,omitempty"`
-	Reasons       []string `json:"reasons,omitempty"`
+	Pool             string   `json:"pool"`
+	Trust            string   `json:"trust"`
+	Eligible         bool     `json:"eligible"`
+	HasCapacity      bool     `json:"hasCapacity"`
+	EstimatedCost    float64  `json:"estimatedCostPerHour"`
+	CostCurrency     string   `json:"costCurrency,omitempty"`
+	Rank             int      `json:"rank,omitempty"`
+	UnmetPreferences []string `json:"unmetPreferences,omitempty"`
+	Reasons          []string `json:"reasons,omitempty"`
 }
 
 // ExecRequest runs a command in a sandbox. Command is run by /bin/sh -c;
@@ -257,22 +318,32 @@ type CreateSnapshotRequest struct {
 	Kind string `json:"kind,omitempty"` // disk (default) | memory
 }
 
+// PortRequest selects a sandbox service port and access mode.
+type PortRequest struct {
+	Port       int    `json:"port"`
+	Mode       string `json:"mode,omitempty"`
+	TTLSeconds int    `json:"ttlSeconds,omitempty"`
+}
+
 // PortURL is a reachable address for a sandbox service port.
 type PortURL struct {
-	Port int    `json:"port"`
-	URL  string `json:"url"`
+	Port      int        `json:"port"`
+	URL       string     `json:"url"`
+	Mode      string     `json:"mode,omitempty"`
+	Pool      string     `json:"pool,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
 // Quota limits. Zero means unlimited at that level.
 type Quota struct {
-	MaxActiveSandboxes int                `json:"maxActiveSandboxes,omitempty"`
-	MaxQueued          int                `json:"maxQueued,omitempty"`
-	MaxCPU             int                `json:"maxCPU,omitempty"`
-	MaxMemoryMiB       int                `json:"maxMemoryMiB,omitempty"`
-	MaxDiskGiB         int                `json:"maxDiskGiB,omitempty"`
-	MaxTTLSeconds      int                `json:"maxTTLSeconds,omitempty"`
-	MaxSnapshots       int                `json:"maxSnapshots,omitempty"`
-	PoolBudgetsPerHour map[string]float64 `json:"poolBudgetsPerHour,omitempty"`
+	MaxActiveSandboxes int   `json:"maxActiveSandboxes,omitempty"`
+	MaxQueued          int   `json:"maxQueued,omitempty"`
+	MaxCPU             int   `json:"maxCPU,omitempty"`
+	MaxMemoryMiB       int   `json:"maxMemoryMiB,omitempty"`
+	MaxDiskGiB         int   `json:"maxDiskGiB,omitempty"`
+	MaxTTLSeconds      int   `json:"maxTTLSeconds,omitempty"`
+	MaxSnapshots       int   `json:"maxSnapshots,omitempty"`
+	MaxStorageBytes    int64 `json:"maxStorageBytes,omitempty"`
 }
 
 // QuotaUsage is the current consumption counted against a quota.
@@ -374,6 +445,20 @@ type CostModel struct {
 	MemoryGiBHour float64 `json:"memoryGiBHour,omitempty"`
 	DiskGiBHour   float64 `json:"diskGiBHour,omitempty"`
 	SandboxHour   float64 `json:"sandboxHour,omitempty"`
+}
+
+// HasRates reports whether the model has a positive configured rate.
+func (c CostModel) HasRates() bool {
+	return c.CPUHour > 0 || c.MemoryGiBHour > 0 || c.DiskGiBHour > 0 || c.SandboxHour > 0
+}
+
+// PricedCurrency identifies comparable estimates. A currency without any rates
+// cannot distinguish an unpriced pool from a free one.
+func (c CostModel) PricedCurrency() string {
+	if c.HasRates() {
+		return c.Currency
+	}
+	return ""
 }
 
 // HourlyCost estimates the hourly price of a resource envelope.
@@ -482,15 +567,18 @@ type PoolCapacity struct {
 // Scope is "global", "org:<id>" or "project:<id>". More specific scopes can
 // only narrow security constraints; strategy prefers the most specific value.
 type PlacementPolicy struct {
-	Scope           string   `json:"scope"`
-	AllowedPools    []string `json:"allowedPools,omitempty"`
-	DeniedPools     []string `json:"deniedPools,omitempty"`
-	AllowedRegions  []string `json:"allowedRegions,omitempty"`
-	External        string   `json:"external,omitempty"`
-	ExternalPools   []string `json:"externalPools,omitempty"`
-	Strategy        string   `json:"strategy,omitempty"`
-	MaxCostPerHour  float64  `json:"maxCostPerHour,omitempty"`
-	MaxQueueSeconds int      `json:"maxQueueSeconds,omitempty"`
+	Storage                *StorageRequirements `json:"storage,omitempty"`
+	StoragePreferredRegion string               `json:"storagePreferredRegion,omitempty"`
+	Scope                  string               `json:"scope"`
+	AllowedPools           []string             `json:"allowedPools,omitempty"`
+	DeniedPools            []string             `json:"deniedPools,omitempty"`
+	AllowedEgress          []string             `json:"allowedEgress,omitempty"`
+	AllowedRegions         []string             `json:"allowedRegions,omitempty"`
+	External               string               `json:"external,omitempty"`
+	ExternalPools          []string             `json:"externalPools,omitempty"`
+	Strategy               string               `json:"strategy,omitempty"`
+	MaxCostPerHour         float64              `json:"maxCostPerHour,omitempty"`
+	MaxQueueSeconds        int                  `json:"maxQueueSeconds,omitempty"`
 	// RequiredAttestations names attestations a pool must hold. Every scope
 	// adds to the list; none can remove what a wider scope requires.
 	RequiredAttestations []string  `json:"requiredAttestations,omitempty"`
@@ -738,6 +826,15 @@ type AuditEvent struct {
 	Hash      string            `json:"hash"`
 }
 
+// PoolUsageDetails describes currently running sandboxes among the records
+// selected for a pool usage row. Resources are requested sizes, not telemetry.
+type PoolUsageDetails struct {
+	Running        int        `json:"running"`
+	Resources      Resources  `json:"resources"`
+	HourlyEstimate float64    `json:"hourlyEstimate"`
+	CostModel      *CostModel `json:"costModel,omitempty"`
+}
+
 // UsageLine is one aggregated usage row.
 type UsageLine struct {
 	Key              string  `json:"key"`
@@ -747,6 +844,9 @@ type UsageLine struct {
 	RunSeconds       float64 `json:"runSeconds"`
 	QueueSeconds     float64 `json:"queueSeconds"`
 	EstimatedCost    float64 `json:"estimatedCost"`
+	// CostCurrency is set only if all included records have priced models in one currency.
+	CostCurrency string            `json:"costCurrency,omitempty"`
+	PoolDetails  *PoolUsageDetails `json:"poolDetails,omitempty"`
 }
 
 // UsageReport aggregates usage over a time window.

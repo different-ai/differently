@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: RUNNER_NAME
+  namespace: differently-ci
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 2400
+  serviceAccountName: helm-deployer
+  containers:
+    - name: runner
+      image: ghcr.io/actions/actions-runner@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 700m
+          memory: 512Mi
+      volumeMounts:
+        - name: registration
+          mountPath: /run/dly-registration
+          readOnly: true
+      command: [bash, -ec]
+      args:
+        - |
+          umask 077
+          cd /home/runner
+          mkdir -p tools
+          export PATH="$PWD/tools:$PATH"
+          command -v python3
+          if ! command -v shasum; then
+            printf '#!/bin/bash\nshift 2\nexec sha256sum "$@"\n' > tools/shasum
+            chmod 0700 tools/shasum
+          fi
+          curl -fsSL --retry 3 -o tools/kubectl https://dl.k8s.io/release/v1.36.5/bin/linux/amd64/kubectl
+          echo '33bc88a24c3b09cf55bfd59e6ca977881b61fc3f25ab65bc80c65b430248648e  tools/kubectl' | sha256sum -c -
+          chmod 0700 tools/kubectl
+          export KUBECONFIG="$PWD/kubeconfig"
+          cat > "$KUBECONFIG" <<'KUBECONFIG_EOF'
+          apiVersion: v1
+          kind: Config
+          clusters:
+            - name: demo
+              cluster:
+                server: https://kubernetes.default.svc
+                certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          users:
+            - name: helm-deployer
+              user:
+                tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+          contexts:
+            - name: differently-deploy
+              context:
+                cluster: demo
+                user: helm-deployer
+                namespace: differently
+          current-context: differently-deploy
+          KUBECONFIG_EOF
+          kubectl --context differently-deploy auth can-i patch deployments
+          if kubectl --context differently-deploy auth can-i list secrets -n opensandbox-system; then exit 1; fi
+          curl -fsS --retry 4 --retry-all-errors --max-time 10 http://differently-server.differently.svc:8080/version >/dev/null
+          ./config.sh --unattended --ephemeral --disableupdate --name "$HOSTNAME" \
+            --labels differently-deploy-private-kubernetes \
+            --url https://github.com/DEMO_REPOSITORY \
+            --token "$(cat /run/dly-registration/token)"
+          exec ./run.sh
+  volumes:
+    - name: registration
+      secret:
+        secretName: RUNNER_NAME

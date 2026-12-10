@@ -1,0 +1,58 @@
+# A plain `helm install` of this chart works on its own: it makes a Secret
+# and runs its own MySQL. Differently installs it the other way round: it
+# gives secret.existingSecret and turns mysql.enabled off.
+
+image:
+  repository: registry.example.com/notes
+  # Each chart version names the one build it was tested with, by digest.
+  digest: sha256:4f2a8c1d9e3b7a6055c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2
+
+# The image pull Secrets every pod carries, for a private registry:
+# [{name: my-registry-sign-in}].
+imagePullSecrets: []
+
+replicas: 1
+
+# The address people open, with its scheme: https://notes.example.com
+publicUrl: http://localhost:8080
+
+secret:
+  # The name of a Secret that already exists, with the keys DATABASE_URL,
+  # SESSION_SECRET and ENCRYPTION_KEY. When it is set the chart makes no
+  # Secret and reads no secret value from this file.
+  existingSecret: ""
+  # Used only when existingSecret is empty.
+  sessionSecret: change-me-before-anyone-else-can-reach-this
+  encryptionKey: change-me-and-then-never-change-it-again
+
+mysql:
+  # The chart's own MySQL, for trying the application out. Turn it off and
+  # put the connection in the Secret's DATABASE_URL to use another one.
+  enabled: true
+  image: mysql:8.4
+  password: notes
+  storage: 5Gi
+
+ingress:
+  enabled: false
+  className: ""
+  # Annotations on the Ingress, such as cert-manager's issuer.
+  annotations: {}
+  # [{secretName: notes-tls, hosts: [notes.example.com]}]
+  tls: []
+  host: notes.example.com
+
+runner:
+  # An optional second service that runs a note's code cells, each in a
+  # sandbox it asks Differently for.
+  enabled: false
+  # The name of a Secret that already exists, with the keys
+  # DIFFERENTLY_API_KEY and RUNNER_TOKEN. The chart never makes it: the key
+  # that starts sandboxes is kept apart from the web service's Secret.
+  existingSecret: ""
+  differently:
+    # Where the runner reaches Differently, and the project its key is for.
+    url: ""
+    project: ""
+    # The template its sandboxes start from.
+    template: ""

@@ -35,7 +35,7 @@ and where workloads may go.
 | Data classification routing (e.g. `private-only`) | ✅ | No | No | No | No | No |
 | Routing on provider attestations (SOC 2 Type II, ISO 27001, HIPAA BAA, DPA) | ✅ operator-declared per pool with evidence and expiry, required per classification, policy or request; not verified by Differently ([placement policy §4.1](scheduling/placement-policy.md#41-attestations)) | No | No | No | No | No |
 | Monthly budget per pool | ✅ new sandboxes stop when the pool's estimated spend reaches it; estimate from the pool's cost model, not provider invoices ([placement policy §5.1](scheduling/placement-policy.md#51-monthly-budgets)) | No | No | No | No | No |
-| Placement explanation per sandbox | ✅ `GET /v1/sandboxes/{id}/placement` | No | No | No | No | No |
+| Placement explanation per sandbox | ✅ `GET /v1/sandboxes/{id}/placement`, and before creating one, `POST /v1/sandboxes/preview` ([placement policy §8.1](scheduling/placement-policy.md#81-previewing-a-request)) | No | No | No | No | No |
 | Trust report (endpoints, credentials by ref, external placements, limits) | ✅ `GET /v1/admin/trust-report` | No | No | No | No | No |
 | Tamper-evident audit log | ✅ hash chain + verify endpoint + JSON-lines export | Audit/OTel export (UNVERIFIED scope) | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Multi-tenant orgs/projects with quotas | ✅ | Orgs, seats, wallets | Orgs, tiers | Account plans | Teams | UNVERIFIED |
@@ -102,7 +102,7 @@ Boat is the developer-experience reference. Boat paths are relative to
 | HTTPS port URLs | `POST /host` (token or public) | `POST /v1/sandboxes/{id}/ports` | ✅ e2e | OpenSandbox with `ports: signed`: signed, time-limited URLs through its ingress gateway (route mode `uri`, Secure Access), with no header or key. Checked over public DNS and TLS on Azure, including WebSocket upgrades (wss) with the path after the signed prefix and the Origin header passed through. Daytona (signed preview URL) and Freestyle (public `*.style.dev` host) run live, 2026-10-29. |
 | SSH | `POST /sshkey` | — | 📋 | SSH gateway in backlog. |
 | Desktop / browser stream | `POST /desktop` | — | 📋 (Phase 4) | |
-| Egress policy | No API | Pool `egress: none`, `public` or `allowlist` | ✅ live (Kubernetes runtime) | OpenSandbox enforces it per sandbox with its egress sidecar (deny-all and a host allowlist checked live); Freestyle's firewall run live (`none` blocks outbound HTTPS, `public` allows it). Per-request allowlists 📋. |
+| Egress policy | No API | Pool `egress: none`, `public` or `allowlist` | ✅ live (Docker and Kubernetes) | OpenSandbox enforces it per sandbox with its egress sidecar (deny-all and a host allowlist checked live); Freestyle's firewall run live (`none` blocks outbound HTTPS, `public` allows it). Per-request allowlists 📋. |
 | Sandbox-to-node and sandbox-to-sandbox isolation | Platform-managed | Provided by the backend runtime; each pool declares its isolation and the trust report shows it | — | Differently does not enforce isolation itself. |
 
 ### 2.5 Lifecycle, persistence and snapshots
@@ -110,9 +110,9 @@ Boat is the developer-experience reference. Boat paths are relative to
 | Capability | Boat | Differently | Status | Notes |
 |---|---|---|---|---|
 | Stop keeping disk / start | Stop then resume on a new machine | `POST …/stop`, `POST …/start` | ✅ e2e | OpenSandbox's Kubernetes runtime with a snapshot registry: the root filesystem is committed and the pod freed (stop about 3.7 s, start about 2.7 s on Azure). Daytona and Freestyle run live (stop and start together in 4–14 s on Daytona, about 3.5 s on Freestyle). OpenSandbox's Docker runtime has no stop. |
-| Pause / resume (memory kept) | No | `POST …/pause`, `POST …/resume` | ✅ e2e | OpenSandbox's Docker runtime; OpenSandbox Fast Sandbox (`runtime: fastsandbox`, microVM checkpoint), run live: pause about 3 min for a 4 GiB desktop, resume 0.9 s; Freestyle run live (about 0.5 s, processes kept); Daytona's VM class 🧪. OpenSandbox's Kubernetes runtime keeps no memory, so it offers stop/start instead. |
+| Pause / resume (memory kept) | No | `POST …/pause`, `POST …/resume` | ✅ e2e | OpenSandbox's Docker runtime; OpenSandbox Fast Sandbox (`runtime: fastsandbox`, microVM checkpoint), run live: pause about 3 min for a 4 GiB desktop, resume 0.9 s; Freestyle run live (about 0.5 s, processes kept); Daytona's VM class 🧪; `agent-sandbox` on GKE with Pod Snapshots, also on warm pools (experimental; not run on GKE). OpenSandbox's Kubernetes runtime keeps no memory, so it offers stop/start instead. |
 | Disk snapshot | Automatic every minute | `POST …/snapshots {kind: disk}` | ✅ e2e | OpenSandbox on both runtimes (Kubernetes: an OCI image in the snapshot registry, ready in about 7 s). |
-| Memory snapshot | No | `kind: memory` | 🟡 | Freestyle (always memory+disk; run live, and a fork from one keeps running processes), Daytona VM class (🧪). OpenSandbox: not on the Docker or Kubernetes runtime (root filesystem only); Fast Sandbox and its QEMU VMState mode are documented to capture memory, unverified. |
+| Memory snapshot | No | `kind: memory` | 🟡 | Freestyle (always memory+disk; run live, and a fork from one keeps running processes), Daytona VM class (🧪), `agent-sandbox` on GKE with Pod Snapshots of gVisor pods (experimental; fake server only, not run on GKE). OpenSandbox: not on the Docker or Kubernetes runtime (root filesystem only); Fast Sandbox and its QEMU VMState mode are documented to capture memory, unverified. |
 | Fork | Disk copy | `POST …/fork` | ✅ e2e | Same pool as the source: snapshots are not portable. On Fast Sandbox the fork keeps the parent's disk, memory and processes (snapshot about 180 s for a 4 GiB desktop). |
 | A paused sandbox gives its pool slot back | No | Automatic on pools that checkpoint on pause (`lifecycle.pause-checkpoint`: Fast Sandbox, Freestyle); a resume on a full pool is queued (202) | ✅ | In-process tests and a capacity model ([capacity](scheduling/capacity.md)); not yet run on a full live pool. |
 | A pause in progress shows and refuses work | No | Status `pausing`: exec, file and port calls answer `invalid_state`. `POST …/resume` calls the pause off on Fast Sandbox and otherwise waits for it | ✅ live | Run on a real Fast Sandbox: resume during the upload 1.0 s, during the dump 41 s, processes and files kept ([capacity](scheduling/capacity.md#pausing)). The called-off checkpoint is not cleaned up. |
@@ -136,13 +136,13 @@ Boat is the developer-experience reference. Boat paths are relative to
 | Preemption on a full pool | n/a | `preemption.mode: idle` or `lru` pauses running sandboxes to make room for waiting work; `preemptible: false` opts a sandbox out | ✅ |
 | Switch which provider new sandboxes go to | n/a | `POST /v1/admin/pools/{name}/use` drains every other pool; running sandboxes stay; external pools need approval; every replica picks it up within about 5 s | ✅ |
 | One image name across providers | n/a | A template maps one name to each pool's own image or snapshot: `templates[].images` in the config file, or `PUT /v1/admin/templates/{name}` on a running server (operator keys only; `differently admin template set`). A request for the name is placed only on a pool that has one, a refusal names the missing template, and a sandbox never falls back to the plain name if its template is removed. `differently templates` shows what each pool boots. Run in tests and against dev-mode pools; not yet against a real provider, nor with two server processes on one database ([guide](guides/baselines.md)) | ✅ |
-| Watch the services around the sandboxes | n/a | `PUT /v1/admin/stacks/{name}` registers a deployment's services (OpenWork's Den, Gateway, Workbot and runner have their routes built in); each is probed for health, readiness and version about every 10 s, shown on the console's Stacks page, recorded in the audit log on change and exported as `differently_stack_component_up`. Read-only: nothing is deployed or changed. Tested against stand-in servers, not yet against a live OpenWork installation ([guide](guides/openwork.md#watch-openworks-services-from-differently)) | ✅ |
+| Watch the services around the sandboxes | n/a | `PUT /v1/admin/stacks/{name}` registers a deployment's services (OpenWork's Den, Gateway, Workbot and runner have their routes built in); each is probed for health, readiness and version about every 10 s, shown on the console's Applications page, recorded in the audit log on change and exported as `differently_stack_component_up`. Read-only: nothing is deployed or changed. Tested against stand-in servers, not yet against a live OpenWork installation ([guide](guides/openwork.md#watch-openworks-services-from-differently)) | ✅ |
 | Webhooks | 6 lifecycle events, HMAC | — | 📋 |
 | OpenTelemetry | Metrics + logs | Prometheus `/metrics`, structured JSON logs | 🟡 OTel traces 📋 |
 | Integrated coding agents (prompt, steer, events) | Yes | — | — (out of scope: Differently is the substrate agents run on) |
 | CI runners | GitHub Actions runners | — | — |
 | Web console | Yes | Built-in dashboard (operator + tenant views, same API), and a separate [console](../console/README.md) to host as static files or on Node with sign-in, with a live view of where sandboxes are routed and why, and a Providers page that sets each pool's prices, monthly budget and attestations beside a catalog of list prices | ✅ |
-| CLI | `boat` (~80 commands) | `differently` | ✅ core commands |
+| CLI | `boat` (~80 commands) | `differently`, including the [guided sandbox launch](guides/quickstart.md#launch-a-sandbox-interactively) in the terminal and local console | ✅ core commands |
 | SDKs | Python, TypeScript | TypeScript, Python, Go | ✅ |
 | OpenAPI spec | Public | [api/openapi.yaml](../api/openapi.yaml), served at `/openapi.yaml` | ✅ |
 
@@ -167,11 +167,12 @@ advertise it; an operation a backend lacks returns `unsupported_operation`
 | `lifecycle.pause-resume` | ✅ e2e (Docker and Fast Sandbox runtimes; memory kept); not on Kubernetes, which keeps no memory | 🧪 VM class only | ✅ live | As advertised | — |
 | `snapshots.disk` / `fork` | ✅ e2e (Docker; Kubernetes with a snapshot registry; Fast Sandbox) | ✅ live (fork from a disk snapshot) | ✅ live | As advertised | ✅ |
 | `snapshots.memory` | 🧪 opt-in per pool (Fast Sandbox) | 🧪 VM class only | ✅ live; always memory+disk | As advertised | — |
+| `ports.local` | HTTP/WebSocket via the authenticated lifecycle server proxy | — | — | — | — |
 | `ports.expose` | ✅ e2e with `ports: signed` (ingress gateway, signed time-limited URLs, no header); off otherwise | ✅ live; signed preview URL | ✅ live; public TLS host | As advertised | — |
-| `network.egress-control` | ✅ live with `egress: none` or `allowlist` (Kubernetes runtime) | — | ✅ live; firewall (deny by default; `egress: public` to allow) | As advertised | — |
+| `network.egress-control` | ✅ live with `egress: none` (Docker and Kubernetes) and `allowlist` (Kubernetes) | — | ✅ live; firewall (deny by default; `egress: public` to allow) | As advertised | — |
 | Max size | Server and runtime limits | 4 vCPU / 8 GiB / 10 GiB (provider default); the snapshot sets the size | 32 vCPU / 64 GiB / 256 GiB (plan-dependent); the default snapshot boots at 4 vCPU / 8 GiB / 32 GiB | Plugin limits | Host |
 | Idempotent create | Metadata lookup | Label lookup | Slug derived from sandbox ID | Required by the contract (sandbox ID is the key) | Directory per sandbox ID |
-| Provider-side TTL backstop | `timeout` (≥ 60 s) | `ttlMinutes` | `ttlSeconds` | `ttlSeconds` is passed; plugin's choice | n/a |
+| Provider-side TTL backstop | `timeout` and renew-expiration | `ttlMinutes` at creation, then a timer reset in minutes | `ttlSeconds` from VM creation, updated on TTL change | `ttlSeconds` is passed; plugin's choice | n/a |
 
 "e2e" for `opensandbox` means the [end-to-end suite](../test/e2e/README.md)
 and the [live adapter check](../test/opensandbox/README.md) pass against a
@@ -209,7 +210,7 @@ Against what Freestyle gives Workbot computers, as of 2026-10-29:
 | Idle auto-stop seeing port traffic | **Built for Fast Sandbox and run live**; not built for the others | With `runtime: fastsandbox`, OpenSandbox's own idle policy (fed by its gateway) pauses and wakes the sandbox, and Differently follows it. For the other runtimes, Differently sees exec, file and port calls, not requests sent straight to a port URL, so viewers call `keepalive`. OpenSandbox's gateway records that traffic in Redis (`gateway.activity`) and could feed Differently's idle clock. |
 | Wake on a port request | **Limitation** for the Kubernetes and Docker runtimes in OpenSandbox 1.2.0 | OpenSandbox's gateway wake-on-access covers Fast Sandbox only; the adapter passes it through with `runtime: fastsandbox` (run live: first response 0.67 s). A stopped sandbox wakes on the next API call (or `keepalive`), not on a hit to its URL. |
 | Per-request port URL lifetime | **Not built yet** | URLs last the pool's `portURLSeconds`; the ports API takes no `ttlSeconds`. |
-| Egress on the Docker runtime | **Not checked** | The setting is sent on both runtimes; enforcement was checked on Kubernetes only. |
+| Egress on the Docker runtime | **Checked locally** | A public BusyBox sandbox fetched an HTTP marker from a peer over IPv4. The same request timed out under deny-all with OpenSandbox 1.2.0 `dns+nft`. Both served HTTP through `sandbox open`. A DNS-only runtime failed restricted creation before readiness. |
 | Detached processes, PTY, SSH | **Not built yet** | OpenSandbox's execd offers background commands; not wired into the adapter. |
 | Fast Sandbox: pause speed, guest firewall, guest clock | **Limitation** of OpenSandbox 1.2.0; the clock is handled by Differently | Each pause uploads a full checkpoint (minutes for a 4 GiB desktop; sparse templates cut it by about a fifth, [research](research/fast-sandbox-pause-time.md)), so pools wait up to `checkpointTimeoutSeconds`; the stock guest kernel cannot load per-user firewall rules (a guest kernel with nftables can); OpenSandbox does not step the guest clock after a restore, so the adapter sets it after create and resume. Details in the [pools guide](guides/opensandbox-pools.md#measured-on-a-workbot-desktop). |
 
@@ -248,7 +249,7 @@ portable core only, and document every semantic difference. Mapping sketch:
    end-to-end suite has passed on a Fast Sandbox pool on a two-node
    cluster). Run Daytona's VM class (pause, memory snapshots) on an account
    that offers it.
-2. Use pool egress policy in placement, then per-request egress allow-lists.
+2. Add per-request destination allowlists to pool-mode placement.
 3. An SSH gateway.
 4. Detached processes and PTY sessions.
 5. Webhooks and OpenTelemetry traces.

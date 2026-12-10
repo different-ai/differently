@@ -31,17 +31,42 @@ jobs:
           - language: actions
             build-mode: none
     steps:
-      - uses: actions/checkout@v4
-      - if: matrix.language == 'go'
-        uses: actions/setup-go@v5
+      # A pull request checks out its merge commit: the first parent is the base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # A pull request into pre-release analyses only the languages it changes
+      # (.github/scripts/changes.sh). Pushes, the weekly run and pull requests
+      # into main, whose ruleset requires the results, analyse every language.
+      - id: changes
+        name: does this change ${{ matrix.language }} code?
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = pre-release ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            printf '%s\n' "$files" | .github/scripts/changes.sh > changes
+          else
+            .github/scripts/changes.sh --all > changes
+          fi
+          run=$(sed -n "s/^codeql-$LANGUAGE=//p" changes)
+          [ -n "$run" ] || { echo "::error::changes.sh says nothing about $LANGUAGE"; exit 1; }
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          [ "$run" = true ] || echo "::notice::no $LANGUAGE change, so no analysis"
+      - if: steps.changes.outputs.run == 'true' && matrix.language == 'go'
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: github/codeql-action/init@v3
+      - if: steps.changes.outputs.run == 'true'
+        uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-      - if: matrix.build-mode == 'autobuild'
-        uses: github/codeql-action/autobuild@v3
-      - uses: github/codeql-action/analyze@v3
+      - if: steps.changes.outputs.run == 'true' && matrix.build-mode == 'autobuild'
+        uses: github/codeql-action/autobuild@v4
+      - if: steps.changes.outputs.run == 'true'
+        uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}

@@ -20,13 +20,13 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: gofmt, vet and tests (default and experimental builds)
         run: make fmt-check vet test experimental
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: helm lint
         run: make helm-lint
 
@@ -34,10 +34,10 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: build
@@ -63,14 +63,14 @@ jobs:
       - uses: sigstore/cosign-installer@v3
       - name: sign checksums (keyless)
         run: cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*.tar.gz
       - name: chart
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
       - name: package chart
         run: helm package deploy/helm/differently --version "${GITHUB_REF_NAME#v}" --app-version "${GITHUB_REF_NAME#v}" -d dist
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
@@ -86,28 +86,40 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        image: [server, cli, console]
+        # The updater is published plain and, for a stack whose managed
+        # needs are on a cloud, with that cloud's CLI (build/updater.Dockerfile).
+        include:
+          - image: server
+          - image: cli
+          - image: console
+          - image: updater
+          - {image: updater, target: aws}
+          - {image: updater, target: gcp}
+          - {image: updater, target: azure}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/differently-${{ matrix.image }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+          flavor: |
+            suffix=${{ matrix.target && format('-{0}', matrix.target) || '' }},onlatest=true
       - id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: build/${{ matrix.image }}.Dockerfile
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -120,3 +132,23 @@ jobs:
       - uses: sigstore/cosign-installer@v3
       - name: sign image (keyless)
         run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/differently-${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+
+  # The website publishes from pre-release, and keeps the previous install
+  # guide while the release its files name is not published (site.yml). The
+  # site run that merging the release prep pull request started has finished
+  # long before this point, so publish the site again now that the archives
+  # and images are out. A workflow_dispatch made with GITHUB_TOKEN starts a
+  # run; the release event of a release made with it would not.
+  site:
+    needs: [binaries, images]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: publish the site from pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run site.yml --repo "$REPO" --ref pre-release
+          echo "::notice::Started site.yml on pre-release to publish the pages that name $GITHUB_REF_NAME: $GITHUB_SERVER_URL/$REPO/actions/workflows/site.yml"

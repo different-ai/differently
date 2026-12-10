@@ -1,0 +1,10 @@
+# This company's own changes, as an ordinary Compose override: more memory
+# for the API, and a third copy of the web app.
+services:
+  den:
+    deploy:
+      resources:
+        limits: {memory: 4G}
+  web:
+    deploy:
+      replicas: 3

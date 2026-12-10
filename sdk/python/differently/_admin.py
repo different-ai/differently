@@ -11,6 +11,7 @@ from .types import (
     CostModel,
     CreateOrganizationResult,
     CredentialRef,
+    DemoCatalog,
     Organization,
     Pool,
     Project,
@@ -175,6 +176,10 @@ class AdminSecrets:
     def list(self) -> List[Secret]:
         return self._http.json("GET", "/v1/admin/secrets").get("items") or []
 
+    def create(self, name: str, value: str) -> Secret:
+        """Stores a provider credential only if the name is unused."""
+        return self._http.json("POST", f"/v1/admin/secrets/{path_segment(name)}", json={"value": value})
+
     def put(self, name: str, value: str) -> Secret:
         """Stores or replaces a value. Pools using it switch to the new value without a restart."""
         return self._http.json("PUT", f"/v1/admin/secrets/{path_segment(name)}", json={"value": value})
@@ -273,13 +278,17 @@ class Admin:
         """Where workloads can go, where they went, and what Differently cannot prove."""
         return self._http.json("GET", "/v1/admin/trust-report")
 
+    def demo_catalog(self) -> DemoCatalog:
+        """Returns configured launcher entries and protected gateway status."""
+        return self._http.json("GET", "/v1/admin/demos")
+
     def verify_audit(self) -> AuditVerifyResult:
         """Verifies the hash chain of the whole audit log."""
         return self._http.json("GET", "/v1/admin/audit/verify")
 
-    def terminate_sandbox(self, sandbox_id: str, *, reason: Optional[str] = None) -> SandboxInfo:
+    def terminate_sandbox(self, sandbox_id: str, *, reason: Optional[str] = None, skip_backend: Optional[bool] = None) -> SandboxInfo:
         """Terminates any tenant's sandbox."""
-        body: Any = compact(reason=reason)
+        body: Any = compact(reason=reason, skipBackend=skip_backend)
         return self._http.json("POST", f"/v1/admin/sandboxes/{path_segment(sandbox_id)}/terminate", json=body)
 
     def reconcile(self) -> None:

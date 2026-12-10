@@ -28,6 +28,7 @@ type PoolView struct {
 	Healthy      bool
 	HealthDetail string
 	Active       int
+	Reported     *api.RuntimeSelection
 	// Spent is the pool's estimated spend this calendar month, filled in for
 	// pools with a budget. SpendUnknown says it could not be read; such a
 	// pool takes no new work, so a budget is never passed unseen.
@@ -50,8 +51,10 @@ type Input struct {
 	// template that no longer exists. The template limited where it could
 	// run, so it must not now run with the name passed to a backend as
 	// given: no pool is eligible.
-	TemplateRemoved bool
-	Now             time.Time
+	TemplateRemoved   bool
+	EgressCeiling     *api.Egress
+	StorageHomeRegion string
+	Now               time.Time
 }
 
 // Effective is the merged policy for one request.
@@ -61,6 +64,7 @@ type Effective struct {
 	DeniedPools    []string
 	ExternalPools  []string // approved external pools; empty means none
 	Regions        []string // nil means any
+	AllowedEgress  []string // nil means any
 	Strategy       string
 	MaxCostPerHour float64
 	MaxQueue       time.Duration
@@ -80,7 +84,8 @@ func ValidStrategy(s string) bool {
 	return s == api.StrategyPrivateFirst || s == api.StrategyCost || s == api.StrategySpread
 }
 
-func stricter(a, b string) string {
+// NarrowerExternal returns the stricter external mode, treating empty as unspecified.
+func NarrowerExternal(a, b string) string {
 	if b == "" {
 		return a
 	}
@@ -122,10 +127,11 @@ func Merge(in Input) Effective {
 				globalExternal = p.External
 			}
 		} else {
-			eff.External = stricter(eff.External, p.External)
+			eff.External = NarrowerExternal(eff.External, p.External)
 		}
 		eff.AllowedPools = intersect(eff.AllowedPools, p.AllowedPools)
 		eff.Regions = intersect(eff.Regions, p.AllowedRegions)
+		eff.AllowedEgress = intersect(eff.AllowedEgress, p.AllowedEgress)
 		eff.DeniedPools = append(eff.DeniedPools, p.DeniedPools...)
 		externalPools = intersect(externalPools, p.ExternalPools)
 		eff.RequiredAttestations = append(eff.RequiredAttestations, p.RequiredAttestations...)
@@ -139,17 +145,18 @@ func Merge(in Input) Effective {
 			eff.MaxQueue = q
 		}
 	}
-	eff.External = stricter(globalExternal, eff.External)
+	eff.External = NarrowerExternal(globalExternal, eff.External)
 	classExternal := in.Classification.External
 	if classExternal == "" {
 		classExternal = api.ExternalNever
 	}
-	eff.External = stricter(eff.External, classExternal)
+	eff.External = NarrowerExternal(eff.External, classExternal)
 	eff.RequiredAttestations = append(eff.RequiredAttestations, in.Classification.RequiredAttestations...)
 	if pl := in.Sandbox.Placement; pl != nil {
-		eff.External = stricter(eff.External, pl.External)
+		eff.External = NarrowerExternal(eff.External, pl.External)
 		eff.AllowedPools = intersect(eff.AllowedPools, pl.AllowedPools)
 		eff.Regions = intersect(eff.Regions, pl.Regions)
+		eff.AllowedEgress = intersect(eff.AllowedEgress, pl.AllowedEgress)
 		eff.RequiredAttestations = append(eff.RequiredAttestations, pl.RequiredAttestations...)
 		if pl.Strategy != "" {
 			eff.Strategy = pl.Strategy
@@ -194,8 +201,9 @@ func PolicyReasons(eff Effective, p api.Pool, now time.Time) []string {
 
 // Result is a placement decision plus the ranked pools to try in order.
 type Result struct {
-	Decision *api.PlacementDecision
-	Ranked   []string
+	Decision   *api.PlacementDecision
+	Ranked     []string
+	Selections map[string]api.RuntimeSelection
 	// Err is set when no pool can ever satisfy the request.
 	Err *api.Error
 }
@@ -216,8 +224,9 @@ func Decide(in Input) Result {
 	}
 
 	type cand struct {
-		view api.CandidateEvaluation
-		pv   PoolView
+		view    api.CandidateEvaluation
+		pv      PoolView
+		runtime api.RuntimeSelection
 	}
 	var cands []cand
 	capabilityOnly, attestationOnly, templateOnly := 0, 0, 0
@@ -242,6 +251,17 @@ func Decide(in Input) Result {
 		}
 		usable := ev.Eligible
 		why := PolicyReasons(eff, p, now)
+		if in.StorageHomeRegion != "" && !strings.EqualFold(p.Region, in.StorageHomeRegion) {
+			why = append(why, "compute requires co-location with the writable storage home")
+		}
+		runtime := RuntimeFor(pv, sb.PreferredCapabilities)
+		ev.UnmetPreferences = runtime.UnmetPreferences
+		if eff.AllowedEgress != nil && !slices.Contains(eff.AllowedEgress, runtime.Egress.Mode) {
+			why = append(why, "egress mode "+runtime.Egress.Mode+" is not allowed")
+		}
+		if in.EgressCeiling != nil && !EgressWithin(runtime.Egress, *in.EgressCeiling) {
+			why = append(why, "egress would exceed the previous workspace writer's configuration")
+		}
 		for _, w := range why {
 			reject("%s", w)
 		}
@@ -273,7 +293,7 @@ func Decide(in Input) Result {
 			}
 		}
 		cost := p.CostModel.HourlyCost(sb.Resources)
-		ev.EstimatedCost = cost
+		ev.EstimatedCost, ev.CostCurrency = cost, p.CostModel.PricedCurrency()
 		if eff.MaxCostPerHour > 0 && cost > eff.MaxCostPerHour {
 			reject("estimated cost %.4f/h exceeds ceiling %.4f/h", cost, eff.MaxCostPerHour)
 		}
@@ -303,7 +323,7 @@ func Decide(in Input) Result {
 				ev.Reasons = append(ev.Reasons, "insufficient free capacity")
 			}
 		}
-		cands = append(cands, cand{view: ev, pv: pv})
+		cands = append(cands, cand{view: ev, pv: pv, runtime: runtime})
 	}
 
 	privateReady := false
@@ -337,6 +357,12 @@ func Decide(in Input) Result {
 	sort.SliceStable(ready, func(i, j int) bool {
 		a, b := ready[i], ready[j]
 		ap, bp := a.view.Trust == api.TrustPrivate, b.view.Trust == api.TrustPrivate
+		if eff.Strategy == api.StrategyPrivateFirst && ap != bp {
+			return ap
+		}
+		if x, y := len(a.view.UnmetPreferences), len(b.view.UnmetPreferences); x != y {
+			return x < y
+		}
 		switch eff.Strategy {
 		case api.StrategyCost:
 			if a.view.EstimatedCost != b.view.EstimatedCost {
@@ -366,10 +392,11 @@ func Decide(in Input) Result {
 		return a.view.Pool < b.view.Pool
 	})
 
-	res := Result{Decision: dec}
+	res := Result{Decision: dec, Selections: make(map[string]api.RuntimeSelection, len(ready))}
 	rank := map[string]int{}
 	for i, c := range ready {
 		res.Ranked = append(res.Ranked, c.view.Pool)
+		res.Selections[c.view.Pool] = c.runtime
 		rank[c.view.Pool] = i + 1
 	}
 	eligible := 0
@@ -384,7 +411,11 @@ func Decide(in Input) Result {
 	switch {
 	case len(res.Ranked) > 0:
 		dec.Outcome, dec.Pool = "placed", res.Ranked[0]
+		dec.Selected = &ready[0].runtime
 		dec.Reason = fmt.Sprintf("selected %s by %s strategy", res.Ranked[0], eff.Strategy)
+		if len(sb.PreferredCapabilities) != 0 {
+			dec.Reason += fmt.Sprintf(" (%d of %d preferences satisfied)", len(sb.PreferredCapabilities)-len(dec.Selected.UnmetPreferences), len(sb.PreferredCapabilities))
+		}
 	case eligible > 0:
 		dec.Outcome = "waiting"
 		dec.Reason = "eligible pools exist but none can take the sandbox now; it stays queued"

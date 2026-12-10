@@ -13,10 +13,9 @@
 #   - with a CNI that enforces NetworkPolicy, the server may reach only DNS,
 #     its database, OpenSandbox and enabled providers.
 #
-# The defaults are also evaluation-sized: one server replica with the
-# in-memory store. For production, set config.store.driver=postgres, point
-# postgresql.external at a managed PostgreSQL or a CloudNativePG cluster, and
-# raise server.replicas. See docs/deploy/kubernetes.md.
+# The control plane defaults to one server replica with SQLite on one
+# persistent volume. For multiple replicas, opt in to shared PostgreSQL.
+# See docs/deploy/kubernetes.md.
 
 global:
   # Replaces the registry of every image, for a private mirror
@@ -41,9 +40,8 @@ commonLabels: {}
 # typos fail at `helm install` time.
 #
 # Keys the chart writes itself:
-#   - listen (from server.containerPort), dataDir (/var/lib/differently, an
-#     emptyDir) and metrics (from metrics.port);
-#   - store.driver (memory unless you set it below) and publicURL (the first
+#   - listen (from server.containerPort), dataDir (/var/lib/differently) and metrics (from metrics.port);
+#   - store.driver (sqlite unless you set it below) and publicURL (the first
 #     ingress host when empty);
 #   - pools: the opensandbox block first, then config.pools, then providers.*.
 #
@@ -63,11 +61,12 @@ config:
   publicURL: ""
 
   store:
+    # file/sqlite - durable on the chart claim or server.dataClaim; requires one replica.
     # memory   - state is lost on restart; requires server.replicas=1.
     #            Evaluation only.
     # postgres - requires postgresql.embedded.enabled (evaluation only) or
     #            postgresql.external (production).
-    driver: memory
+    driver: sqlite
 
   defaults:
     # Quotas applied to new organizations and projects. 0 means unlimited.
@@ -388,6 +387,8 @@ postgresql:
   external:
     existingSecret: ""
     existingSecretKey: database-url
+    # Existing Secret containing ca.crt for sslrootcert=/etc/differently-db/ca.crt.
+    caSecret: ""
     url: ""
 
 # Schema migrations (`differently-server migrate`, idempotent). Only used
@@ -421,8 +422,15 @@ server:
   # server.image at that image and set this to true, or the chart refuses
   # pools of those kinds.
   experimentalAdapters: false
-  # Must be 1 with config.store.driver=memory.
+  # A second replica requires shared PostgreSQL.
   replicas: 1
+  # Optional existing claim for SQLite or file storage. Otherwise the chart
+  # creates a ReadWriteOnce claim and keeps it on uninstall.
+  dataClaim: ""
+  persistence:
+    size: 10Gi
+    # Empty uses the cluster default StorageClass.
+    storageClass: ""
   containerPort: 8080
   # Run `differently-server preflight` as an init container so configuration
   # and environment errors appear in `kubectl logs -c preflight`.
@@ -625,12 +633,21 @@ networkPolicy:
       databaseCIDRs: []
       databasePort: 5432
       # Destinations for TCP 443 when any provider is enabled (providers.*,
-      # or a config.pools entry with trust: external). Provider IPs are not
-      # stable, so this is usually 0.0.0.0/0 or your egress proxy.
+      # a config.pools entry with trust: external, or workspace storage).
+      # Cloud IPs can change, so point this at provider ranges or your
+      # egress proxy.
       providerCIDRs: ["0.0.0.0/0"]
       # Also allow TCP 443 to providerCIDRs for providers added at runtime
       # (dashboard or API), such as Daytona or Freestyle with a stored key.
       runtimeProviders: false
+      # Let the server authenticate to Google Cloud through GKE's metadata server.
+      gkeWorkloadIdentity: false
+      # Let the server get AWS credentials from the EKS Pod Identity Agent.
+      eksPodIdentity: false
+      # Let the server get the EC2 instance role from the instance metadata
+      # service. Only for awsIdentity default on nodes whose role the server
+      # should use; it also exposes the rest of the metadata service.
+      awsInstanceMetadata: false
       # The OpenSandbox server, allowed when any pool uses the opensandbox
       # adapter. Exec and file traffic goes through its proxy (with
       # opensandbox.useServerProxy=true), so only this port is needed.

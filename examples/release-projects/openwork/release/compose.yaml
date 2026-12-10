@@ -1,0 +1,113 @@
+# OpenWork 0.18.46 as a Compose application.
+#
+# This is OpenWork's own evaluation Compose file with two changes: the public
+# addresses and the database URL are variables, and the first sign-in is
+# private by default.
+#
+#   docker compose --env-file .env up -d --wait
+#
+# Optional parts are the other compose.*.yaml files, merged with -f.
+name: openwork
+
+services:
+  # MySQL in a container. Set OPENWORK_DATABASE_URL to use another database;
+  # the services wait for this one only when it runs.
+  mysql:
+    image: mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb
+    command:
+      - --performance_schema=OFF
+      - --innodb-buffer-pool-size=128M
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+      MYSQL_DATABASE: openwork_den
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -ppassword --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    volumes:
+      - mysql:/var/lib/mysql
+
+  # Database migrations. Runs to completion before the API starts.
+  den-migrate:
+    image: ghcr.io/different-ai/openwork-den-api:0.18.46@sha256:e254a3842e7ecb6d0c7128b5f17201e92ac4ee566ad82c70c468938a3faa6407
+    depends_on:
+      mysql: {condition: service_healthy, required: false}
+    restart: "no"
+    entrypoint: ["sh", "-lc"]
+    command: ["cd /app/ee/packages/den-db && (node ./dist/scripts/bootstrap.js || node --import tsx ./dist/scripts/bootstrap.js)"]
+    environment:
+      DATABASE_URL: ${OPENWORK_DATABASE_URL:-mysql://root:password@mysql:3306/openwork_den}
+      DEN_DB_ENCRYPTION_KEY: ${OPENWORK_DB_ENCRYPTION_KEY:?Set OPENWORK_DB_ENCRYPTION_KEY to at least 32 random characters}
+
+  # Den API: sign-in, organizations, policy and the control-plane API.
+  den:
+    image: ghcr.io/different-ai/openwork-den-api:0.18.46@sha256:e254a3842e7ecb6d0c7128b5f17201e92ac4ee566ad82c70c468938a3faa6407
+    restart: unless-stopped
+    depends_on:
+      mysql: {condition: service_healthy, required: false}
+      den-migrate: {condition: service_completed_successfully}
+    ports:
+      - "127.0.0.1:${OPENWORK_API_PORT:-8788}:8788"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    environment:
+      PORT: "8788"
+      NODE_ENV: production
+      DEN_DEPLOYMENT: self_hosted
+      DATABASE_URL: ${OPENWORK_DATABASE_URL:-mysql://root:password@mysql:3306/openwork_den}
+      BETTER_AUTH_SECRET: ${OPENWORK_AUTH_SECRET:?Set OPENWORK_AUTH_SECRET to at least 32 random characters}
+      DEN_DB_ENCRYPTION_KEY: ${OPENWORK_DB_ENCRYPTION_KEY:?Set OPENWORK_DB_ENCRYPTION_KEY to at least 32 random characters}
+      DEN_MAINTENANCE_TOKEN: ${OPENWORK_MAINTENANCE_TOKEN:?Set OPENWORK_MAINTENANCE_TOKEN to at least 32 random characters}
+      BETTER_AUTH_URL: ${OPENWORK_WEB_URL:-http://localhost:3005}
+      DEN_BASE_URL: ${OPENWORK_WEB_URL:-http://localhost:3005}
+      DEN_API_PUBLIC_URL: ${OPENWORK_API_URL:-http://localhost:8788}
+      DEN_MCP_RESOURCE_URL: ${OPENWORK_API_URL:-http://localhost:8788}/mcp
+      CORS_ORIGINS: ${OPENWORK_WEB_URL:-http://localhost:3005},${OPENWORK_API_URL:-http://localhost:8788}
+      DEN_BETTER_AUTH_TRUSTED_ORIGINS: ${OPENWORK_WEB_URL:-http://localhost:3005},${OPENWORK_API_URL:-http://localhost:8788}
+      DEN_ORG_MODE: single_org
+      DEN_SINGLE_ORG_NAME: ${OPENWORK_ORG_NAME:-OpenWork}
+      DEN_SINGLE_ORG_SLUG: default
+      # The first administrator claims the organization at /setup with the
+      # setup code. Nobody else can sign up.
+      DEN_SINGLE_ORG_ALLOW_PUBLIC_SIGNUP: ${OPENWORK_ALLOW_SIGNUP:-false}
+      DEN_SINGLE_ORG_OWNER_EMAILS: ${OPENWORK_OWNER_EMAILS:?Set OPENWORK_OWNER_EMAILS to who may complete the first sign-in}
+      DEN_INITIAL_ADMIN_BOOTSTRAP_CODE: ${OPENWORK_SETUP_CODE:?Set OPENWORK_SETUP_CODE to a one-time code}
+      DEN_REQUIRE_EMAIL_VERIFICATION: "false"
+      PROVISIONER_MODE: stub
+      WORKER_URL_TEMPLATE: https://workers.local/{workerId}
+
+  # Den Web: the browser app for sign-in and organization administration.
+  web:
+    image: ghcr.io/different-ai/openwork-den-web:0.18.46@sha256:82affe9e09523852dbdb8ffd8c9ac36763a4f7d5d4e4c94d5e2b513e37e04a7b
+    restart: unless-stopped
+    depends_on:
+      den: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:${OPENWORK_WEB_PORT:-3005}:3005"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3005/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    environment:
+      NODE_ENV: production
+      DEN_BASE_URL: ${OPENWORK_WEB_URL:-http://localhost:3005}
+      DEN_API_BASE: http://den:8788                    # inside the network; never sent to desktops
+      DEN_API_PUBLIC_URL: ${OPENWORK_API_URL:-http://localhost:8788}
+      DEN_AUTH_ORIGIN: ${OPENWORK_WEB_URL:-http://localhost:3005}
+      DEN_WEB_PUBLIC_ORIGIN: ${OPENWORK_WEB_URL:-http://localhost:3005}
+      DEN_WEB_OPENWORK_AUTH_CALLBACK_URL: ${OPENWORK_WEB_URL:-http://localhost:3005}
+      DEN_ORG_MODE: single_org
+      DEN_SINGLE_ORG_NAME: ${OPENWORK_ORG_NAME:-OpenWork}
+      DEN_SINGLE_ORG_SLUG: default
+      DEN_SINGLE_ORG_ALLOW_PUBLIC_SIGNUP: ${OPENWORK_ALLOW_SIGNUP:-false}
+
+volumes:
+  mysql:

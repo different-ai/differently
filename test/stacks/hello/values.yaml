@@ -1,0 +1,24 @@
+# A test chart: nginx as the service, and a migration that really connects
+# to the MySQL it is given. test/stacks/check.sh deploys it.
+image:
+  web: nginx:1.27.3-alpine
+  migrate: mysql:8.4
+
+replicas: 1
+
+# The check sets this to see what a failed migration leaves behind.
+failMigration: false
+publicUrl: http://localhost
+
+secret:
+  # Required: the name of the Secret that holds DATABASE_URL and APP_SECRET.
+  existingSecret: ""
+
+worker:
+  # A second service that asks Differently for sandboxes, with the key in
+  # a Secret of its own.
+  enabled: false
+  existingSecret: ""
+  differently:
+    url: ""
+    project: ""

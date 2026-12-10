@@ -1,0 +1,926 @@
+{
+  "namespace": "check",
+  "objects": [
+    {
+      "kind": "ConfigMap",
+      "name": "check-settings",
+      "role": "config",
+      "data": {
+        "keys": [
+          "FEATURES",
+          "LOG_LEVEL",
+          "ROUTER_URL"
+        ],
+        "values": {
+          "FEATURES": "search,export",
+          "LOG_LEVEL": "info",
+          "ROUTER_URL": "http://check-router.check:8000"
+        },
+        "readBy": [
+          "Deployment check-web, as variables"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "CronJob",
+      "name": "check-audit",
+      "role": "schedule",
+      "workload": {
+        "schedule": "0 3 * * *",
+        "concurrency": "Forbid",
+        "containers": [
+          {
+            "name": "audit",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "audit"
+            ],
+            "env": [
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ]
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "CronJob",
+      "name": "check-prune",
+      "role": "schedule",
+      "workload": {
+        "schedule": "30 4 * * 0",
+        "timeZone": "Europe/Paris",
+        "concurrency": "Forbid",
+        "containers": [
+          {
+            "name": "prune",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "prune"
+            ],
+            "env": [
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ]
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "CronJob",
+      "name": "check-sync",
+      "role": "schedule",
+      "workload": {
+        "schedule": "*/15 * * * *",
+        "concurrency": "Forbid",
+        "containers": [
+          {
+            "name": "sync",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "sync"
+            ],
+            "env": [
+              {
+                "name": "API_URL",
+                "value": "https://api.check.example.com"
+              },
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ]
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "name": "check-api",
+      "role": "service",
+      "workload": {
+        "autoscale": {
+          "target": "Deployment check-api",
+          "min": 1,
+          "max": 4,
+          "cpu": 70
+        },
+        "containers": [
+          {
+            "name": "api",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "api"
+            ],
+            "ports": [
+              8080
+            ],
+            "namedPorts": {
+              "http": 8080
+            },
+            "env": [
+              {
+                "name": "PUBLIC_URL",
+                "value": "https://api.check.example.com"
+              },
+              {
+                "name": "WORKER_URL",
+                "value": "http://check-worker:9000"
+              },
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ],
+            "probes": [
+              "readiness http /ready on http",
+              "startup http /health on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 8080,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              },
+              {
+                "kind": "startup",
+                "how": "http",
+                "path": "/health",
+                "scheme": "HTTP",
+                "port": 8080,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 30
+              }
+            ],
+            "cpu": "500m",
+            "memory": "512Mi"
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "name": "check-router",
+      "role": "service",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "router",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "router"
+            ],
+            "ports": [
+              8000
+            ],
+            "namedPorts": {
+              "http": 8000
+            },
+            "env": [
+              {
+                "name": "UPSTREAM",
+                "value": "http://check-web.check"
+              }
+            ],
+            "probes": [
+              "readiness tcp on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "tcp",
+                "port": 8000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
+            ],
+            "cpu": "100m",
+            "memory": "128Mi"
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "name": "check-web",
+      "role": "service",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "web",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "web"
+            ],
+            "ports": [
+              3000
+            ],
+            "namedPorts": {
+              "http": 3000
+            },
+            "env": [
+              {
+                "name": "PUBLIC_URL",
+                "value": "https://web.check.example.com"
+              },
+              {
+                "name": "API_URL",
+                "value": "http://check-api:8080"
+              },
+              {
+                "name": "SESSION_SECRET",
+                "secret": "differently-check",
+                "key": "SESSION_SECRET"
+              }
+            ],
+            "envFrom": [
+              "ConfigMap check-settings"
+            ],
+            "probes": [
+              "readiness http /ready on http",
+              "liveness http /health on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 3000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              },
+              {
+                "kind": "liveness",
+                "how": "http",
+                "path": "/health",
+                "scheme": "HTTP",
+                "port": 3000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
+            ],
+            "cpu": "250m",
+            "memory": "256Mi"
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Deployment",
+      "name": "check-worker",
+      "role": "service",
+      "workload": {
+        "replicas": 1,
+        "containers": [
+          {
+            "name": "worker",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "worker"
+            ],
+            "ports": [
+              9000
+            ],
+            "namedPorts": {
+              "http": 9000
+            },
+            "env": [
+              {
+                "name": "API_URL",
+                "value": "http://check-api.check.svc.cluster.local:8080/internal"
+              },
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ],
+            "probes": [
+              "readiness http /ready on http"
+            ],
+            "checks": [
+              {
+                "kind": "readiness",
+                "how": "http",
+                "path": "/ready",
+                "scheme": "HTTP",
+                "port": 9000,
+                "initialDelaySeconds": 0,
+                "periodSeconds": 10,
+                "timeoutSeconds": 1,
+                "failureThreshold": 3
+              }
+            ],
+            "cpu": "250m",
+            "memory": "512Mi",
+            "mounts": [
+              {
+                "path": "/data",
+                "volume": "files",
+                "source": "PersistentVolumeClaim check-files"
+              }
+            ]
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "HorizontalPodAutoscaler",
+      "name": "check-api",
+      "role": "autoscale",
+      "autoscale": {
+        "target": "Deployment check-api",
+        "min": 1,
+        "max": 4,
+        "cpu": 70
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Ingress",
+      "name": "check",
+      "role": "ingress",
+      "route": {
+        "paths": [
+          {
+            "host": "web.check.example.com",
+            "path": "/",
+            "pathType": "Prefix",
+            "service": "check-web",
+            "port": "http"
+          },
+          {
+            "host": "chat.check.example.com",
+            "path": "/",
+            "pathType": "Prefix",
+            "service": "check-web",
+            "port": "http"
+          },
+          {
+            "host": "api.check.example.com",
+            "path": "/v1/stream",
+            "pathType": "Prefix",
+            "service": "check-api",
+            "port": "http"
+          },
+          {
+            "host": "api.check.example.com",
+            "path": "/",
+            "pathType": "Prefix",
+            "service": "check-api",
+            "port": "http"
+          }
+        ],
+        "tls": true
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Ingress",
+      "name": "check-gateway",
+      "role": "ingress",
+      "route": {
+        "paths": [
+          {
+            "host": "models.check.example.com",
+            "path": "/",
+            "pathType": "Prefix",
+            "service": "check-router",
+            "port": "http"
+          }
+        ],
+        "tls": true
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Job",
+      "name": "check-migrate",
+      "role": "migration",
+      "workload": {
+        "hook": "pre-install,pre-upgrade",
+        "containers": [
+          {
+            "name": "migrate",
+            "image": "registry.example.com/platforms@sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f",
+            "args": [
+              "migrate"
+            ],
+            "env": [
+              {
+                "name": "DATABASE_URL",
+                "secret": "differently-check",
+                "key": "DATABASE_URL"
+              }
+            ]
+          }
+        ],
+        "pullSecrets": [
+          "differently-check-pull"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "PersistentVolumeClaim",
+      "name": "check-files",
+      "role": "volume",
+      "volume": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "size": "5Gi",
+        "usedBy": [
+          "Deployment check-worker"
+        ],
+        "pods": 1
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Secret",
+      "name": "differently-check",
+      "role": "secret",
+      "data": {
+        "keys": [
+          "DATABASE_URL",
+          "SESSION_SECRET"
+        ],
+        "given": true,
+        "readBy": [
+          "CronJob check-audit, as variables",
+          "CronJob check-prune, as variables",
+          "CronJob check-sync, as variables",
+          "Deployment check-api, as variables",
+          "Deployment check-web, as variables",
+          "Deployment check-worker, as variables",
+          "Job check-migrate, as variables"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Secret",
+      "name": "differently-check-pull",
+      "role": "pull secret",
+      "data": {
+        "given": true,
+        "readBy": [
+          "CronJob check-audit, to pull its images",
+          "CronJob check-prune, to pull its images",
+          "CronJob check-sync, to pull its images",
+          "Deployment check-api, to pull its images",
+          "Deployment check-router, to pull its images",
+          "Deployment check-web, to pull its images",
+          "Deployment check-worker, to pull its images",
+          "Job check-migrate, to pull its images"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-api",
+      "role": "address",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 8080,
+            "target": "http"
+          }
+        ],
+        "workloads": [
+          "Deployment check-api"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-router",
+      "role": "address",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 8000,
+            "target": "http"
+          }
+        ],
+        "workloads": [
+          "Deployment check-router"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-web",
+      "role": "address",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 80,
+            "target": "http"
+          }
+        ],
+        "workloads": [
+          "Deployment check-web"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    },
+    {
+      "kind": "Service",
+      "name": "check-worker",
+      "role": "address",
+      "address": {
+        "type": "ClusterIP",
+        "ports": [
+          {
+            "name": "http",
+            "port": 9000,
+            "target": "http"
+          }
+        ],
+        "workloads": [
+          "Deployment check-worker"
+        ]
+      },
+      "on": {
+        "cloud-run": {
+          "runs": true
+        },
+        "cluster": {
+          "runs": true
+        },
+        "container-apps": {
+          "runs": true
+        },
+        "ecs": {
+          "runs": true
+        }
+      }
+    }
+  ],
+  "rewrites": [
+    {
+      "where": "ConfigMap check-settings, key ROUTER_URL",
+      "value": "http://check-router.check:8000",
+      "service": "check-router",
+      "to": "https://{check-router}"
+    },
+    {
+      "where": "Deployment check-api, container api, env WORKER_URL",
+      "value": "http://check-worker:9000",
+      "service": "check-worker",
+      "to": "https://{check-worker}"
+    },
+    {
+      "where": "Deployment check-router, container router, env UPSTREAM",
+      "value": "http://check-web.check",
+      "service": "check-web",
+      "to": "https://{check-web}"
+    },
+    {
+      "where": "Deployment check-web, container web, env API_URL",
+      "value": "http://check-api:8080",
+      "service": "check-api",
+      "to": "https://{check-api}"
+    },
+    {
+      "where": "Deployment check-worker, container worker, env API_URL",
+      "value": "http://check-api.check.svc.cluster.local:8080/internal",
+      "service": "check-api",
+      "to": "https://{check-api}/internal"
+    }
+  ],
+  "platforms": [
+    {
+      "platform": "cluster",
+      "runs": true
+    },
+    {
+      "platform": "ecs",
+      "runs": true,
+      "notes": [
+        "Deployment check-worker, container worker: no Ingress reaches it, so on ECS its HTTP readiness probe becomes a container health check, which needs a program in the image to run; the chart gives none, so readiness falls back to the task staying up",
+        "CronJob check-audit: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-sync: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-prune: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"
+      ]
+    },
+    {
+      "platform": "cloud-run",
+      "runs": true,
+      "notes": [
+        "PersistentVolumeClaim check-files: ReadWriteOnce, used by one pod, so on Cloud Run it is a Filestore share over NFS, never a Cloud Storage bucket; Filestore's smallest instance holds 1 TiB, and the old and new revisions both mount it while an update moves traffic",
+        "CronJob check-audit: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-sync: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-prune: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"
+      ]
+    },
+    {
+      "platform": "container-apps",
+      "runs": true,
+      "notes": [
+        "CronJob check-audit: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-sync: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy",
+        "CronJob check-prune: it says concurrencyPolicy: Forbid, and a container service starts a scheduled run whether or not the last one ended; only a cluster keeps the policy"
+      ]
+    }
+  ]
+}

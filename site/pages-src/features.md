@@ -1,9 +1,11 @@
 ---
 title: Features
-description: What OpenSandbox provides, what Differently adds on top, and how that compares to using a single provider.
+description: Sandbox runtimes, placement, quotas and audit, plus optional cloud infrastructure and application stacks.
 ---
 
-Differently is an orchestration and resource-management layer. It does not run sandboxes itself: it decides where each one runs and keeps account of it. Its default private runtime is [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox), run by the operator; other pools can be Daytona or Freestyle, one of the [experimental provider adapters](/differently/docs/providers/) compiled in with a build tag (E2B, the cloud providers' sandbox services and more), or any service that speaks the [adapter protocol](/differently/docs/adapters/specification/).
+## Sandbox execution
+
+For applications that run code on demand, Differently selects an execution pool, enforces quotas and records the placement. Its default private runtime is [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox), run by the operator; other pools can be Daytona or Freestyle, one of the [experimental provider adapters](/differently/docs/providers/) compiled in with a build tag (E2B, the cloud providers' sandbox services and more), or any service that speaks the [adapter protocol](/differently/docs/adapters/specification/).
 
 :::caution[Pre-release]
 CI runs the end-to-end suite against a real OpenSandbox server on the Docker runtime on every pull request. On 2026-10-29 it also passed on the Kubernetes runtime (single-node k3s; 14 of 14, every test it then had), and 14 of its then 18 tests ran on a Fast Sandbox microVM pool on a two-node k3s cluster and passed; those two runs have not been repeated. Daytona and Freestyle ran against live accounts the same day. Node drains, more than one KVM node, managed clusters and live accounts for the other managed providers are not verified yet. See the [roadmap](/differently/docs/roadmap/).
@@ -64,3 +66,11 @@ Using one sandbox provider or one runtime directly is simpler to start with. The
 | Lock-in | The provider's API and pricing | Apache-2.0 control plane you run, adapters you can write |
 
 What Differently does not do: it does not enforce isolation or egress itself. Those belong to the runtime behind each pool, and Differently reports what each pool declares. For the endpoint-by-endpoint comparison with other products, see [feature parity](/differently/docs/feature-parity/) and the [competitive landscape](/differently/docs/competitive-landscape/).
+
+## Application stacks
+
+Deploy a Helm chart to a Kubernetes cluster you control. The chart declares
+what the application needs. Your setup file selects the target and supplies
+the database, cache, object storage or credential references. Review the
+changes in the CLI or the local console before applying them with Helm and,
+for managed infrastructure, OpenTofu or Terraform. [Application deployment guide](/differently/docs/stacks/deploy/)

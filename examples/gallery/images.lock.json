@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "sourceRevision": "ad1001b2c55c23b1a25964879f2d16c0580bcda4",
+  "workflowRun": "https://github.com/different-ai/differently/actions/runs/46779974710",
+  "images": {
+    "sample-web": {
+      "reference": "ghcr.io/different-ai/differently-gallery-web@sha256:2f939f3b71495b4771ccfda93cf9c52e63dc779005227b1dea92e778eb5a3195",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "blender": {
+      "reference": "ghcr.io/different-ai/differently-gallery-blender@sha256:34053bd7b8360a6095055826502aa2284ce32b650469e98fa83b1e8e687fe59c",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "doom": {
+      "reference": "ghcr.io/different-ai/differently-gallery-doom@sha256:e9c7ab350ad83aefec29ca29cbacbc69ecefb0f1f1e039a07b77eafd6097c539",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    }
+  }
+}

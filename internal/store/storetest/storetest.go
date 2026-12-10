@@ -19,9 +19,11 @@ import (
 func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("ConcurrentAdmissionRespectsQueueLimit", func(t *testing.T) { concurrentAdmission(t, newStore(t)) })
 	t.Run("ConcurrentActivationRespectsQuota", func(t *testing.T) { concurrentActivation(t, newStore(t)) })
+	t.Run("AssignedQueuedSandboxPreventsPoolDeletion", func(t *testing.T) { assignedPool(t, newStore(t)) })
 	t.Run("PoolConcurrencyCap", func(t *testing.T) { poolCap(t, newStore(t)) })
 	t.Run("ReleasedSlotsAndReclaim", func(t *testing.T) { releasedSlots(t, newStore(t)) })
 	t.Run("Idempotency", func(t *testing.T) { idempotency(t, newStore(t)) })
+	t.Run("ConcurrentSecretCreationPreservesWinner", func(t *testing.T) { concurrentSecretCreation(t, newStore(t)) })
 	t.Run("Secrets", func(t *testing.T) { secrets(t, newStore(t)) })
 	t.Run("Stacks", func(t *testing.T) { stacks(t, newStore(t)) })
 	t.Run("Templates", func(t *testing.T) { templates(t, newStore(t)) })
@@ -411,6 +413,47 @@ func concurrentTemplates(t *testing.T, s store.Store) {
 	}
 }
 
+func concurrentSecretCreation(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	type result struct {
+		value string
+		err   error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	for _, value := range []string{"first", "second"} {
+		go func() {
+			<-start
+			err := s.CreateSecret(ctx, store.SecretRecord{
+				Secret: api.Secret{Name: "contended-key", Fingerprint: value},
+				Sealed: []byte(value),
+			})
+			results <- result{value, err}
+		}()
+	}
+	close(start)
+	winner := ""
+	conflicts := 0
+	for range 2 {
+		r := <-results
+		switch {
+		case r.err == nil:
+			if winner != "" {
+				t.Fatal("both requests created the same secret")
+			}
+			winner = r.value
+		case api.IsCode(r.err, api.CodeConflict):
+			conflicts++
+		default:
+			t.Fatal(r.err)
+		}
+	}
+	got, err := s.GetSecret(ctx, "contended-key")
+	if err != nil || conflicts != 1 || winner == "" || got.Fingerprint != winner || string(got.Sealed) != winner {
+		t.Fatalf("winner %q, conflicts %d, stored %+v, error %v", winner, conflicts, got, err)
+	}
+}
+
 func secrets(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -558,5 +601,27 @@ func projectGuard(t *testing.T, s store.Store) {
 	}
 	if err := s.DeleteProject(ctx, p.ID); !api.IsCode(err, api.CodeConflict) {
 		t.Fatalf("want conflict, got %v", err)
+	}
+}
+
+func assignedPool(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	if err := s.UpsertPool(ctx, api.Pool{Name: "pool"}); err != nil {
+		t.Fatal(err)
+	}
+	_, p := seed(t, s, "tenant")
+	r := sandbox(p, 1)
+	r.Pool = "pool"
+	if _, _, err := s.AdmitSandbox(ctx, r, store.Admission{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePool(ctx, "pool"); !api.IsCode(err, api.CodeConflict) {
+		t.Fatalf("assigned queued row: %v", err)
+	}
+	if _, err := s.UpdateSandbox(ctx, r.ID, func(r *store.SandboxRecord) error { r.Pool = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePool(ctx, "pool"); err != nil {
+		t.Fatal(err)
 	}
 }

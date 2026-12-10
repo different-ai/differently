@@ -132,7 +132,7 @@ type Options struct {
 	PortURLTTL time.Duration
 	// NetworkPolicy is OpenSandbox's per-sandbox egress policy, enforced by
 	// its egress sidecar; nil leaves egress open.
-	NetworkPolicy map[string]any
+	NetworkPolicy *networkPolicy
 	ReadyTimeout  time.Duration
 	// CheckpointTimeout bounds a pause or a snapshot. Fast Sandbox writes a
 	// full checkpoint of disk and memory, about three minutes for a 4 GiB
@@ -170,18 +170,18 @@ func FromConfig(cfg map[string]string, trust, apiKey string) (Options, error) {
 	switch cfg["egress"] {
 	case "", "public":
 	case "none":
-		o.NetworkPolicy = map[string]any{"defaultAction": "deny", "egress": []any{}}
+		o.NetworkPolicy = &networkPolicy{DefaultAction: "deny", Egress: []networkRule{}}
 	case "allowlist":
-		var rules []any
+		var rules []networkRule
 		for _, d := range strings.Split(cfg["egressAllow"], ",") {
 			if d = strings.TrimSpace(d); d != "" {
-				rules = append(rules, map[string]string{"action": "allow", "target": d})
+				rules = append(rules, networkRule{Action: "allow", Target: d})
 			}
 		}
 		if len(rules) == 0 {
 			return o, errors.New("opensandbox config.egress=allowlist needs config.egressAllow, a comma list of hosts")
 		}
-		o.NetworkPolicy = map[string]any{"defaultAction": "deny", "egress": rules}
+		o.NetworkPolicy = &networkPolicy{DefaultAction: "deny", Egress: rules}
 	default:
 		return o, fmt.Errorf("opensandbox config.egress must be none, public or allowlist, not %q", cfg["egress"])
 	}
@@ -276,6 +276,11 @@ func FromConfig(cfg map[string]string, trust, apiKey string) (Options, error) {
 			}
 		}
 	}
+	// These capabilities depend on how this adapter calls the lifecycle server.
+	// A manually supplied features list cannot enable the corresponding operation.
+	o.Features = slices.DeleteFunc(o.Features, func(f string) bool {
+		return (f == adapter.FeaturePorts && !o.SignedPorts) || (f == adapter.FeatureEgressControl && o.NetworkPolicy == nil) || f == adapter.FeatureLocalPorts
+	})
 	if o.NetworkPolicy != nil && !slices.Contains(o.Features, adapter.FeatureEgressControl) {
 		o.Features = append(o.Features, adapter.FeatureEgressControl)
 	}
@@ -388,7 +393,11 @@ func (a *Adapter) Capabilities(context.Context) (adapter.Capabilities, error) {
 	if a.opts.TemplateID != "" {
 		templates = []string{a.opts.TemplateID}
 	}
-	return adapter.Capabilities{Features: a.opts.Features, Templates: templates}, nil
+	features := a.opts.Features
+	if a.opts.UseServerProxy && a.opts.APIKey != "" && !slices.Contains(features, adapter.FeatureLocalPorts) {
+		features = append(slices.Clone(features), adapter.FeatureLocalPorts)
+	}
+	return adapter.Capabilities{Features: features, Templates: templates}, nil
 }
 
 func (a *Adapter) Capacity(context.Context) (adapter.Capacity, error) { return adapter.Capacity{}, nil }
@@ -604,8 +613,11 @@ func (a *Adapter) IdlesNatively() bool { return a.opts.Runtime == runtimeFastSan
 // rather than the server. An image that cannot be pulled is the request's
 // fault (the Docker runtime says so at once). A pod that did not become ready
 // in time is worth retrying, since a first pull can be slow, but on the
-// Kubernetes runtime it is also how a missing image shows up. Neither means
-// the server is unhealthy.
+// Kubernetes runtime it is also how a missing image shows up. A container
+// the Docker runtime could not start is this sandbox's failure too: Docker
+// answering 400 refused the request itself (more CPUs than the host has,
+// found by the acid test, L0.06), anything else is retried. None of these
+// means the server is unhealthy.
 func createError(err error) error {
 	var e *api.Error
 	if !errors.As(err, &e) {
@@ -615,6 +627,10 @@ func createError(err error) error {
 	switch {
 	case strings.HasSuffix(code, "IMAGE_PULL_FAILED"):
 		return &api.Error{Code: api.CodeInvalidRequest, Message: e.Message, Details: e.Details}
+	case strings.HasSuffix(code, "SANDBOX_START_FAILED") && strings.Contains(e.Message, "400 Client Error"):
+		return &api.Error{Code: api.CodeInvalidRequest, Message: e.Message, Details: e.Details}
+	case strings.HasSuffix(code, "SANDBOX_START_FAILED"):
+		return &api.Error{Code: adapter.CodeSandboxFailed, Message: e.Message, Details: e.Details}
 	case strings.HasSuffix(code, "POD_READY_TIMEOUT"):
 		return &api.Error{Code: adapter.CodeSandboxFailed, Message: e.Message + "; the image may still be pulling, or may not exist", Details: e.Details}
 	}
@@ -847,22 +863,33 @@ func (a *Adapter) run(ctx context.Context, ref string, req api.ExecRequest, emit
 	return -1, adapter.Unavailable(errors.New("opensandbox: exec stream ended without a completion event"))
 }
 
+const maxExecOutput = 16 << 20
+
+type execOutput struct {
+	stdout, stderr strings.Builder
+}
+
+func (o *execOutput) append(ev api.ExecEvent) error {
+	if len(ev.Data) > maxExecOutput-o.stdout.Len()-o.stderr.Len() {
+		return api.Errorf(api.CodeInvalidRequest, "opensandbox: synchronous exec output exceeds %d bytes; use streaming exec", maxExecOutput)
+	}
+	if ev.Stream == "stderr" {
+		o.stderr.WriteString(ev.Data)
+	} else {
+		o.stdout.WriteString(ev.Data)
+	}
+	return nil
+}
+
 // Exec implements adapter.ExecutionAdapter.
 func (a *Adapter) Exec(ctx context.Context, ref string, req api.ExecRequest) (api.ExecResult, error) {
-	var stdout, stderr strings.Builder
+	var output execOutput
 	start := time.Now()
-	code, err := a.run(ctx, ref, req, func(ev api.ExecEvent) error {
-		if ev.Stream == "stderr" {
-			stderr.WriteString(ev.Data)
-		} else {
-			stdout.WriteString(ev.Data)
-		}
-		return nil
-	})
+	code, err := a.run(ctx, ref, req, output.append)
 	if err != nil {
 		return api.ExecResult{}, err
 	}
-	return api.ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String(), DurationMs: time.Since(start).Milliseconds()}, nil
+	return api.ExecResult{ExitCode: code, Stdout: output.stdout.String(), Stderr: output.stderr.String(), DurationMs: time.Since(start).Milliseconds()}, nil
 }
 
 // ExecStream implements adapter.Streamer.
@@ -876,7 +903,18 @@ func (a *Adapter) ReadFile(ctx context.Context, ref, path string) ([]byte, error
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(io.LimitReader(resp.Body, 100<<20))
+	return readFileContent(resp.Body, 100<<20)
+}
+
+func readFileContent(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, api.Errorf(api.CodeInvalidRequest, "opensandbox: file exceeds the download limit of %d bytes", limit)
+	}
+	return data, nil
 }
 
 func (a *Adapter) WriteFile(ctx context.Context, ref, path string, data []byte) error {

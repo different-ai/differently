@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Set up providers · Differently</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="stylesheet" href="/dashboard/style.css" />
+    <link rel="stylesheet" href="/dashboard/summary.css" />
+    <link rel="stylesheet" href="/install.css" />
+    <script src="/tools.js" defer></script>
+    <script src="/install.js" defer></script>
+    <script type="module" src="/shell.js"></script>
+  </head>
+  <body data-page="install">
+    <aside class="rail">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+      <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+      <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div></nav>
+    </aside>
+    <main class="wizard">
+      <div class="ask-bar" data-ask-bar>
+        <p class="crumb">Local console <span aria-hidden="true">/</span> <strong>Set up providers</strong></p>
+        <a class="ask-openwork" data-ask-screen="Set up providers" title="Open a draft question in OpenWork">Ask OpenWork</a>
+      </div>
+      <p id="return-environment" hidden><a href="/plans">Return to your environment plan</a></p>
+      <section id="connection-ready" hidden aria-labelledby="connection-heading">
+        <div class="ready-banner">
+          <div class="ready-head">
+            <span class="ready-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 12.5 4 4 8-9"/></svg></span>
+            <div>
+              <div class="ready-title">
+                <h1 id="connection-heading" tabindex="-1">Your deployment is ready</h1>
+                <span id="ready-health" class="ds-pill">Checking</span>
+              </div>
+              <p id="ready-summary"></p>
+            </div>
+          </div>
+          <dl id="ready-facts"></dl>
+          <div class="actions">
+            <button type="button" id="ready-test" class="primary">Run a test sandbox</button>
+            <button type="button" id="ready-try-demos">Open demo gallery</button>
+            <button type="button" id="ready-manage">Open provider summary</button>
+            <a href="/plans">Configure environment services</a>
+          </div>
+          <p id="ready-test-result" role="status"></p>
+        </div>
+
+        <section class="ready-section" aria-labelledby="connection-card-heading">
+          <h2 id="connection-card-heading">Connection</h2>
+          <div class="connection-card">
+            <p id="connection-notice" role="status">Checking the deployment connection…</p>
+            <button type="button" id="retry-connection" hidden>Retry connection setup</button>
+            <div id="connection-details" hidden>
+              <label for="application-url">Differently API URL</label>
+              <div class="connection-value">
+                <input id="application-url" readonly />
+                <button type="button" id="copy-api-url">Copy URL</button>
+              </div>
+              <p id="local-api-note" hidden>This address only works on this machine while setup stays open. OpenWork Cloud and other remote clients need a reachable HTTPS API URL.</p>
+              <div id="application-key-field" hidden>
+                <label for="application-key">Project API key</label>
+                <div class="connection-value">
+                  <input id="application-key" type="password" readonly autocomplete="off" spellcheck="false" />
+                  <button type="button" id="copy-project-key">Copy key</button>
+                  <button type="button" id="reveal-project-key" aria-pressed="false">Reveal</button>
+                </div>
+                <p>Save the key privately. The value is available in this setup session.</p>
+              </div>
+              <p id="existing-key-note" hidden>Use your existing project key or create one in deployment management.</p>
+              <p id="connection-project"></p>
+            </div>
+            <p id="connection-copy-status" role="status"></p>
+          </div>
+        </section>
+
+        <section class="ready-section" aria-labelledby="connection-uses-heading">
+          <h2 id="connection-uses-heading">Ways to use Differently</h2>
+          <div class="connection-uses">
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg><span class="use-text"><strong>Run a sandbox from the CLI</strong><span>Sign in once, then run a command in a short-lived sandbox.</span></span></summary>
+            <p>Sign in with the project key when prompted, then run a command in a short-lived sandbox.</p>
+            <pre id="connection-cli"></pre>
+          </details>
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg><span class="use-text"><strong>Use it from your app</strong><span>Call the API with the project key from your own code.</span></span></summary>
+            <p>Set the API URL and load the project key from a secret. This request verifies the connection.</p>
+            <pre id="connection-app"></pre>
+          </details>
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M8 10h.01M16 10h.01"/><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 14h6M2 11v3M22 11v3"/></svg><span class="use-text"><strong>Set it up with your agent</strong><span>A prompt that has your coding agent connect and test.</span></span></summary>
+            <p>Give your agent the API URL and provide the project key through its secure credential input.</p>
+            <pre id="connection-prompt">Read https://different-ai.github.io/differently/agents.txt. Verify my Differently connection and run a short-lived test sandbox. Tell me where it ran and confirm cleanup.</pre>
+            <button type="button" id="copy-connection-prompt">Copy agent prompt</button>
+          </details>
+          <details class="use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg><span class="use-text"><strong>Give your agent a browser</strong><span>Screenshots and browsing from an <code>agent-browser</code> sandbox.</span></span></summary>
+            <p>Ask your agent to capture a screenshot in a short-lived sandbox. This uses a configured <code>agent-browser</code> template. The built-in sample page works without internet access.</p>
+            <p id="browser-agent-availability" role="status">Checking browser template availability…</p>
+            <div id="browser-agent-action" hidden>
+              <pre id="browser-agent-prompt"></pre>
+              <button type="button" id="copy-browser-agent-prompt">Copy browser prompt</button>
+            </div>
+            <p><a href="https://github.com/different-ai/differently/tree/pre-release/examples/agent-browser">Prepare the browser template</a></p>
+          </details>
+          <details class="use" id="openwork-use">
+            <summary><svg class="use-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6l-4 4v-4a3 3 0 0 1-3-3z"/><path d="M9 10h6"/></svg><span class="use-text"><strong>Use it in OpenWork</strong><span>Connect OpenWork, or deploy it next to this installation.</span></span></summary>
+            <p id="openwork-api-note" hidden>OpenWork Cloud needs an API URL it can reach over HTTPS.</p>
+            <p>In an OpenWork installation with Differently support, connect the API URL and project key, then select an approved computer template. Keep the key in OpenWork's server-side secret store.</p>
+            <button type="button" id="openwork-start" hidden>Deploy OpenWork</button>
+            <p id="openwork-unsupported" hidden>Deploy OpenWork from a Google Cloud or Azure Kubernetes installation.</p>
+            <form id="openwork-form" hidden>
+              <p>Install OpenWork Den beside Differently on <strong id="openwork-target"></strong>. Use a separate namespace and a reachable MySQL database.</p>
+              <label>First administrator email <input name="adminEmail" type="email" required /></label>
+              <label>OpenWork chart version <input name="version" placeholder="0.18.75" required /></label>
+              <details>
+                <summary>Kubernetes prerequisites and settings</summary>
+                <label>Image version override <input name="imageVersion" placeholder="Use version pinned by chart" /></label>
+                <label>Namespace <input name="namespace" value="openwork-ee" required /></label>
+                <label>Credentials Secret <input name="secrets" value="openwork-credentials" required /></label>
+                <label>Image pull Secret <input name="imagePullSecret" placeholder="If needed for private images" /></label>
+                <div id="openwork-local-fields">
+                  <label>Local web port <input name="localWebPort" type="number" min="1024" max="65535" value="18480" required /></label>
+                  <label>Local API port <input name="localAPIPort" type="number" min="1024" max="65535" value="18481" required /></label>
+                </div>
+                <label class="inline"><input type="checkbox" name="publish" /> Publish OpenWork with public ingress</label>
+                <div id="openwork-public-fields" hidden>
+                  <label>OpenWork web hostname <input name="webHost" placeholder="openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>OpenWork API hostname <input name="apiHost" placeholder="api.openwork.example.com" autocapitalize="off" spellcheck="false" /></label>
+                  <label>Ingress class <input name="ingressClass" placeholder="Your cluster's ingress class" /></label>
+                  <label>TLS Secret <input name="tlsSecret" value="openwork-tls" /></label>
+                  <p>Point both hostnames at ingress. The TLS certificate must cover both hostnames.</p>
+                </div>
+                <p>The credentials Secret needs <code>DATABASE_URL</code>, <code>BETTER_AUTH_SECRET</code>, <code>DEN_DB_ENCRYPTION_KEY</code>, and <code>DEN_INITIAL_ADMIN_BOOTSTRAP_CODE</code>.</p>
+                <p><a href="https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx" target="_blank" rel="noopener">OpenWork self-hosting guide</a></p>
+              </details>
+              <button type="submit">Review OpenWork deployment</button>
+            </form>
+            <div class="connection-card" id="openwork-review" hidden>
+              <p id="openwork-summary"></p>
+              <div class="actions">
+                <button type="button" id="openwork-deploy">Install OpenWork</button>
+                <button type="button" id="openwork-edit">Edit</button>
+              </div>
+            </div>
+            <p id="openwork-status" role="status"></p>
+            <button type="button" id="openwork-verify" hidden>Check setup URL again</button>
+            <div id="openwork-links" hidden>
+              <div id="openwork-admin" class="connection-card" hidden>
+                <a id="openwork-setup-url" target="_blank" rel="noopener">Complete OpenWork setup</a>
+                <button type="button" id="openwork-copy">Copy setup URL</button>
+                <p>Use the administrator email and the one-time code from your credentials Secret to create the first account.</p>
+              </div>
+              <p id="openwork-local-note" hidden>Keep this CLI session running while using the local setup or sign-in page.</p>
+              <p><a id="openwork-install-url" target="_blank" rel="noopener">Open the OpenWork install page</a></p>
+            </div>
+          </details>
+          </div>
+        </section>
+      </section>
+      <div class="ds-header">
+        <div>
+          <h1 id="install-heading">Set up Differently</h1>
+          <p id="install-intro">
+            Choose an API host and where your sandboxes will run.
+          </p>
+        </div>
+        <button id="refresh" class="ds-refresh" type="button" aria-describedby="connection-note">Refresh connections</button>
+      </div>
+      <ol class="install-steps" id="install-steps" aria-label="Provider setup"><li aria-current="step">Provider</li><li>Connection</li><li>Runtime</li><li>Review</li></ol>
+      <form id="install-form" novalidate>
+        <section data-install-step="0" aria-labelledby="choose-host">
+          <h2 id="choose-host" tabindex="-1">Choose an API host</h2>
+        <fieldset>
+          <legend>Provider</legend>
+          <details class="field-help">
+            <summary>About the API router</summary>
+            <p>
+              Applications send requests to one API URL. Differently applies
+              placement policy and sends work to the eligible execution pools.
+            </p>
+          </details>
+          <div class="cards" id="hosts">
+            <label class="card" id="host-gcp"
+              ><img src="/gcp.png" alt="" /><strong>Google Cloud</strong
+              ><span data-status>Checking connection…</span
+              ><small data-account></small
+              ><small data-scope></small
+              ><input type="radio" name="cloud" value="gcp" required
+            /></label>
+            <label class="card" id="host-azure"
+              ><img src="/azure.png" alt="" /><strong>Azure</strong
+              ><span data-status>Checking connection…</span
+              ><small data-account></small
+              ><small data-scope></small
+              ><input type="radio" name="cloud" value="azure" required
+            /></label>
+            <label class="card" id="host-cloudflare"
+              ><img src="/cloudflare.png" alt="" /><strong>Cloudflare</strong
+              ><span>API Worker</span><small data-status>Checking Wrangler…</small
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="cloudflare" required
+            /></label>
+            <label class="card" id="host-existing"
+              ><strong>Existing control plane</strong
+              ><span data-status>Checking connection…</span
+              ><small data-account></small
+              ><input type="radio" name="cloud" value="existing" required
+            /></label>
+          </div>
+          </fieldset>
+          <div class="actions"><button type="submit" class="primary">Next</button></div>
+        </section>
+        <section data-install-step="1" aria-labelledby="check-host" hidden>
+          <h2 id="check-host" tabindex="-1">Check your connection</h2>
+          <p id="connection-note" class="ds-caption">Check your sign-in to deploy now, or continue to export a plan.</p>
+          <div id="connection" aria-live="polite">Checking the provider…</div>
+          <div id="tool-prerequisites" aria-live="polite"></div>
+        <fieldset id="worker-fields" hidden>
+          <legend>Cloudflare API Worker</legend>
+          <div id="worker-connection" aria-live="polite"></div>
+          <div class="front-door-fields">
+            <label id="worker-account-picker-field" hidden
+              >Cloudflare account
+              <select id="worker-account-picker"></select>
+            </label>
+            <label id="worker-account-field"
+              >Cloudflare account ID
+              <input name="workerAccount" maxlength="32" spellcheck="false" />
+            </label>
+            <label id="worker-zone-field" hidden
+              >Cloudflare zone
+              <select id="worker-zone"></select>
+            </label>
+            <p id="worker-zone-status" role="status" hidden></p>
+            <label id="worker-subdomain-field" hidden
+              >Subdomain
+              <input id="worker-subdomain" placeholder="api" spellcheck="false"
+                pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?" maxlength="63" />
+            </label>
+            <label
+              >Public API hostname
+              <input name="workerDomain" placeholder="api.example.com" spellcheck="false" />
+            </label>
+            <label
+              >HTTPS origin of the Differently server
+              <input name="workerOrigin" type="url" placeholder="https://origin.example.com" spellcheck="false" />
+            </label>
+          </div>
+          <details class="field-help">
+            <summary>Which hostname should I use?</summary>
+            <p>
+              Applications use the public API hostname in your Cloudflare
+              zone. The origin is a separate HTTPS hostname that reaches the
+              Differently server in Azure or Google Cloud.
+            </p>
+          </details>
+          <div class="front-door-fields">
+            <label
+              >Sandbox environment
+              <select name="workerCloud">
+                <option value="">Add Azure or Google Cloud</option>
+                <option value="azure">Azure</option>
+                <option value="gcp">Google Cloud</option>
+              </select>
+            </label>
+            <p>The Worker routes API requests to Differently. The control plane keeps its state on a persistent volume in your Azure or Google Cloud cluster, where your sandbox environment also runs.</p>
+          </div>
+        </fieldset>
+        <div id="deployment-account-fields" hidden>
+          <label id="cli-identity-field" hidden
+            >Google Cloud CLI account
+            <select id="cli-identity"></select>
+          </label>
+          <label
+            ><span id="deployment-account-label">Deployment destination</span>
+            <select id="deployment-account"></select>
+          </label>
+          <div id="manual-account-field" hidden>
+            <label
+              ><span id="manual-account-label">Destination ID</span>
+              <input id="manual-account" spellcheck="false" />
+            </label>
+            <button id="check-account" type="button">Check destination</button>
+          </div>
+        </div>
+        <input type="hidden" name="account" />
+        <input type="hidden" name="cloudIdentity" />
+        <div id="target-field" hidden>
+          <label
+            >Kubernetes target
+            <select id="target"></select
+          ></label>
+          <p id="runtime-note" role="status" hidden></p>
+        </div>
+          <div class="actions"><button type="button" data-install-back>Back</button><button type="submit" class="primary">Choose runtime</button></div>
+        </section>
+        <section data-install-step="2" aria-labelledby="choose-runtime" hidden>
+          <h2 id="choose-runtime" tabindex="-1">Choose a sandbox runtime</h2>
+        <label class="name"
+          >Deployment name
+          <input
+            name="name"
+            required
+            maxlength="37"
+            value="differently"
+            pattern="[a-z][a-z0-9\-]{0,35}[a-z0-9]"
+        /></label>
+        <div id="api-domain-field" hidden>
+          <label
+            ><span id="api-domain-label">API hostname (optional)</span>
+            <input name="ingressHost" placeholder="api.example.com" spellcheck="false" />
+          </label>
+          <details class="field-help">
+            <summary>About API domains</summary>
+            <p>
+              A hostname gives applications a stable HTTPS API URL. For
+              Kubernetes ingress, use your existing DNS and provide the TLS
+              Secret under Additional settings. Leave it blank to use private access.
+            </p>
+          </details>
+        </div>
+        <fieldset id="execution-fields">
+          <legend>Where should sandboxes run?</legend>
+          <details class="field-help">
+            <summary>About execution pools</summary>
+            <p>
+              A pool supplies sandbox compute and isolation. The selected
+              Azure or Google Cloud environment is the default primary. Add an
+              overflow pool if you want Differently to place work there when
+              eligible private capacity is unavailable.
+            </p>
+          </details>
+          <h3 id="execution-heading">Primary pool</h3>
+          <div
+            class="cards execution"
+            role="group"
+            aria-labelledby="execution-heading"
+          >
+            <label class="card" id="run-opensandbox"
+              ><strong id="private-execution-title">Private OpenSandbox</strong
+              ><span id="private-execution-note"
+                >Uses VM-backed workers in the cloud you select</span
+              ><input
+                type="radio"
+                name="execution"
+                value="opensandbox"
+                required
+                checked
+            /></label>
+            <label class="card" data-hosted-primary
+              ><img src="/daytona.png" alt="" /><strong>Daytona</strong
+              ><span>Hosted containers</span
+              ><input type="radio" name="execution" value="daytona" required
+            /></label>
+            <label class="card" data-hosted-primary
+              ><img src="/freestyle.png" alt="" /><strong>Freestyle</strong
+              ><span>Hosted microVMs</span
+              ><input type="radio" name="execution" value="freestyle" required
+            /></label>
+          </div>
+          <label class="check" id="shared"
+            ><input type="checkbox" name="sharedKernel" /> I choose
+            shared-kernel containers for this deployment.</label
+          >
+          <details id="extra-pools">
+            <summary>
+              Add execution pool
+              <span id="overflow-status" hidden></span>
+            </summary>
+            <div class="pool-options">
+              <div id="overflow-label">
+                <label
+                  >Optional overflow pool
+                  <select name="overflow" aria-describedby="overflow-help">
+                    <option value="">None</option>
+                    <option value="daytona">Daytona</option>
+                    <option value="freestyle">Freestyle</option>
+                  </select>
+                </label>
+                <p id="overflow-help">
+                  Differently tries eligible private pools first. The hosted
+                  pool takes work when no eligible private pool is ready and
+                  policy allows it.
+                </p>
+              </div>
+              <p>
+                After deployment, use <strong>Manage and add pools</strong> to
+                connect more execution pools, including private pools in Azure
+                or Google Cloud.
+              </p>
+            </div>
+          </details>
+          <p id="kvm">
+            Fast Sandbox needs a node with working KVM and a prepared VM
+            template. This setup uses containers or a hosted provider.
+          </p>
+          <label id="existing-mode" hidden
+            >Placement on the existing control plane
+            <select name="existingMode">
+              <option value="connect">Connect only</option>
+              <option value="overflow">Allow overflow</option>
+              <option value="only">Use this provider for new work</option>
+            </select>
+          </label>
+        </fieldset>
+        <details id="advanced">
+          <summary>Additional settings</summary>
+          <div class="settings">
+            <label id="private-runtime-setting"
+              >Private runtime
+              <select name="privateRuntime">
+                <option value="kubernetes">
+                  Kubernetes containers on VM-backed nodes
+                </option>
+                <option value="fastsandbox">Fast Sandbox microVMs</option>
+              </select>
+            </label>
+            <label id="vm-template-setting" hidden
+              >Prepared Fast Sandbox template ID
+              <input name="fastSandboxTemplate"
+            /></label>
+            <label
+              >Maximum active sandboxes
+              <input type="number" name="maxActive" min="1" max="100" value="3"
+            /></label>
+            <label
+              >Default TTL in seconds
+              <input type="number" name="ttl" min="60" max="86400" value="900"
+            /></label>
+            <label>Cloud region <input name="region" /></label>
+            <label>Kubernetes context <input name="context" /></label>
+            <label
+              >Storage class
+              <input name="storageClass" placeholder="Use the cluster default"
+            /></label>
+            <label
+              >OpenSandbox endpoint
+              <input
+                name="openSandboxURL"
+                placeholder="Use the in-cluster service"
+            /></label>
+            <label
+              >Runtime Secret
+              <input name="runtimeSecret" placeholder="Use the deployment name"
+            /></label>
+            <label
+              >Hosted provider Secret
+              <input
+                name="providerSecret"
+                placeholder="Use the deployment name"
+            /></label>
+            <label
+              >Node label
+              <input
+                name="nodeSelectorKey"
+                placeholder="e.g. kubernetes.io/arch"
+            /></label>
+            <label
+              >Node label value
+              <input name="nodeSelectorValue" placeholder="e.g. amd64"
+            /></label>
+            <label
+              >Existing Kubernetes service account <input name="serviceAccount"
+            /></label>
+            <label
+              >Provider HTTPS CIDRs
+              <input
+                name="providerCIDRs"
+                placeholder="Comma-separated network ranges"
+            /></label>
+            <label>Ingress class <input name="ingressClass" /></label>
+            <label>Ingress TLS Secret <input name="ingressTLSSecret" /></label>
+            <label
+              >Server image tag
+              <input
+                name="imageTag"
+                placeholder="Use the bundled chart version"
+            /></label>
+          </div>
+        </details>
+        <fieldset id="credentials" hidden>
+          <legend>Hosted provider connection</legend>
+          <label
+            >Provider API key
+            <input
+              id="provider-key"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
+          <p>
+            For a Kubernetes deployment you can use a Secret that already
+            exists. The plan and export contain only Secret references.
+          </p>
+        </fieldset>
+        <details><summary>Application, database and cache</summary><p><a id="plan-services" href="/plans">Choose environment services</a> with the OpenWork preset or a custom configuration.</p></details>
+        <div class="actions"><button type="button" data-install-back>Back</button>
+        <button type="submit" class="primary" id="review">
+          Review installation
+        </button></div>
+        </section>
+      </form>
+      <p id="problem" role="alert" hidden></p>
+      <section id="review-card" hidden aria-labelledby="review-heading">
+        <h2 id="review-heading" tabindex="-1">Review installation</h2>
+        <dl id="facts"></dl>
+        <h3>Planned resources</h3>
+        <ul id="resources"></ul>
+        <details>
+          <summary>Prerequisites and commands</summary>
+          <ul id="prerequisites"></ul>
+          <pre id="commands"></pre>
+        </details>
+        <div class="actions">
+          <button type="button" id="edit-plan">Back</button>
+          <button type="button" id="deploy" class="primary">Deploy</button>
+          <button type="button" id="export">Export Helm configuration</button>
+        </div>
+        <p id="ready-status" role="status"></p>
+        <ol id="progress"></ol>
+        <div class="actions">
+          <button type="button" id="manage">Manage and add pools</button>
+          <button type="button" id="try-demos">Try a sandbox</button>
+          <button type="button" id="test">Test sandbox</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,38 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: differently-demo-sandbox-cpu
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    - name: batchsandboxes-in-demo-runtime
+      expression: >-
+        request.namespace == 'opensandbox' &&
+        has(object.metadata.ownerReferences) &&
+        object.metadata.ownerReferences.exists(o, o.kind == 'BatchSandbox' &&
+          o.apiVersion.startsWith('sandbox.opensandbox.io/')) &&
+        object.spec.containers.exists(c, c.name == 'sandbox' &&
+          has(c.resources) && has(c.resources.limits) &&
+          'cpu' in c.resources.limits && c.resources.limits['cpu'] == '1')
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{containers: [
+            Object.spec.containers{name: 'sandbox',
+              resources: Object.spec.containers.resources{requests: {'cpu': '250m'}}}
+          ]}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: differently-demo-sandbox-cpu
+spec:
+  policyName: differently-demo-sandbox-cpu

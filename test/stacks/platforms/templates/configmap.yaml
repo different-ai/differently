@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-settings
+  labels:
+    {{- include "platforms.labels" . | nindent 4 }}
+data:
+  LOG_LEVEL: info
+  FEATURES: "search,export"
+  ROUTER_URL: "http://{{ .Release.Name }}-router.{{ .Release.Namespace }}:8000"

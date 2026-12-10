@@ -60,3 +60,32 @@ Verified 2026-10-28 on Colima (`colima-differently`, arm64) with server
 1.2.0 and `execd` v1.1.0: passes; sandbox creation 0.5–0.9 s. Re-verified
 2026-10-28 with `execd` release-1.2.0 and `lineEndings: kept`: byte-exact
 output and `renew-expiration`.
+
+For the level-0 adapter conformance recording, run the live command above
+with `OPENSANDBOX_SUITE=acid-level-0` and
+`OPENSANDBOX_RECORD=acid-docker-1.2.0`. The seven checks use a fixed seed.
+Use a disposable Docker runtime. The replay runs during ordinary Go tests.
+
+## Real sandbox ingress and egress
+
+For this local check, the CLI must be signed in to a Differently server with
+two private OpenSandbox Docker pools on the same Docker daemon as the peer.
+Configure both with `image: busybox:1.37.0`, an API key and the server proxy.
+Set `egress: public` on one and `egress: none` on the other. Load BusyBox
+and the server, execd and egress images for OpenSandbox 1.2.0 on that daemon.
+
+```bash
+python3 test/opensandbox/traffic-check.py --public-pool public --none-pool none
+```
+
+The test starts an HTTP peer on the Docker bridge, fetches its marker from
+the public sandbox and checks for a timeout from the restricted sandbox at
+the same IPv4 address. Both sandboxes then serve a marker through
+`sandbox open` on loopback. It deletes the sandboxes and peer at the end.
+Set `DIFFERENTLY_CLI` to select a local CLI binary.
+
+To check the failure path on a disposable instance, restart its OpenSandbox
+server with `[egress] mode = "dns"` and run
+`differently sandbox create --pool none --allow-egress none --wait`. The
+expected result is exit 1 and a failed sandbox naming the runtime mode.
+Restore `dns+nft` before repeating the traffic check.

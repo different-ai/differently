@@ -1,0 +1,26 @@
+# What differently apply does for stack notes on the target's Kubernetes cluster, in order.
+# Written by differently render; differently apply --from <this folder> runs
+# these steps with the files beside this one. Steps are what apply does, not
+# an input: edit the configurations or the values, never the steps.
+#
+# To run a step yourself (docs/stacks/render.md, no support promise):
+#   the Helm step's command, from this folder
+stack: notes
+runsOn: cluster
+steps:
+  - do: Create the namespace notes
+  - do: Write the stack's Secrets
+    secrets:
+      - name: notes
+        store: Secret notes in namespace notes
+        keys:
+          - key: DATABASE_URL
+            from: the url of need database
+          - key: ENCRYPTION_KEY
+            from: generated once and kept
+          - key: SESSION_SECRET
+            from: generated once and kept
+  - do: 'Install or update the release with Helm: helm upgrade --install notes ./notes --namespace notes --values helm/values.yaml --wait --timeout 15m. Helm runs the chart''s migration hook and waits for it before the services change'
+    config: helm
+  - do: Restart the services that read a Secret, and wait for them
+    when: a Secret's value changed under a running release

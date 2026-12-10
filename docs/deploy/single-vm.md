@@ -6,10 +6,7 @@ runtime) and Differently's Helm chart, all from public release artifacts.
 It works the same on Azure, AWS, Google Cloud or your own hardware; only the
 command that creates the VM differs.
 
-> **Last verified on 2026-10-29, not with the version installed below.**
-> The commands on this page install `v0.1.0-alpha.7`, which has not been
-> installed on this setup. The only published release recorded as installed
-> on it is `v0.1.0-alpha.1`.
+> **Verified November 30 with v0.1.0-rc.1.** On a fresh local Ubuntu 24.04.4 arm64 VM, k3s v1.37.2+k3s1 ran OpenSandbox 1.2.0 and the released Differently chart with embedded PostgreSQL. The released CLI created a project and ran `echo hello` in its first sandbox. The chart smoke test also passed after setting `test.projectId`. The OpenSandbox server used smaller resource requests on this 8 GiB VM. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 >
 > What ran: on 2026-10-28, on an Azure `Standard_D8s_v6` with k3s v1.36.5,
 > OpenSandbox 1.2.0 and Differently `v0.1.0-alpha.1`, a sandbox ran within
@@ -35,7 +32,7 @@ open to your own IP only. Every cloud below takes the same
 <summary><b>Azure</b> (verified)</summary>
 
 ```bash
-az group create -n differently -l eastus
+az group create -n differently -l eastus --tags managed-by=differently differently-installation=differently
 az network nsg create -g differently -n differently-nsg
 az network nsg rule create -g differently --nsg-name differently-nsg -n ssh \
   --priority 100 --access Allow --protocol Tcp --destination-port-ranges 22 \
@@ -69,7 +66,7 @@ aws ec2 run-instances --image-id "$AMI" --instance-type m7i.2xlarge \
 <summary><b>Google Cloud</b></summary>
 
 ```bash
-gcloud compute instances create differently --machine-type n2-standard-8 \
+gcloud compute instances create differently --labels=managed-by=differently,differently-installation=differently --machine-type n2-standard-8 \
   --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
   --boot-disk-size 128GB --metadata-from-file user-data=cloud-init.yaml
 gcloud compute firewall-rules create differently-ssh --allow tcp:22 \
@@ -161,17 +158,13 @@ Use the chart and images from the
 [latest release](https://github.com/different-ai/differently/releases):
 
 ```bash
-VERSION=0.1.0-alpha.7
+VERSION=0.1.0-rc.10
 curl -fsSLO https://github.com/different-ai/differently/releases/download/v$VERSION/differently-$VERSION.tgz
 
 kubectl create namespace differently
 kubectl -n differently create secret generic opensandbox-api-key --from-literal=api-key="$OSB_KEY"
 
 cat > differently.yaml <<'EOF'
-config:
-  store: {driver: postgres}
-postgresql:
-  embedded: {enabled: true}          # evaluation only; use postgresql.external for production
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   existingSecret: opensandbox-api-key
@@ -211,7 +204,7 @@ Linux; the script is described in the
 [quickstart](../guides/quickstart.md#1-install)):
 
 ```bash
-curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-alpha.7 sh
+curl -fsSL https://different-ai.github.io/differently/install.sh | DIFFERENTLY_VERSION=v0.1.0-rc.10 sh
 ```
 
 ```bash

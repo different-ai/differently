@@ -1,10 +1,16 @@
 # Google Cloud (GKE)
 
 > **Quickest path:** a single Compute Engine VM with k3s, following
-> [One Linux VM on any cloud](single-vm.md). Use this page when you run a
-> managed Kubernetes cluster.
+> [One Linux VM on any cloud](single-vm.md). For Fast Sandbox microVMs and
+> managed services on VMs, see [Google Cloud VMs with Fast Sandbox](gcp-vms.md),
+> the verified Azure layout translated to Compute Engine. Use this page when
+> you run a managed Kubernetes cluster.
 
-Status: **unverified**. No step here has been run.
+Status: **unverified**. No step here has been run as written. On a GKE
+cluster that `differently cloud apply` created, the Differently chart from
+`v0.1.0-rc.4` was installed once, on 2026-12-04, and one sandbox started
+through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026)); the end-to-end suite has
+not run on GKE.
 
 Differently's control plane runs on any GKE node pool. Sandboxes run on an
 OpenSandbox server you install in the cluster
@@ -14,6 +20,46 @@ notes below apply only if OpenSandbox uses Fast Sandbox (Firecracker
 microVMs), which GCP can offer only through nested virtualization on GKE
 Standard. Firecracker documents nested virtualization as a development setup,
 not a validated production platform.
+
+## A cluster from `differently.yaml`, in a network you already have
+
+A Google Cloud target in `differently.yaml` gets a GKE cluster from
+`differently cloud apply`, in a network of its own
+([Keep the clusters in a file](../guides/infrastructure-file.md)). When the
+network team hands out a subnetwork instead, possibly in a Shared VPC host
+project, name it and its two secondary ranges; the configuration then creates
+no network or subnetwork:
+
+```yaml
+targets:
+  gcp:
+    cloud: gcp
+    account: my-service-project
+    location: us-central1-a
+    network:
+      hostProject: my-host-project     # Shared VPC; default: the target's project
+      network: shared-vpc
+      subnetwork: gke-us-central1      # in the target's region
+      podRange: gke-pods               # the subnetwork's secondary range for Pods
+      serviceRange: gke-services       # and for Services
+```
+
+Before it creates the cluster, `differently cloud diff` and `apply` read the
+subnetwork with `gcloud` and refuse it, with the command that fixes it,
+unless: it is in the target's region and the named network; the Pod range
+has room for the nodes (a /24 each, in each of a regional cluster's three
+zones, plus one for an upgrade); the Service range is from /28 to /16; and
+Private Google Access is on. With `hostProject`, also: the service project is
+attached; the Kubernetes Engine API is on in the host project; and GKE's
+service agent has `roles/container.hostServiceAgentUser` on the host project,
+and it and the Google APIs service agent have `roles/compute.networkUser` on
+the subnetwork. Differently changes nothing in the network; GKE adds the
+cluster's firewall rules when its agent may. The checks follow
+[clusters with Shared VPC](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cluster-shared-vpc)
+and [GKE IP address ranges](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/alias-ips);
+the full list is in
+[An existing network](../guides/infrastructure-file.md#an-existing-network).
+They have run against fakes of `gcloud` only, not a real network.
 
 ## Where KVM is available on GCP (Fast Sandbox only)
 

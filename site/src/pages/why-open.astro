@@ -1,0 +1,348 @@
+---
+import '../styles/landing.css';
+import '../styles/why.css';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const repo = 'https://github.com/different-ai/differently';
+const yc = 'https://www.ycombinator.com/companies/openwork';
+const version = 'v0.1.0-rc.10';
+
+// What moved, in three lines.
+const shifts = [
+  {
+    k: 'Agents act',
+    body: 'Agents no longer only answer. They run code against your repositories, your data and your credentials, and each of those runs happens in a sandbox.',
+  },
+  {
+    k: 'Sandboxes multiply',
+    body: 'A sandbox can run on your own cluster, on Daytona, Freestyle or E2B, or on a cloud\'s own sandbox service. Each has its own API, its own regions, its own terms and its own outages.',
+  },
+  {
+    k: 'Rules arrive',
+    body: 'Europe now asks where data is processed, who can be compelled to hand it over, what was logged and how you would leave a supplier. The answers are in whatever decides where sandboxes run.',
+  },
+];
+
+// What the control plane holds, and so why it matters who runs it.
+const holds = [
+  ['Placement', 'which machine, which provider and which country runs each sandbox'],
+  ['Keys', 'a credential for every provider you use'],
+  ['Quotas', 'who may run how much, and what waits'],
+  ['Audit', 'every create, exec, file read and write, and admin change'],
+];
+
+const reasons = [
+  {
+    k: '01',
+    title: 'Read the decision',
+    body: 'The code that decides where a sandbox runs is Apache-2.0. Your security team or an auditor can read it, and every placement is stored with the pools considered, the ones excluded and why.',
+    href: '/docs/scheduling/placement-policy/',
+    cta: 'Placement policy',
+  },
+  {
+    k: '02',
+    title: 'Run it where your obligations are',
+    body: 'Run it on a laptop, a VM in Frankfurt, your own Kubernetes cluster or an air-gapped network. Differently has no telemetry, update checks or phone-home code.',
+    href: '/docs/deploy/air-gapped/',
+    cta: 'Air-gapped install',
+  },
+  {
+    k: '03',
+    title: 'Hold your own keys and logs',
+    body: 'Provider credentials are references or values sealed in your store, and the API never returns them. The hash-chained audit log is in your database, not in a vendor\'s.',
+    href: '/docs/security/trust-model/',
+    cta: 'Trust model',
+  },
+  {
+    k: '04',
+    title: 'Nobody changes the rules under you',
+    body: 'Policy fails closed. An external provider gets no work until your global policy allows it. A vendor\'s price change, acquisition or new terms cannot move your workloads.',
+    href: '/docs/guides/hybrid-overflow/',
+    cta: 'Policy-gated overflow',
+  },
+  {
+    k: '05',
+    title: 'Leave any provider without a rewrite',
+    body: 'Code asks for a size, a template or a capability, never a backend. Operators drain one pool and add another. Portable workspaces checkpoint a directory and move it to a compatible pool.',
+    href: '/docs/guides/workspaces/',
+    cta: 'Portable workspaces',
+  },
+  {
+    k: '06',
+    title: 'Verify what you install',
+    body: 'Releases ship with Sigstore signatures, build provenance and an SPDX SBOM, and the readiness record lists what was tested on which infrastructure and what was not.',
+    href: '/docs/release/v0.1.0-readiness/',
+    cta: 'Readiness record',
+  },
+];
+
+// Europe. Dates are as published; the AI Act's high-risk dates are the ones
+// Regulation (EU) 2026/1744 (the Digital Omnibus on AI) set.
+const laws = [
+  {
+    law: 'GDPR',
+    when: 'Since 2018',
+    asks: 'Know where personal data is processed and control transfers out of the EU. Since Schrems II (2020), that includes asking who could be compelled to hand it over, for example under the US CLOUD Act.',
+    gives: 'Run the control plane in the EU on infrastructure you choose. Each pool has a region, and policy, a data classification or a single request can require one. The `private-only` classification never leaves your own pools.',
+  },
+  {
+    law: 'EU AI Act',
+    when: 'High-risk duties from 2 Dec 2027',
+    asks: 'High-risk systems must log events automatically (Art. 12), and deployers must keep those logs for at least six months (Art. 26). Transparency duties have applied since 2 August 2026.',
+    gives: 'Every sandbox create, exec, file read and write, port link and admin change goes into a tamper-evident audit chain in your store, beside the recorded reason each sandbox ran where it did.',
+  },
+  {
+    law: 'DORA',
+    when: 'Since 17 Jan 2025',
+    asks: 'Financial entities must manage ICT third-party risk, keep exit strategies for critical providers and watch concentration on any one of them.',
+    gives: 'Several providers are behind one API. Drain a pool and new work goes elsewhere policy allows. On 1 December 2026 a portable workspace moved from Azure to Google Cloud and back on real pools.',
+  },
+  {
+    law: 'NIS2',
+    when: 'National laws since Oct 2024',
+    asks: 'Essential and important entities must manage supply-chain security and know which suppliers touch their systems.',
+    gives: 'You can review the source. Releases are signed and have an SBOM, and one trust report lists every external endpoint, credential reference and external placement.',
+  },
+  {
+    law: 'Data Act',
+    when: 'Since 12 Sep 2025',
+    asks: 'Cloud customers must be able to switch providers, and switching charges end on 12 January 2027.',
+    gives: 'The law makes switching cheaper, and one API makes it practical. Switching is a policy change that new sandboxes follow, with no change to application code.',
+  },
+  {
+    law: 'Cyber Resilience Act',
+    when: 'Reporting from 11 Sep 2026',
+    asks: 'Products with digital elements need vulnerability handling and an SBOM, with full application on 11 December 2027.',
+    gives: 'Every release has an SBOM and signed artifacts, and a published security policy says how to report a vulnerability.',
+  },
+];
+
+const beyond = [
+  {
+    title: 'UK and Switzerland',
+    body: 'The UK GDPR and the revised Swiss FADP ask the same questions about where data goes and who can reach it. The same region rules answer them.',
+  },
+  {
+    title: 'Data localisation',
+    body: 'India, Saudi Arabia, China and others keep some data inside their borders. A region allow list on an organization, a project or one request keeps it there.',
+  },
+  {
+    title: 'US regulated work',
+    body: 'Require `hipaa-baa` and a sandbox is placed only on pools you recorded a business associate agreement for. Government and defence teams can run it with no internet at all.',
+  },
+  {
+    title: 'Customer contracts',
+    body: 'Enterprise buyers write residency and subprocessor lists into contracts. The trust report shows every external endpoint you would have to name.',
+  },
+];
+
+const notRegulation = [
+  ['Price leverage', 'Provider prices move. The cost of switching is your negotiating position, and one API keeps it low.'],
+  ['Outages', 'When a provider is down, new sandboxes go to another pool policy permits, or wait for one.'],
+  ['Different strengths', 'One provider takes memory snapshots, another forks fast. Work that needs a feature is placed where it exists.'],
+  ['Agent security', 'Work goes to private pools first, each sandbox has its own egress rules, and an API key is scoped to one project.'],
+  ['Idle cost', 'Idle sandboxes stop or pause, and a paused microVM gives its pool slot back.'],
+  ['Not building it yourself', 'Quotas, fair queueing, leader election, reconciliation and audit are the parts every in-house version needs. They exist here and are tested.'],
+];
+
+const stops = [
+  'Differently is not a sandbox runtime. Isolation comes from OpenSandbox or the provider you place work on.',
+  'A running sandbox never moves between providers. A portable workspace\'s files can. Memory and live processes cannot.',
+  'A pool\'s region and attestations are what the operator records. Differently enforces them. It does not verify a provider\'s own claims.',
+  `Differently is pre-release. ${version} is a release candidate. The project status lists what has run on real infrastructure.`,
+];
+
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Differently: why an open-source control plane for sandboxes</title>
+    <meta name="description" content="Sandboxes are where AI agents act. The case for an open-source, self-hosted control plane that decides where they run, with GDPR, the EU AI Act, DORA, NIS2, the Data Act and the Cyber Resilience Act in mind." />
+    <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <script is:inline>
+      try {
+        const t = localStorage.getItem('starlight-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <header class="nav wrap">
+      <a class="brand" href={`${base}/`}>
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="10" y="3" width="19" height="19" rx="4" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="3" y="10" width="19" height="19" rx="4" fill="currentColor"/></svg>
+        Differently
+      </a>
+      <nav>
+        <a class="wide-only" href={`${base}/`}>Home</a>
+        <a class="wide-only" href="#europe">Europe</a>
+        <a href={`${base}/docs/`}>Docs</a>
+        <a href={repo}>GitHub</a>
+        <button class="theme" type="button" aria-label="Toggle color theme">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
+        </button>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero why wrap">
+        <p class="eyebrow">The case for an open control plane</p>
+        <h1>Sandboxes are where agents act.<br /><em>Someone decides where they run.</em></h1>
+        <p class="yc-under"><a class="yc" href={yc}><span class="yc-mark" aria-hidden="true">Y</span>Backed by Y Combinator</a></p>
+        <p class="lede">
+          Every agent that writes code, browses or edits files does it in a sandbox. The layer that picks the machine,
+          the provider and the country for that sandbox is becoming the most consequential piece of AI infrastructure
+          most companies have not chosen yet. We think it should be open source, self-hosted and yours.
+        </p>
+        <div class="ctas">
+          <a class="btn primary" href="#europe">Read the European case</a>
+          <a class="btn" href={`${base}/#start`}>Try it in three commands</a>
+        </div>
+        <ul class="pillars">
+          {shifts.map((s) => <li><b>{s.k}.</b> {s.body}</li>)}
+        </ul>
+      </section>
+
+      <section class="wrap" id="control-plane">
+        <div class="why-two">
+          <div class="section-head">
+            <p class="eyebrow">Why the control plane</p>
+            <h2>Whoever runs it sees and steers everything.</h2>
+            <p>
+              A sandbox runtime isolates one workload. The control plane above it holds the decisions that matter to a
+              regulator, a security team or a customer. If it is a closed service, a vendor holds every provider key,
+              sees every workload, and runs a policy engine you cannot show an auditor.
+            </p>
+          </div>
+          <dl class="holds">
+            {holds.map(([t, d]) => (<div><dt>{t}</dt><dd>{d}</dd></div>))}
+          </dl>
+        </div>
+      </section>
+
+      <section class="features wrap" id="open">
+        <div class="section-head">
+          <p class="eyebrow">Why open source</p>
+          <h2>Six things a closed control plane cannot give you</h2>
+        </div>
+        <div class="grid">
+          {reasons.map((f) => (
+            <article>
+              <span class="k">{f.k}</span>
+              <h3>{f.title}</h3>
+              <p>{f.body}</p>
+              <a href={`${base}${f.href}`}>{f.cta}</a>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section class="wrap" id="europe">
+        <div class="section-head">
+          <p class="eyebrow">Regulation in Europe</p>
+          <h2>Six European laws ask questions only a control plane can answer.</h2>
+          <p>
+            If you operate in the EU, or sell to someone who does, these laws ask where work runs, what was recorded
+            and how you would leave a supplier. Here is how each maps to Differently.
+          </p>
+        </div>
+        <div class="laws">
+          <table>
+            <thead><tr><th scope="col">Law</th><th scope="col">What it asks</th><th scope="col">What Differently gives you</th></tr></thead>
+            <tbody>
+              {laws.map((l) => (
+                <tr>
+                  <th scope="row"><b>{l.law}</b><span>{l.when}</span></th>
+                  <td>{l.asks}</td>
+                  <td>{l.gives.split('`').map((part, i) => (i % 2 ? <code>{part}</code> : part))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="warn"><strong>Not legal advice.</strong> Differently enforces where work may run and records what happened. That is evidence for your compliance work. It does not make a system compliant on its own. Dates are as published in the EU's official texts, with the AI Act's high-risk dates as amended by Regulation (EU) 2026/1744.</p>
+        <div class="policy-sample">
+          <p class="eyebrow">What it looks like</p>
+          <pre><code>{`policy:                        # every organization and project inherits it
+  scope: global
+  allowedRegions: [eu]
+classifications:
+  - name: personal-data
+    external: never            # only pools you run yourself
+    requiredAttestations: [gdpr-dpa]`}</code></pre>
+          <p class="note">From the server config. Every sandbox goes to a pool whose region is <code>eu</code>, and one created with the <code>personal-data</code> classification also needs a private pool you recorded a data processing agreement for. If none qualifies, the sandbox is refused and the reason recorded. See the <a href={`${base}/docs/scheduling/placement-policy/`}>placement policy</a>.</p>
+        </div>
+      </section>
+
+      <section class="features wrap" id="beyond">
+        <div class="section-head">
+          <p class="eyebrow">Beyond Europe</p>
+          <h2>The same questions, elsewhere</h2>
+        </div>
+        <div class="grid">
+          {beyond.map((b) => (
+            <article>
+              <h3>{b.title}</h3>
+              <p>{b.body.split('`').map((part, i) => (i % 2 ? <code>{part}</code> : part))}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section class="stack wrap" id="other">
+        <div class="section-head">
+          <p class="eyebrow">Beyond regulation</p>
+          <h2>Reasons that would hold without a single law</h2>
+        </div>
+        <div class="split one">
+          <div>
+            <dl class="pairs">{notRegulation.map(([t, d]) => (<div><dt>{t}</dt><dd>{d}</dd></div>))}</dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="honest wrap" id="stops">
+        <div>
+          <p class="eyebrow">Where it stops</p>
+          <h2>What Differently does not do</h2>
+        </div>
+        <div class="cols">
+          <ul>{stops.map((s) => <li>{s}</li>)}</ul>
+        </div>
+        <p class="note">Details: the <a href={`${base}/#status`}>project status</a>, the <a href={`${base}/docs/faq/`}>questions people ask</a> and the <a href={`${base}/docs/security/trust-model/`}>trust model</a>.</p>
+      </section>
+
+      <section class="cta wrap">
+        <h2>Open by design, and by license.</h2>
+        <p>
+          Differently is developed in the open by the team behind OpenWork. Apache-2.0 means it stays open:
+          if we ever stop serving you, you can fork it and keep going.
+        </p>
+        <div class="ctas">
+          <a class="btn primary" href={`${base}/#start`}>Get started</a>
+          <a class="btn" href={repo}>Star on GitHub</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <span>Differently, Apache-2.0, by <a href="https://github.com/different-ai">OpenWork</a>, backed by <a href={yc}>Y Combinator</a></span>
+      <span><a href={`${repo}/releases`}>Releases</a> and the <a href={`${repo}/blob/pre-release/SECURITY.md`}>security policy</a></span>
+    </footer>
+
+    <script>
+      document.querySelector('.theme')!.addEventListener('click', () => {
+        const root = document.documentElement;
+        const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        const next = dark ? 'light' : 'dark';
+        root.dataset.theme = next;
+        try { localStorage.setItem('starlight-theme', next); } catch {}
+      });
+    </script>
+  </body>
+</html>

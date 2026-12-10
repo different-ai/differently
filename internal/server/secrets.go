@@ -38,6 +38,7 @@ func CredentialResolver(st store.Store, box *secrets.Box) func(ref string) (stri
 
 func (s *Server) registerSecrets(admin func(string, handlerFunc)) {
 	admin("GET /v1/admin/secrets", s.listSecrets)
+	admin("POST /v1/admin/secrets/{name}", s.createSecret)
 	admin("PUT /v1/admin/secrets/{name}", s.putSecret)
 	admin("DELETE /v1/admin/secrets/{name}", s.deleteSecret)
 }
@@ -66,9 +67,17 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request, _ auth.Prin
 	return nil
 }
 
+func (s *Server) createSecret(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	return s.writeSecret(w, r, p, true)
+}
+
 // putSecret stores or replaces a provider credential. Pools that use it pick
 // up the new value at once on this replica, and within seconds on the others.
 func (s *Server) putSecret(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	return s.writeSecret(w, r, p, false)
+}
+
+func (s *Server) writeSecret(w http.ResponseWriter, r *http.Request, p auth.Principal, createOnly bool) error {
 	name := r.PathValue("name")
 	if !secretName.MatchString(name) {
 		return api.Errorf(api.CodeInvalidRequest, "secret names are lowercase letters, digits, '.', '_' or '-', up to 63 characters")
@@ -94,11 +103,17 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request, p auth.Princi
 	now := s.now()
 	rec := store.SecretRecord{Secret: api.Secret{Name: name, Fingerprint: secrets.Fingerprint(value), CreatedAt: now, CreatedBy: p.Actor(), UpdatedAt: now, UpdatedBy: p.Actor()}, Sealed: sealed}
 	status := http.StatusCreated
-	if old, err := s.Store.GetSecret(r.Context(), name); err == nil {
-		rec.CreatedAt, rec.CreatedBy, status = old.CreatedAt, old.CreatedBy, http.StatusOK
-	}
-	if err := s.Store.PutSecret(r.Context(), rec); err != nil {
-		return err
+	if createOnly {
+		if err := s.Store.CreateSecret(r.Context(), rec); err != nil {
+			return err
+		}
+	} else {
+		if old, err := s.Store.GetSecret(r.Context(), name); err == nil {
+			rec.CreatedAt, rec.CreatedBy, status = old.CreatedAt, old.CreatedBy, http.StatusOK
+		}
+		if err := s.Store.PutSecret(r.Context(), rec); err != nil {
+			return err
+		}
 	}
 	s.audit(r, p, "secret.put", name, "", "", map[string]string{"fingerprint": rec.Fingerprint})
 	s.Pools.Recheck()

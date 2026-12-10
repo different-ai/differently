@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project setup · Differently</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="stylesheet" href="/dashboard/style.css"><link rel="stylesheet" href="/local.css">
+  <link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/environment.css">
+  <script type="module" src="/shell.js"></script><script type="module" src="/environment.js"></script>
+</head>
+<body data-page="setup">
+<aside class="rail">
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+  <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div></nav>
+</aside>
+<main>
+  <div class="ask-bar" data-ask-bar><p class="crumb"><a href="/">Local console</a> <span aria-hidden="true">/</span> <a href="/projects">Projects</a> <span aria-hidden="true">/</span> <span id="crumb-project" hidden><a id="back" href="/projects">Project</a> <span aria-hidden="true">/</span> </span><strong>Project setup</strong></p>
+    <a class="ask-openwork" data-ask-screen="Project setup" title="Open a draft question in OpenWork">Ask OpenWork</a>
+  </div>
+  <div class="environment ph">
+    <div class="ph-head"><div><h1 id="title" tabindex="-1">New project</h1><p id="subtitle">A project holds an application, or sandboxes for your agents. Name it and choose how to start. Nothing is created until you have reviewed the plan.</p></div></div>
+    <ol class="progress" id="progress" aria-label="Project setup steps"><li aria-current="step">Start</li><li>Provider</li><li>Configuration</li><li>Review</li></ol>
+    <form id="setup-form">
+      <section id="start-step" class="panel">
+        <div id="name-fields">
+          <label>Project name<input name="projectName" required maxlength="80" pattern=".*\S.*" title="Enter a project name." autocomplete="off" placeholder="Acme support"></label>
+          <label id="org-field" hidden>Organization<select name="org"></select></label>
+          <p id="org-note" hidden>This server has no organization yet. One named <strong>default</strong> is created to hold the project.</p>
+        </div>
+        <p id="no-server" class="plan-alert" hidden></p>
+        <fieldset class="choice-grid" id="start-choices"><legend id="start-legend">How do you want to start?</legend>
+          <p class="choice-group">From a template</p>
+          <label class="choice-card"><input type="radio" name="start" value="openwork" required><span class="mark" data-icon="app" aria-hidden="true"></span><strong>Self-host OpenWork</strong><small>Deploys the OpenWork web app and API with a MySQL database, an optional Redis cache and sandboxes for its jobs. You can change every part.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="android"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Android sandboxes</strong><small>Creates a cluster with the sandbox runtime, sized for Android emulators that open in the browser.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="omarchy"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Omarchy sandboxes</strong><small>Creates a cluster with the sandbox runtime, sized for Arch Linux desktops with Hyprland.</small></label>
+          <p class="choice-group">Without a template</p>
+          <label class="choice-card"><input type="radio" name="start" value="sandboxes"><span class="mark" data-icon="sandboxes" aria-hidden="true"></span><strong>Run sandboxes</strong><small>Starts a sandbox on capacity you already have, or sets up a provider when the project needs capacity.</small></label>
+          <label class="choice-card"><input type="radio" name="start" value="custom"><span class="mark" data-icon="database" aria-hidden="true"></span><strong>Custom environment</strong><small>Choose individual services, such as a database or cache, for your own application.</small></label>
+        </fieldset>
+        <p class="choice-more">Have a setup file with a stack of your own? <a href="/settings/installation">Open the setup file</a> to configure and deploy it.</p>
+        <p class="ph-actions"><button type="submit" class="btn-primary" id="start-next">Continue</button></p>
+      </section>
+
+      <section id="sandboxes-step" class="panel" hidden>
+        <h2 tabindex="-1" id="sandboxes-title">Run a sandbox</h2>
+        <div id="sandboxes-body"></div>
+        <p class="ph-actions"><button type="button" class="btn" data-back>Back</button></p>
+      </section>
+
+      <section id="provider-step" class="panel" hidden>
+        <h2 tabindex="-1">Where should it run?</h2>
+        <fieldset class="choice-grid" id="provider-choices"><legend class="visually-hidden">Provider</legend>
+          <label class="choice-card"><input type="radio" name="destination" value="gcp" required><span class="mark" aria-hidden="true"><img src="/gcp.png" alt=""></span><strong>Google Cloud</strong><small>Creates a new GKE cluster.</small><span data-connection="gcp"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="azure"><span class="mark" aria-hidden="true"><img src="/azure.png" alt=""></span><strong>Microsoft Azure</strong><small>Creates a new AKS cluster.</small><span data-connection="azure"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="aws"><span class="mark" aria-hidden="true"><img src="/aws.png" alt=""></span><strong>AWS</strong><small>Creates a new EKS cluster.</small><span data-connection="aws"></span></label>
+          <label class="choice-card"><input type="radio" name="destination" value="context"><span class="mark" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><strong>Kubernetes</strong><small>Uses a cluster you already run.</small><span data-connection="kubernetes"></span></label>
+        </fieldset>
+        <p id="provider-note" hidden>A sandbox template plans a cluster of its own, so it needs a cloud. To use a cluster you already run, start with Run sandboxes.</p>
+        <div id="context-fields" hidden>
+          <label>The cluster's kubectl context<input name="context" list="contexts" placeholder="kind-team" required autocomplete="off"></label><datalist id="contexts"></datalist>
+          <p id="context-note"></p>
+        </div>
+        <div id="cloud-fields" hidden>
+          <div class="field-row">
+            <label><span id="account-label">Account</span><input name="account" list="accounts" required autocomplete="off"></label><datalist id="accounts"></datalist>
+            <label>Region<input name="location" required autocomplete="off"></label>
+          </div>
+          <div id="access-result" role="status"></div>
+        </div>
+        <p class="ph-actions"><button type="button" class="btn" data-back>Back</button><button type="submit" class="btn-primary">Continue</button></p>
+      </section>
+
+      <section id="configuration-step" class="panel" hidden>
+        <div class="setup-columns">
+          <div>
+            <h2 tabindex="-1">Configuration</h2>
+            <div class="field-row field-row-wide">
+              <label>Environment name<input name="name" aria-describedby="name-error" required pattern="[a-z][a-z0-9\-]{0,38}[a-z0-9]" maxlength="40" autocomplete="off" title="Use 2 to 40 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit."></label>
+              <label id="admin-field">First administrator email<input type="email" name="adminEmail" required placeholder="you@company.com"></label>
+            </div>
+            <p id="name-error" role="alert" hidden></p>
+            <div id="openwork-fields">
+              <fieldset class="option-list" data-kind="database"><legend><span class="mark mark-small" data-icon="database" aria-hidden="true"></span>MySQL database <span class="optional">Required</span></legend>
+                <p class="option-why" data-managed-why></p>
+                <label><input type="radio" name="database" value="managed"><span class="mark mark-small" data-managed-mark aria-hidden="true"></span><span><strong><span data-managed-title>Managed service</span> <span class="tag-pick" data-managed-pick hidden>Recommended for production</span></strong><small data-managed-note>Your cloud creates and bills a managed MySQL.</small></span></label>
+                <label><input type="radio" name="database" value="container" checked><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>Runs one MySQL 8.4 pod with a 10 GiB volume beside <span data-app>OpenWork</span>. It starts quickly and costs nothing extra, and it has no backups or failover.</small></span></label>
+                <label><input type="radio" name="database" value="existing"><span class="mark mark-small" data-icon="link" aria-hidden="true"></span><span><strong>Your own database</strong><small>Connects to a MySQL 8 you already run. Nothing is created.</small></span></label>
+              </fieldset>
+              <fieldset class="option-list" data-kind="cache"><legend><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span>Redis cache <span class="optional">Optional</span></legend>
+                <p class="option-why">OpenWork runs without one. A cache keeps sessions and queues fast with many people.</p>
+                <label><input type="radio" name="cache" value="off" checked><span class="mark mark-small" data-icon="off" aria-hidden="true"></span><span><strong>Off</strong><small>OpenWork runs without a cache.</small></span></label>
+                <label><input type="radio" name="cache" value="container"><span class="mark mark-small" aria-hidden="true"><img src="/kubernetes.png" alt=""></span><span><strong>In the cluster <span class="tag-plain">For trying it out</span></strong><small>Runs one password-protected Redis beside OpenWork and keeps its data in memory.</small></span></label>
+                <label><input type="radio" name="cache" value="managed"><span class="mark mark-small" data-managed-mark aria-hidden="true"></span><span><strong><span data-managed-title>Managed service</span></strong><small data-managed-note>Your cloud creates and bills a managed Redis.</small></span></label>
+                <label><input type="radio" name="cache" value="existing"><span class="mark mark-small" data-icon="link" aria-hidden="true"></span><span><strong>Your own cache</strong><small>Connects to a Redis you already run. Nothing is created.</small></span></label>
+              </fieldset>
+              <details id="advanced"><summary>Advanced: your own OpenWork chart and Workbot computers</summary>
+                <label><span id="edition-label">OpenWork chart</span><select name="edition" aria-labelledby="edition-label"><option value="den">Published release 0.18.75</option><option value="runner">My compatible OpenWork chart, with Workbot support</option></select></label>
+                <div id="runner-fields" hidden>
+                  <label>Unpacked OpenWork chart folder<input name="chartDir" placeholder="~/charts/openwork-ee" required></label>
+                  <label>OpenWork web hostname<input name="address" placeholder="work.example.com" required></label>
+                  <label class="toggle"><input type="checkbox" name="computers"> Connect Workbot computers now</label>
+                  <div id="computers-fields" hidden>
+                    <label>OpenWork organization ID<input name="organization" placeholder="org_…" required></label>
+                    <label>Gateway model alias<input name="model" placeholder="gwm_…" required></label>
+                    <label><span id="protocol-label">Model protocol</span><select name="protocol" aria-labelledby="protocol-label"><option>anthropic</option><option>openai</option><option>openai-responses</option></select></label>
+                    <label>Differently API URL reachable by the runner<input name="sandboxURL" type="url" placeholder="https://sandboxes.example.com" required></label>
+                    <label>Differently computer template<input name="template" value="workbot-computer" required></label>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <div id="sandbox-fields" hidden>
+              <p id="sandbox-note"></p>
+              <p>There is nothing else to choose here. The plan creates the cluster and installs the sandbox runtime. The panel beside this says what it leaves to you.</p>
+            </div>
+            <fieldset class="option-list" id="custom-fields" hidden><legend>Services</legend>
+              <label><input type="checkbox" name="mysql" checked><span class="mark mark-small" data-icon="database" aria-hidden="true"></span><span><strong>MySQL database</strong><small>Runs one MySQL 8.4 pod with a 10 GiB volume, private to the cluster.</small></span></label>
+              <label><input type="checkbox" name="redis"><span class="mark mark-small" data-icon="cache" aria-hidden="true"></span><span><strong>Redis cache</strong><small>Runs one password-protected Redis in memory, private to the cluster.</small></span></label>
+            </fieldset>
+            <p class="ph-actions"><button type="button" class="btn" data-back>Back</button><button type="submit" class="btn-primary">Review</button></p>
+          </div>
+          <aside class="outline-panel" aria-labelledby="included-title">
+            <h2 id="included-title">Included in this plan</h2>
+            <p class="outline-where" id="live-where"></p>
+            <div id="live-outline" aria-live="polite"><p class="outline-problem">Choose a provider to see what this plan includes.</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="review-step" class="panel" hidden>
+        <h2 tabindex="-1" id="review-title">Review</h2>
+        <p class="outline-where" id="review-where"></p>
+        <div id="review-outline"></div>
+        <p id="save-note" class="save-note"></p>
+        <details class="plan-details" id="review-details"><summary>Details</summary>
+          <h4>Before you deploy</h4><ul id="requirements"></ul>
+          <h4>Setup file</h4><p><code id="preview-path"></code></p><pre id="yaml" tabindex="0"></pre>
+        </details>
+        <p class="ph-actions"><button type="button" class="btn" data-back>Back</button><button type="submit" id="save" class="btn-primary">Save plan</button></p>
+      </section>
+    </form>
+    <section id="saved" hidden></section>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+</main>
+</body>
+</html>

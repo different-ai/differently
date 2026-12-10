@@ -21,7 +21,7 @@ control plane does with it.
 | Public API (a route, a field, an error) | `pkg/api`, `internal/server`, `api/openapi.yaml`, the SDKs | `internal/server` tests (the OpenAPI test keeps the router and spec in sync); SDK tests |
 | Placement, policy, classification | `internal/policy`, `internal/scheduler` | `internal/server/server_test.go` (acceptance scenarios A–L) |
 | Slots, the resume queue, preemption, lifecycle limits | `internal/scheduler/capacity.go`, `internal/store` (`HoldsPoolSlot`, `ReclaimSlot`), the model in `internal/capsim` | The capacity tests named in [capacity.md](scheduling/capacity.md); store conformance through both stores; rerun `go run ./cmd/differently-capsim` when a strategy changes |
-| Quotas, admission, activation | `internal/store` (memory and Postgres) | `internal/store/storetest` through both stores, and the acceptance scenarios in `internal/server` on either store; `make test-postgres` |
+| Quotas, admission, activation | `internal/store` (memory, Postgres and SQLite; the file driver runs the memory store's code, and the SQLite driver is the Postgres queries in its dialect) | `internal/store/storetest` through every driver, and the acceptance scenarios in `internal/server` on each: `make test-stores` (part of `make verify`) and `make test-postgres` ([store drivers](adapters/stores.md)) |
 | Reconciliation and recovery | `internal/scheduler` (`Reconcile`, `retry`) | Server tests using the fake backend; the e2e drift test |
 | A backend's behaviour | `internal/adapters/<kind>` | Its fake-server tests; for OpenSandbox also the recordings ([below](#recordings-real-backends-replayed-in-go-test)) |
 | A new provider kind | The adapter, then every registration list in [the provider catalog's checklist](providers/README.md#add-a-built-in-adapter) | `TestEveryAdapterKindHasATrustRule`, `TestRegisteredKindsMatchConfig`; its fake-server tests, which run only with `-tags experimental_adapters` (`make experimental`) |
@@ -32,8 +32,9 @@ control plane does with it.
 | The OpenWork integration | This repository's API and [docs/guides/openwork.md](guides/openwork.md); the client lives in OpenWork (`packages/sandbox-differently`) | OpenWork's provider tests against a running Differently |
 | The built-in dashboard | `internal/dashboard/static` | Load it against `differently-server --dev` |
 | The admin console | `console/` ([README](../console/README.md)); `src/lib/providers.ts` follows the dashboard's `kinds` | `npm run typecheck`, `npm run build` and `npm run build:server` (CI's `console` job); its pages against dev mode |
-| A newcomer's first minutes | `install.sh`; `differently run` and the dev-mode welcome in `cmd/`; the SDKs' `devserver` modules; [quickstart](guides/quickstart.md), [explainer](explainer.md) and [agents guide](guides/agents.md), which the site also serves as `/agents.txt` and lists in `/llms.txt` (`site/scripts/sync-docs.mjs`) | `test/install` (the script against a release served locally); the `run` tests in `cmd/differently`; the SDKs' `devserver` tests. Then by hand: the three commands with an empty home directory. Keep those commands identical in the README, the quickstart, the agents guide and the landing page |
+| A newcomer's first minutes | `install.sh`; `differently run` and the dev-mode welcome in `cmd/`; the SDKs' `devserver` modules; [quickstart](guides/quickstart.md), [explainer](explainer.md) and [agents guide](guides/agents.md), which the site also serves as `/agents.txt` and lists in `/llms.txt`, and the [agent skill](../skills/differently/SKILL.md), served as `/skills/differently/SKILL.md` (`site/scripts/sync-docs.mjs`) | `test/install` (the script against a release served locally); the `run` tests in `cmd/differently`; the SDKs' `devserver` tests; `npm run build` in `site/`, which fails when one of these pages names a `differently` command or flag the CLI's help does not list, or the skill breaks the [Agent Skills specification](https://agentskills.io/specification). Then by hand: the three commands with an empty home directory. Keep those commands identical in the README, the quickstart, the agents guide, the skill and the landing page |
 | The website | `site/src/pages/index.astro` (landing page), `site/pages-src/features.md`, the sidebar in `site/astro.config.mjs`; every other page syncs from `docs/**` and the READMEs | `npm run build` in `site/` validates every link |
+| A page that names the current release | The table of spots in `scripts/release-prep.sh`, which [release prep](#releasing) edits and `make release-versions` checks; rewording a spot's line means changing its pattern | `test/release` (the script in a repository it writes to a temporary folder); `make release-versions` (in `make verify`, and CI's `release versions` job on every PR) |
 
 Docs that must stay truthful with the code: [feature-parity.md](feature-parity.md),
 [roadmap.md](roadmap.md), [acceptance-scenarios.md](acceptance-scenarios.md),
@@ -54,21 +55,54 @@ the one before; repeating a rung for reassurance adds nothing.
 | Rung | Command | Use it for |
 |---|---|---|
 | Package tests | `go test ./internal/adapters/opensandbox/` (or the package you changed) | Every change, while iterating |
-| CI locally | `make verify` | Before every push: gofmt, vet, tests with `-race`, the same again with the experimental adapters (`make experimental`: build, vet and test with `-tags experimental_adapters`), SDK tests, Helm lint |
+| CI locally | `make verify` | Before every push: gofmt, vet, tests with `-race`, the acceptance scenarios on the file and SQLite stores (`make test-stores`), the experimental adapters (`make experimental`: build and vet everything with `-tags experimental_adapters`, and test the packages the tag changes), SDK tests, Helm lint |
 | Postgres store | `make test-postgres` (Docker, or `DIFFERENTLY_TEST_POSTGRES_URL` for a database you already run): the conformance suite and the server acceptance scenarios | Changes in `internal/store`, `internal/server` or `internal/scheduler` |
 | Recorded runtimes | part of `go test` (`TestReplayRecordings`) | Any OpenSandbox adapter change: real responses from the Docker and Kubernetes runtimes, no server |
 | Live adapter | `OPENSANDBOX_URL=… go test -tags live -run TestLiveOpenSandbox ./internal/adapters/opensandbox/`; for the managed providers `DAYTONA_API_KEY=… go test -tags live -run TestLiveDaytona ./internal/adapters/daytona/` and `FREESTYLE_API_KEY=… go test -tags live -run TestLiveFreestyle ./internal/adapters/freestyle/` (a few small sandboxes, all deleted) | A new OpenSandbox call or version; re-recording; any Daytona or Freestyle adapter change |
-| Real stack, local and in CI | `make e2e-prepare e2e-up e2e`; CI's `end-to-end (docker runtime)` job runs the same on every PR | Behaviour across the API, scheduler, store and a real OpenSandbox server on the Docker runtime |
-| The stack as users install it | `make compose-check-built` (the server image from the checkout) or `make compose-check` (the published image the file names); CI's `docker host stack` jobs run both on every PR | A change to `deploy/compose/compose.yaml`, to the server's config or start-up, or to the CLI commands [the guide](deploy/docker.md) uses |
+| Real stack, local and in CI | `make e2e-prepare e2e-up e2e`; CI's `end-to-end (docker runtime)` job runs the same on every PR that is not [docs, console or SDK only](#what-ci-runs) | Behaviour across the API, scheduler, store and a real OpenSandbox server on the Docker runtime |
+| The stack as users install it | `make compose-check-built` (the server image from the checkout) or `make compose-check` (the published image the file names); CI's `docker host stack` jobs run both on the same PRs | A change to `deploy/compose/compose.yaml`, to the server's config or start-up, or to the CLI commands [the guide](deploy/docker.md) uses |
+| The ingress on a cluster | `make ingress-check` (Docker, kind, helm, kubectl): a kind cluster, `differently cloud ingress`, then a chart reached over HTTP and HTTPS. CI's `ingress on a kind cluster` job runs it on the same PRs; the approve job does not wait for it yet | A change to `cmd/differently/install_ingress.go`, or a new Traefik or cert-manager version |
+| The S3 gateway of a bucket on Azure | `make bucket-gateway-check` (Docker, curl, openssl): Versity Gateway as Differently runs it, in front of a container in Azurite, through S3 and the Blob API. CI's `bucket gateway against Azurite` job runs it on the same PRs; the approve job does not wait for it yet. It cannot see the sign-in as the stack identity | A change to `internal/needs/gateway.go`, `cmd/differently/stack_gateway.go` or `buckets.GatewayImage` |
 | Real stack, a real cluster | the e2e suite pointed at an install ([test/e2e](../test/e2e/README.md#run-against-another-deployment)) | Helm, NetworkPolicy, the Kubernetes and Fast Sandbox runtimes, upgrades |
 
-CI runs the first four on every PR, the real stack on the Docker runtime,
-and the stack as users install it. The live and cluster rungs, and the e2e suite on the Kubernetes and
+CI runs the first four, the real stack on the Docker runtime and the stack
+as users install it, on the PRs that can change them ([what CI runs](#what-ci-runs)). The live and cluster rungs, and the e2e suite on the Kubernetes and
 Fast Sandbox runtimes, need a server and are run by hand; record what ran,
 where and with which versions in
 [test/e2e/README.md](../test/e2e/README.md) and
 [test/opensandbox/README.md](../test/opensandbox/README.md), and say in the
 PR what did not run.
+
+### What CI runs
+
+A pull request into `pre-release` runs the jobs its changed paths need, so a
+PR waits only for what it could break. The `what changed` job reads the
+paths (`.github/scripts/changes.sh`) and the other jobs start from its
+answer:
+
+| The PR changes only | It runs |
+|---|---|
+| `console/` | `console` (typecheck, tests, both builds, the console image), CodeQL for JavaScript |
+| `docs/`, `skills/`, Markdown at the root, `site/` | nothing beyond the always-on jobs (`site.yml` builds the site; `site/` also gets CodeQL for JavaScript) |
+| `sdk/typescript/` or `sdk/python/` | that SDK's job, CodeQL for its language |
+| `cmd/differently/localconsole/`, `docs/guides/setup-file.md` | `go` (the tests) and `go (format, vet and cross-build)`: the local console is embedded in the CLI, and the guide's example is a test input |
+| anything else | everything |
+
+`vocabulary`, `release versions`, `dco sign-off` and, on PRs into `main`,
+`main accepts releases only` always run. A path the script does not name
+runs everything, so a new folder is checked until someone narrows it there. Pushes to `pre-release` and
+`main`, merge queues and PRs into `main` run everything, so the commit a
+merge makes is checked in full: a PR that skipped a job meets it there, before
+any release. CodeQL follows the same rule per language; the weekly run and PRs
+into `main`, whose ruleset requires the results, analyse every language.
+
+The `approve when CI passes` job counts a skipped job as passed, but not a
+failed or skipped `what changed`, which would otherwise skip everything. A
+release PR runs every job, so its approval still means everything passed.
+
+When you add a job, gate it on `needs.changes.outputs.full` unless you know
+which paths it covers, and add it to the approve job's `needs`. When you move
+files, check the script's rules still name them.
 
 On macOS, run Docker stacks from a checkout under your home folder: Colima
 shares only `$HOME` with its VM, so bind mounts from `/tmp` fail.
@@ -197,6 +231,7 @@ Self-hosting checklist for any change an operator will feel:
 | In `console/`, `npm run dev` answers 404 for `/v1/...` | Astro's `trailingSlash: 'always'` rejects paths without a slash before any Vite middleware runs | Leave `trailingSlash` unset in `console/astro.config.mjs` |
 | A PR shows no CI run at all | GitHub runs no `pull_request` workflows while a PR has merge conflicts | Merge `pre-release` in, resolve, push |
 | CodeQL reports `go/allocation-size-overflow` | `make([]byte, n+len(msg))` with an unbounded length | Check the size against a limit before allocating |
+| Most CI jobs on a PR show as skipped | The PR changes only paths `.github/scripts/changes.sh` narrows ([what CI runs](#what-ci-runs)) | Nothing; the push to `pre-release` runs them. A job that should run for those paths belongs in the script's rules |
 | `gh pr merge --auto` on a `pre-release` PR fails with "unstable status" | `pre-release` has no required checks, so there is nothing for auto-merge to wait for | Check the CI run, then merge |
 
 ## Releasing
@@ -214,22 +249,55 @@ What the releases so far have shown:
   (`git tag -s vX.Y.Z-alpha.N -m vX.Y.Z-alpha.N <merge commit>`); the release
   workflow takes every version from the tag. `checksums.txt` covers the
   binary archives, not the chart.
-- A release prep PR changes the CHANGELOG, the chart's `appVersion`
-  (`deploy/helm/differently/Chart.yaml`, the image tag a checkout install
-  pulls), the image version in `deploy/compose/compose.yaml` and
-  `docs/deploy/docker.md` (`make compose-lint` fails when they differ; CI's
-  published-image job skips itself, with a notice, until the tag is pushed)
-  and the version strings in the docs and on the website
-  (`site/src/pages/index.astro`). Merge it and push
-  the tag one after the other, so the website never names a release that
-  is not published yet.
+- A release candidate starts with a prep PR. On a branch from
+  `origin/pre-release` such as `chore/release-vX.Y.Z-rc.N`, with the tags
+  fetched, run `scripts/release-prep.sh vX.Y.Z-rc.N`. It refuses on a
+  working tree that is not clean, on a branch that does not hold the tip of
+  `pre-release` (it fetches it from `origin` first) and on a version that is
+  not the one after the current release, then:
+  - replaces the current version at each spot its table names in the 14
+    files that name it (`scripts/release-prep.sh --files`): the chart's
+    `appVersion` (the image tag a checkout install pulls), the image in
+    `deploy/compose/compose.yaml`, the install guides, `install.sh`'s
+    examples, the SDK READMEs, the agents guide and the website's pages.
+    Nothing else changes, so a line about a past release keeps it, and test
+    fixtures and example messages in `cmd/` and `internal/` keep theirs;
+  - adds the release's heading under Unreleased in `CHANGELOG.md`. Each
+    PR adds its own `### Added` or `### Fixed` there and merges keep both
+    sides, so first a heading repeated under Unreleased becomes one, with
+    every entry in the order it had;
+  - adds an intro line and a `## vX.Y.Z-rc.N preparation` section to the
+    readiness page, listing the commits merged since the previous tag, with
+    `TODO(release-prep)` where you write what the candidate is for, what was
+    verified and what was not.
+
+  It lists the lines of those files that still name the previous release:
+  right for a past release, but a line that should name the current one
+  needs a spot in the table. `make release-versions`, and CI's `release
+  versions` job on every PR, fail while a spot names another version than
+  the chart's `appVersion` or matches no line (a page was reworded), and
+  while the readiness page still says `TODO(release-prep)`. CI's
+  published-image job skips itself, with a notice, until the tag is pushed.
+- Pages keeps the previous install guide while the release the files name
+  is unpublished, and the site run that merging the prep PR starts finishes
+  before the tag's release is out. The release workflow's last job, `site`,
+  runs `site.yml` on `pre-release` once the archives and images are
+  published, so the site names the new release without anyone running it.
+  If that job fails, run `gh workflow run site.yml --ref pre-release`.
+- GitHub lists the releases of one day by name, not by the time they were
+  published. On the day `v0.1.0-rc.9` and `v0.1.0-rc.10` both came out, the
+  list put rc.9 first, and `install.sh`, which took the first one listed,
+  installed rc.9 until it was changed to take the highest version
+  (`test/install` holds the order GitHub gave). After a release, run the
+  install command on a clean machine and read the version it prints.
 - The website publishes from `pre-release`, so a page can describe a command
   before any release has it, while `install.sh` still installs the latest
   release. Such a page carries a version note saying what to type with that
   release, under a comment that starts `Remove this note in the release that
-  ships`. The release prep PR removes every such note (`git grep "Remove this
-  note"` must find none afterwards) and updates `install.sh`'s examples; the
-  comment is stripped from `/agents.txt` and the Markdown pages.
+  ships`. The release prep PR removes every such note
+  (`scripts/release-prep.sh` lists them; `git grep "Remove this note"` must
+  find none afterwards) and updates `install.sh`'s examples; the comment is
+  stripped from `/agents.txt` and the Markdown pages.
 - `main` follows `pre-release` through a PR titled
   `chore: merge pre-release into main`. Its auto-merge can stay `BLOCKED`
   with every check green and the CI approval present. Merge it with the
@@ -238,6 +306,24 @@ What the releases so far have shown:
   `GET /repos/different-ai/differently/rulesets/rule-suites?ref=refs/heads/main`
   that every rule passed. A rule that did not pass means the merge used a
   bypass: say so in the PR and fix the cause.
+- `main`'s ruleset refuses that PR while code scanning holds an open alert
+  of high severity or above in the code it brings. A PR into `pre-release`
+  does not wait for code scanning, so alerts gather there unseen. On
+  December 10 the PR into `main` met 17 of them, from three weeks of work.
+  Read them before you open it:
+
+  ```bash
+  gh api "repos/different-ai/differently/code-scanning/alerts?ref=refs/heads/pre-release&state=open" \
+    --jq '.[] | "\(.number) \(.rule.security_severity_level) \(.rule.id) \(.most_recent_instance.location.path)"'
+  ```
+
+  Fix in code what code can fix. An alert about something the design
+  intends, such as the local console opening the folder a person types, is
+  the owner's to dismiss, with the reason written on the alert.
+- A PR that adds a command and puts it in a guide adds the version note in
+  the same PR. `differently console show` reached the agents guide and the
+  skill without one, so they told agents to run a command that
+  `v0.1.0-rc.10`, the newest release, did not have.
 - A ruleset stops `pre-release` from being deleted when a release PR merges
   (the repository deletes merged head branches). If it is ever gone,
   recreate it at the release PR's head and rerun `sync-pre-release`.

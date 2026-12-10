@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hello
+description: A conforming chart made of public images, for running differently apply against a real cluster
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

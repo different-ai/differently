@@ -1,0 +1,34 @@
+{{/* Three scheduled jobs: an audit, a sync that calls the API at its
+public address (a task run once on ECS has no Service names to call), and a
+clean-up at a time of day in Paris. */}}
+{{- range $job := list (list "audit" "0 3 * * *") (list "sync" "*/15 * * * *") (list "prune" "30 4 * * 0") }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $.Release.Name }}-{{ index $job 0 }}
+  labels:
+    {{- include "platforms.labels" $ | nindent 4 }}
+spec:
+  schedule: {{ index $job 1 | quote }}
+  {{- if eq (index $job 0) "prune" }}
+  timeZone: Europe/Paris
+  {{- end }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          {{- include "platforms.pullSecrets" $ | nindent 10 }}
+          containers:
+            - name: {{ index $job 0 }}
+              image: {{ include "platforms.image" $ | quote }}
+              args: [{{ index $job 0 | quote }}]
+              env:
+                {{- if eq (index $job 0) "sync" }}
+                - name: API_URL
+                  value: {{ $.Values.apiPublicUrl | quote }}
+                {{- end }}
+                {{- include "platforms.secretEnv" (list $ "DATABASE_URL") | nindent 16 }}
+{{- end }}

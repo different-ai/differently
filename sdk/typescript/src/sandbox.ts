@@ -3,6 +3,8 @@ import type { HttpClient } from "./http.js";
 import { readSse } from "./sse.js";
 import type {
   CreateSandboxParams,
+  PreviewSandboxParams,
+  SandboxPreview,
   ExecEvent,
   ExecOptions,
   ExecResult,
@@ -10,6 +12,7 @@ import type {
   ListSandboxesParams,
   Page,
   PlacementExplanation,
+  PortOptions,
   PortUrl,
   SandboxInfo,
   SandboxStatus,
@@ -268,9 +271,19 @@ export class Sandbox {
     return settle(new Sandbox(this.#http, info), options);
   }
 
+  /** Checks private forwarding without creating a browser link. */
+  checkLocalPort(port: number): Promise<void> {
+    return this.#http.json<void>({ method: "GET", path: `${this.#path}/local-port/${port}` });
+  }
+
   /** Returns a reachable URL for a port the sandbox listens on. */
-  exposePort(port: number): Promise<PortUrl> {
-    return this.#http.json<PortUrl>({ method: "POST", path: `${this.#path}/ports`, json: { port } });
+  exposePort(port: number, options: PortOptions = {}): Promise<PortUrl> {
+    return this.#http.json<PortUrl>({ method: "POST", path: `${this.#path}/ports`, json: { ...options, port } });
+  }
+
+  /** Revokes the expiring browser grant for this port. */
+  revokePort(port: number): Promise<void> {
+    return this.#http.json<void>({ method: "DELETE", path: `${this.#path}/ports/${port}` });
   }
 
   /** Explains where the sandbox was (or would be) placed and why. */
@@ -317,6 +330,22 @@ export class Sandboxes {
       signal: options.signal,
     });
     return settle(new Sandbox(this.#http, info), options);
+  }
+
+  /**
+   * Asks what `create` would do with these params now, `count` times, without
+   * creating anything: the placement decision, how many admission would
+   * accept, and how many could start at once.
+   */
+  async preview(params: PreviewSandboxParams = {}, options: { signal?: AbortSignal } = {}): Promise<SandboxPreview> {
+    const projectId = params.projectId || this.#projectId;
+    return this.#http.json<SandboxPreview>({
+      method: "POST",
+      path: "/v1/sandboxes/preview",
+      json: projectId ? { ...params, projectId } : params,
+      retry: true,
+      signal: options.signal,
+    });
   }
 
   async get(id: string): Promise<Sandbox> {

@@ -54,9 +54,11 @@ gh pr create --base pre-release
 
 ### Releases
 
-1. Release candidates are tagged on `pre-release`: `vX.Y.Z-rc.N`. The release
-   workflow publishes them as GitHub pre-releases with binaries, images, SBOMs
-   and signatures.
+1. Release candidates are tagged on `pre-release`: `vX.Y.Z-rc.N`, on the
+   merge commit of a prep PR made with `scripts/release-prep.sh`
+   ([releasing](docs/maintaining.md#releasing)). The release workflow
+   publishes them as GitHub pre-releases with binaries, images, SBOMs and
+   signatures, then publishes the website again.
 2. When an RC is accepted, update `CHANGELOG.md` on `pre-release`, open a PR
    from `pre-release` to `main` titled `release: vX.Y.Z`, wait for the
    required checks (CI, code scanning, code quality) and **squash-merge** it.

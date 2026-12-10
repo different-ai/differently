@@ -1,0 +1,95 @@
+name: Gallery images
+
+on:
+  push:
+    branches: [pre-release, feat/gallery-image-packages]
+    paths:
+      - examples/gallery/**
+      - '!examples/gallery/images.lock.json'
+      - .github/workflows/gallery-images.yml
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, blender, doom]
+        platform:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.platform.runner }}
+    env:
+      IMAGE: ghcr.io/different-ai/differently-gallery-${{ matrix.target }}
+      ARCH: ${{ matrix.platform.arch }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and smoke test
+        run: |
+          docker build --file examples/gallery/Dockerfile.package --target "$TARGET" \
+            --label org.opencontainers.image.source=https://github.com/different-ai/differently \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=sha-$GITHUB_SHA" \
+            --tag "$IMAGE:sha-$GITHUB_SHA-$ARCH" examples/gallery
+          examples/gallery/smoke.sh "$TARGET" "$IMAGE:sha-$GITHUB_SHA-$ARCH"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tested architecture
+        run: docker push "$IMAGE:sha-$GITHUB_SHA-$ARCH"
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, blender, doom]
+    env:
+      IMAGE: ghcr.io/different-ai/differently-gallery-${{ matrix.target }}
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: manifest
+        name: Publish versioned index
+        run: |
+          sources=()
+          platforms=()
+          for arch in amd64 arm64; do
+            tag="$IMAGE:sha-$GITHUB_SHA-$arch"
+            if digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er .digest); then
+              sources+=("$IMAGE@$digest")
+              platforms+=("linux/$arch")
+            fi
+          done
+          test "${#sources[@]}" -gt 0
+          docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/different-ai/differently" \
+            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -er .digest)
+          expected=$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -e --argjson expected "$expected" '
+            [.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") |
+              .platform | "\(.os)/\(.architecture)"] | sort == $expected'
+          echo "reference=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+          echo "platforms=${platforms[*]}" >> "$GITHUB_OUTPUT"
+          printf '%s@%s (%s)\n' "$IMAGE" "$digest" "${platforms[*]}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pull by digest on a fresh runner
+        run: |
+          for platform in $PLATFORMS; do docker pull --platform "$platform" "$REFERENCE"; done
+        env:
+          REFERENCE: ${{ steps.manifest.outputs.reference }}
+          PLATFORMS: ${{ steps.manifest.outputs.platforms }}

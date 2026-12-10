@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/differently-splash-dark.svg">
-    <img alt="Differently: your apps and agents call one API; differently-server handles tenancy, quotas, policy and audit, and places each sandbox on OpenSandbox or your own backend inside your infrastructure, or on a managed provider such as Daytona or Freestyle only if policy allows" src="docs/assets/differently-splash-light.svg" width="100%">
+    <img alt="Your applications and agents call one API. differently-server handles tenancy, quotas, policy and audit. It places each sandbox on OpenSandbox or your own backend inside your infrastructure, or on a managed provider such as Daytona or Freestyle only if policy allows." src="docs/assets/differently-splash-light.svg" width="100%">
   </picture>
 </p>
 
@@ -24,84 +24,136 @@
   <b><a href="CONTRIBUTING.md">Contribute</a></b>
 </p>
 
-**Differently is the open-source control plane for sandboxes.** Install it on
-infrastructure you already run (any cloud, your own Kubernetes or bare
-metal), and your developers and agents get one sandbox API: create, exec,
-files, snapshots, fork. Differently decides where each sandbox runs and keeps
-account of it:
+Differently is open-source software for a team whose code has to stay on
+infrastructure it controls, its own or a customer's. Such a team writes
+rules for where each agent's sandbox may run, and it rebuilds each
+application's deployment for every cloud. Differently puts both in one file.
+`differently diff` shows what a change will do, and `differently apply`
+makes it.
 
-- by default on [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox)
-  on your own Docker hosts, Kubernetes clusters or microVM nodes;
-- on Daytona or Freestyle, or a plugin for any other backend, only where
-  your policies allow it;
-- on 14 more [provider adapters](docs/providers/README.md#what-the-server-contains),
-  from E2B and Vercel to the AWS, Azure and Google Cloud sandbox services,
-  which are experimental: tested against fake servers and left out of the
-  published build unless you compile them in.
+**Sandboxes.** Install Differently on infrastructure you already run, on any
+cloud, your own Kubernetes cluster or bare metal. Your developers and agents
+get one sandbox API to create a sandbox, run commands in it, read and write
+its files, snapshot it and fork it. Differently decides where each sandbox
+runs and records the decision:
 
-Apache-2.0, fully self-hosted, no telemetry. Built by the
-[OpenWork](https://github.com/different-ai) team.
+- By default a sandbox runs on
+  [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) on your own
+  Docker hosts, Kubernetes clusters or microVM nodes.
+- It runs on Daytona or Freestyle, or on a plugin for any other backend, only
+  where your policies allow it.
+- 14 more [provider adapters](docs/providers/README.md#what-the-server-contains)
+  cover E2B, Vercel, the AWS, Azure and Google Cloud sandbox services and
+  others. They are experimental. They are tested against fake servers and
+  left out of the published build unless you compile them in.
+
+**Application stacks.** Bring an application's Helm chart, and Differently
+[deploys it](docs/stacks/deploy.md) into your own AWS, Google Cloud or Azure
+account. It creates what the application needs there. That is a network,
+managed Postgres, MySQL or Redis reached over verified TLS, and buckets
+reached over S3 on all three clouds. On Azure the buckets go through an S3
+gateway that Differently runs beside the stack. `differently diff` checks
+every image by digest and says when a change needs downtime.
+
+A stack runs on a Kubernetes cluster or,
+[with no cluster](docs/stacks/without-a-cluster.md), on ECS on Fargate, Cloud
+Run or Azure Container Apps. One stack has run in a real cloud account. It
+ran on a Google Cloud cluster on 2026-12-04, with a managed database and
+cache
+([the run](docs/stacks/verification.md#run-on-google-cloud-december-4-2026)).
+Nothing has run on AWS or Azure. ECS, Cloud Run, Container Apps and managed
+buckets are tested against fakes of each cloud's tools, not in a real cloud
+account.
+
+Differently is Apache-2.0 and self-hosted, and it sends no telemetry. The
+[OpenWork](https://github.com/different-ai) team builds it.
 
 <p align="center">
-  <a href="https://different-ai.github.io/differently/#video"><img alt="Watch: Differently in 36 seconds" src="docs/assets/differently-intro-poster.jpg" width="640"></a>
-  <br><sub>▶ <a href="https://different-ai.github.io/differently/#video">Watch the 36-second intro</a></sub>
+  <a href="https://different-ai.github.io/differently/media/differently-intro.mp4"><img alt="Watch: Differently in 36 seconds" src="docs/assets/differently-intro-poster.jpg" width="640"></a>
+  <br><sub><a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
-> **Pre-release ([`v0.1.0-alpha.7`](https://github.com/different-ai/differently/releases)).**
-> The whole platform is implemented and tested end to end against real
-> OpenSandbox servers (Docker, Kubernetes and Fast Sandbox microVM
-> runtimes). It isn't ready for production workloads yet: see
-> [what is verified](#status).
+> **Pre-release ([`v0.1.0-rc.10`](https://github.com/different-ai/differently/releases)).**
+> A [portable workspace](docs/guides/workspaces.md) moved from Azure to Google Cloud
+> and back. You can also deploy an application from its Helm chart. The [OpenWork Den walkthrough](docs/guides/openwork.md#deploy-den-with-the-product-cli)
+> verified the web service, API, MySQL migration and first sign-in on a local
+> Kubernetes cluster.
+> See the [release readiness record](docs/release/v0.1.0-readiness.md) for
+> verified configurations and remaining stable release checks.
 
 ## Why
 
-Teams adopting AI agents and automated code execution already run serious
-infrastructure, with their own IAM, networking and observability. Most sandbox
-products still ask them to add another vendor-run environment: another trust
-boundary, another API, another place where code, credentials and data end up.
+Teams that adopt AI agents and automated code execution already run their
+own infrastructure, with their own IAM, networking and observability. Most
+sandbox products ask them to add an environment that a vendor runs. That is
+another trust boundary, another API and another place where code, credentials
+and data end up.
 
-Good open-source sandbox *runtimes* exist. Turning them into a multi-tenant
-platform is the hard part: quotas, fair queueing, deciding which runtime or
-provider each sandbox may use, and proving where work ran. Differently is
-that layer.
+Good open-source sandbox runtimes exist. The hard part is turning one into a
+platform for several teams. That takes quotas, fair queueing, a decision
+about which runtime or provider each sandbox may use, and proof of where work
+ran. Differently does that part.
 
 | | |
 |---|---|
-| **One API, any backend** | REST, CLI and SDKs for TypeScript, Python and Go. Applications never name a backend; operators change placement, code doesn't. |
-| **Policy decides where work runs** | Private-first placement, data classifications, and external providers that are opt-in and fail-closed. |
-| **Multi-tenant from day one** | Organizations, projects, scoped API keys with rotation, quotas and fair queueing. |
-| **Provable** | A tamper-evident audit chain, a placement explanation for every sandbox, and an operator trust report. |
+| **One sandbox API, many backends** | Differently has a REST API, a CLI and SDKs for TypeScript, Python and Go. An application never names a backend, so operators change where work goes without changing code. |
+| **Policy decides where work runs** | Placement is private-first. Data classifications narrow it, and external providers are opt-in and fail closed. |
+| **Multi-tenant** | Differently has organizations, projects, scoped API keys with rotation, quotas and fair queueing. |
+| **Provable** | Differently keeps a tamper-evident audit chain, explains the placement of every sandbox and gives operators a trust report. |
 | **Keys stay with you** | Provider keys are stored sealed or by reference. Switch where new sandboxes go with one command. |
 | **Capacity that follows use** | Paused microVMs give their pool slot back, resumes queue on a full pool, and preemption and run limits keep pools from filling up. |
-| **Self-hosted, all of it** | API, dashboard and admin console, scheduler, queue, audit and metrics run on your infrastructure. No phone-home. |
+| **Self-hosted, all of it** | The API, the dashboard, the admin console, the scheduler, the queue, the audit log and the metrics run on your infrastructure. Differently sends no telemetry. |
+| **Application stacks** | Deploy a chart with its services, database connections, credential references and migrations, to a Kubernetes cluster or to ECS on Fargate, Cloud Run or Azure Container Apps. |
+| **Reviewable infrastructure** | Discover existing cloud resources with your signed-in tools and inspect the generated Terraform for a target, with a cluster or without one. |
 
 ## Get started
 
-Three commands, on macOS or Linux. No account, no cluster, no database.
+Three commands start it on macOS or Linux. You need no account, no cluster
+and no database, and you start nothing by hand.
 
 ```bash
 curl -fsSL https://different-ai.github.io/differently/install.sh | sh   # the CLI and the server, into ~/.local/bin
-differently-server --dev                                                # a local server; leave it running
-differently run -- echo hello                                           # in a second terminal
+differently run -- echo hello                                           # a sandbox, on a local server started for the command
+differently console                                                     # the local console in its own window
 ```
 
-`run` creates a sandbox, runs the command in it and deletes it. Dev mode
-keeps state in memory and runs commands **on your machine with no
-isolation**: it is for learning the API, CLI and SDKs, not for code you do
-not trust. The dashboard is at <http://localhost:8080/dashboard/>.
+With no server configured, `run` and `console` start a local dev server for
+as long as they run. `run` creates a sandbox, runs the command in it and
+deletes it. `console` keeps the server up until you stop it with Ctrl-C.
+Dev mode keeps state in memory and runs commands **on your machine with no
+isolation**. It is for learning the API, CLI and SDKs, not for code you do
+not trust. To keep a server up on its own, run `differently-server --dev`.
+
+Run `differently sandbox launch` for a guided launch in the terminal, or
+choose **Create sandbox** under **Sandboxes** in `differently console`. Both
+show the connected pools, preview placement and give you a prompt to copy for
+an agent. See
+[guided launch and desktop access](docs/guides/quickstart.md#launch-a-sandbox-interactively).
 
 **With a coding agent.** Paste this into Claude Code, Codex, Cursor or any
 agent that can run commands:
 
 ```text
-Read https://different-ai.github.io/differently/agents.txt and follow it:
-install Differently on this machine, start it in dev mode, run one sandbox to
-prove it works, then show me how to create a sandbox from my code.
+Read https://different-ai.github.io/differently/agents.txt. Install Differently,
+open the local console, and help me try my first sandbox. Then show me what
+else I can do with it.
 ```
 
-**From your code** ([TypeScript](sdk/typescript), [Python](sdk/python),
-[Go](pkg/client)). Against the local server the SDKs need no key and no
-project. They are not on npm or PyPI yet; each README says how to install
+The [agent guide](docs/guides/agents.md) helps it choose among dev mode, a
+Docker host, Kubernetes and a stack on your cloud, says what costs money
+before it runs, and covers automatic updates, DNS and GitHub Actions. To
+have your agent know Differently without the prompt, add the
+[skill](skills/differently/SKILL.md), in the Agent Skills format. For
+Claude Code:
+
+```bash
+mkdir -p ~/.claude/skills/differently
+curl -fsSL https://different-ai.github.io/differently/skills/differently/SKILL.md -o ~/.claude/skills/differently/SKILL.md
+```
+
+**From your code**, in [TypeScript](sdk/typescript), [Python](sdk/python) or
+[Go](pkg/client). Against the local server the SDKs need no key and no
+project. They are not on npm or PyPI yet. Each README says how to install
 from this repository.
 
 ```ts
@@ -117,8 +169,8 @@ await sandbox.delete();
 
 | Step up to | How | Time |
 |---|---|---|
-| The real stack on any Docker host | [One file and `docker compose up -d --wait`](docs/deploy/docker.md): Postgres, Differently and an OpenSandbox server from published images | about 5 minutes |
-| A server for your team | [One Linux VM on any cloud](docs/deploy/single-vm.md): k3s, OpenSandbox and Differently | about 30 minutes |
+| The real stack on any Docker host | [One file and `docker compose up -d --wait`](docs/deploy/docker.md). It starts Differently and an OpenSandbox server from published images, with no database to run | about 5 minutes |
+| A server for your team | [One Linux VM on any cloud](docs/deploy/single-vm.md), with k3s, OpenSandbox and Differently | about 30 minutes |
 | Your Kubernetes cluster | The [Helm chart](docs/deploy/kubernetes.md) and images from the [latest release](https://github.com/different-ai/differently/releases) | |
 
 New here? [Differently explained](docs/explainer.md) is the five-minute
@@ -126,13 +178,13 @@ version of what it is and what you can ignore until later. The
 [quickstart](docs/guides/quickstart.md) has the longer tour.
 
 **"Don't I need my snapshot on every provider?"** Yes, and that is the one
-thing nothing can do for you. Differently makes it one name: build the
-baseline once per provider, register them as a template
-(`differently admin template set python --image POOL=IMAGE`, on a running
-server), and your code asks for the name. Requests go only to pools that have it, each backend gets its
-own image, and `differently templates` and `differently capabilities` show
-what every provider has and can do. A sandbox is placed once and stays put,
-and so do its snapshots. See
+thing nothing can do for you. Differently makes it one name. Build the
+baseline once per provider and register them as a template, with
+`differently admin template set python --image POOL=IMAGE` on a running
+server. Your code then asks for the name. Requests go only to pools that
+have it, and each backend gets its own image. `differently templates` and
+`differently capabilities` show what every provider has and can do. A
+sandbox is placed once and stays on its pool, and so do its snapshots. See
 [one baseline on every provider](docs/guides/baselines.md) and the other
 [questions people ask](docs/faq.md).
 
@@ -140,11 +192,11 @@ and so do its snapshots. See
 
 | Where | How | Status |
 |---|---|---|
-| Laptop | `differently-server --dev` | Verified (no isolation; for trying it) |
-| Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request: the file alone in an empty directory, started, one sandbox run. CI also runs the [end-to-end suite](test/e2e/README.md) on the same services |
-| One Linux VM: Azure, AWS, Google Cloud, bare metal | [k3s + Helm](docs/deploy/single-vm.md) | Verified on Azure; same steps elsewhere, not yet run |
-| Existing Kubernetes: EKS, GKE, AKS, k3s, RKE2 | [Helm chart](docs/deploy/kubernetes.md) | Helm install verified on k3s; managed clusters documented |
-| Cloud notes | [AWS](docs/deploy/aws.md) · [Google Cloud](docs/deploy/gcp.md) · [Azure](docs/deploy/azure.md) · [Bare metal](docs/deploy/bare-metal.md) | Documented |
+| Laptop | `differently console` | Verified. It has no isolation and is for trying Differently |
+| Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request, which starts the file alone in an empty directory and runs one sandbox. CI also runs the [end-to-end suite](test/e2e/README.md) on the same services |
+| One Linux VM on Azure, AWS, Google Cloud or bare metal | [k3s and Helm](docs/deploy/single-vm.md) | Verified on Azure. The same steps apply elsewhere and have not run there |
+| An existing EKS, GKE, AKS, k3s or RKE2 cluster | [Helm chart](docs/deploy/kubernetes.md) | The Helm install is verified on k3s, and managed clusters are documented. On GKE the chart was installed once, on 2026-12-04, and one sandbox started. The end-to-end suite has not run there. Nothing has run on EKS or AKS |
+| Cloud notes | [AWS](docs/deploy/aws.md), [Google Cloud](docs/deploy/gcp.md), [Azure](docs/deploy/azure.md) and [bare metal](docs/deploy/bare-metal.md) | Documented |
 | No internet | [Air-gapped](docs/deploy/air-gapped.md) | Documented |
 
 The [deployment overview](docs/deploy/README.md) has the support matrix,
@@ -153,10 +205,13 @@ prerequisites, [day-2 operations](docs/deploy/day-2.md) and the
 
 ## Status
 
-**Verified** (2026-10-28 and 29):
-- the end-to-end suite on OpenSandbox's Docker runtime, 14/14, and on its
-  Kubernetes runtime (k3s on Azure, both installed with Helm), 14/14: every
-  test it then had. CI now runs the suite on the Docker runtime on every
+The published **v0.1.0-rc.1** chart and images ran on a fresh Ubuntu arm64 VM with k3s and OpenSandbox 1.2.0 on November 30. The single-server guide produced a working sandbox. A two-replica installation with separate PostgreSQL retained the sandbox and its file across upgrade and rollback. [Release readiness](docs/release/v0.1.0-readiness.md)
+
+**Earlier verification** (2026-10-28 and 29):
+- the end-to-end suite on OpenSandbox's Docker runtime, 14 of 14, and on its
+  Kubernetes runtime (k3s on Azure, both installed with Helm), 14 of 14,
+  which was every test it then had. CI now runs the suite on the Docker
+  runtime on every
   pull request ([results](test/e2e/README.md#verified-on));
 - on the Kubernetes runtime: stop/start keeping the disk, snapshots and fork
   through a snapshot registry, signed port URLs (including WebSockets) and
@@ -181,12 +236,12 @@ prerequisites, [day-2 operations](docs/deploy/day-2.md) and the
   woken by a request (pause takes minutes).
 
 **Not verified yet:**
-- any published release after `v0.1.0-alpha.1` on a cluster: none is
-  recorded as installed on one. The Kubernetes and Fast Sandbox runs above
-  used pre-release code and have not been repeated since 2026-10-29; the
-  [changelog](CHANGELOG.md) says what ran for each release;
+- Fast Sandbox on the release candidate (last exercised on October 29);
 - node drains, and more than one KVM node;
-- managed EKS, GKE and AKS;
+- managed EKS, GKE and AKS, beyond the one GKE run of 2026-12-04
+  ([what it covered](docs/stacks/verification.md#run-on-google-cloud-december-4-2026));
+- application stacks on AWS or Azure, and on ECS, Cloud Run or Container
+  Apps on any cloud: tested against fakes of each cloud's tools;
 - the other 12 provider adapters against live accounts: each is tested
   against a fake of its provider's published API. These 12,
   `agent-sandbox` and `groundbox` are experimental and not in the published
@@ -202,20 +257,30 @@ pre-releases are tagged `vX.Y.Z-alpha.N` or `-rc.N`, and images are
 
 ## How it works
 
+The CLI reads the setup file and the application chart, checks the target and
+shows a plan. Applying a stack supplies the services its chart declares and
+installs it. On a cluster it installs with Helm. On a container service it
+creates the cloud's own resources, translated from the same chart. See
+[application deployment](docs/stacks/deploy.md) and
+[where a stack runs](docs/stacks/platforms.md).
+
+### How a sandbox request reaches its pool
+
 `differently-server` runs as stateless API replicas plus one elected scheduler
-leader, with Postgres as its only dependency. Each request is admitted against
-quota, queued fairly, then placed: the scheduler filters every registered pool
-against global, organization and project policy, ranks what is left, and
+leader when using the shared Postgres store. Each request is admitted against
+quota, queued fairly, then placed. The scheduler filters every registered pool
+against global, organization and project policy, ranks what is left and
 records why. Adapters talk to the backends:
 
-- `opensandbox`, the default private runtime;
-- `daytona` and `freestyle`, managed providers that receive work only when
-  policy allows it;
-- 14 experimental adapters behind the `experimental_adapters` build tag,
-  from `agent-sandbox` and `cubesandbox` you run to `e2b`, `vercel` and the
-  cloud providers' sandbox services
-  ([provider catalog](docs/providers/README.md));
-- `remote`, any service speaking the [adapter protocol](docs/adapters/specification.md).
+- `opensandbox` is the default private runtime.
+- `daytona` and `freestyle` are managed providers that receive work only when
+  policy allows it.
+- 14 experimental adapters are behind the `experimental_adapters` build tag.
+  Some are for runtimes you run, such as `agent-sandbox` and `cubesandbox`.
+  Others are for services, such as `e2b`, `vercel` and the cloud providers'
+  sandbox services ([provider catalog](docs/providers/README.md)).
+- `remote` is any service that speaks the
+  [adapter protocol](docs/adapters/specification.md).
 
 Isolation and egress belong to each backend's runtime. Differently records
 what each pool declares and says so in the trust report.
@@ -225,10 +290,10 @@ Read the [architecture](docs/architecture/README.md) and the
 
 ## How it compares
 
-Self-hosted sandbox runtimes exist (OpenSandbox, CubeSandbox, E2B's runtime).
-Differently builds on them rather than competing with them. What it adds is
-policy-driven placement across your own runtimes *and* external providers,
-under a control plane you run. See the
+Self-hosted sandbox runtimes exist, such as OpenSandbox, CubeSandbox and
+E2B's runtime. Differently builds on them and does not compete with them. It
+adds placement by policy across your own runtimes and external providers, in
+a control plane you run. See the
 [feature parity matrix](docs/feature-parity.md) and the
 [competitive landscape](docs/competitive-landscape.md).
 
@@ -237,7 +302,7 @@ under a control plane you run. See the
 - **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) covers the branch model
   (PRs target `pre-release`), DCO sign-off and releases.
   [AGENTS.md](AGENTS.md) is the entry point for coding agents and
-  maintainers who change Differently; agents that install or use it start
+  maintainers who change Differently. Agents that install or use it start
   at [docs/guides/agents.md](docs/guides/agents.md).
 - **Get help:** [SUPPORT.md](SUPPORT.md).
 - **Report a vulnerability:** [SECURITY.md](SECURITY.md), privately.

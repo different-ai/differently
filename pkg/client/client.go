@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -266,10 +267,23 @@ func (c *Client) Fork(ctx context.Context, id string) (api.Sandbox, error) {
 	return sb, c.Do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/fork", nil, &sb)
 }
 
+// CheckLocalPort checks private forwarding without creating or returning a browser URL.
+func (c *Client) CheckLocalPort(ctx context.Context, id string, port int) error {
+	return c.Do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/local-port/"+strconv.Itoa(port), nil, nil)
+}
+
 // ExposePort returns a URL for a sandbox port where the backend supports it.
 func (c *Client) ExposePort(ctx context.Context, id string, port int) (api.PortURL, error) {
+	return c.ExposePortWithOptions(ctx, id, api.PortRequest{Port: port})
+}
+
+func (c *Client) ExposePortWithOptions(ctx context.Context, id string, req api.PortRequest) (api.PortURL, error) {
 	var out api.PortURL
-	return out, c.Do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", map[string]int{"port": port}, &out)
+	return out, c.Do(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", req, &out)
+}
+
+func (c *Client) RevokePort(ctx context.Context, id string, port int) error {
+	return c.Do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, nil)
 }
 
 // Placement explains where a sandbox runs and why.
@@ -295,6 +309,12 @@ func (c *Client) ListAPIKeys(ctx context.Context) ([]api.APIKey, error) {
 func (c *Client) RotateAPIKey(ctx context.Context, id string, grace time.Duration) (api.CreateAPIKeyResponse, error) {
 	var out api.CreateAPIKeyResponse
 	return out, c.Do(ctx, http.MethodPost, "/v1/api-keys/"+url.PathEscape(id)+"/rotate", api.RotateAPIKeyRequest{GraceSeconds: int(grace / time.Second)}, &out)
+}
+
+// CreateSecret stores a provider credential only if the name is unused (operator keys).
+func (c *Client) CreateSecret(ctx context.Context, name, value string) (api.Secret, error) {
+	var out api.Secret
+	return out, c.Do(ctx, http.MethodPost, "/v1/admin/secrets/"+url.PathEscape(name), api.PutSecretRequest{Value: value}, &out)
 }
 
 // PutSecret stores or replaces a provider credential (operator keys).

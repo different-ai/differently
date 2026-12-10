@@ -1,0 +1,8 @@
+{
+  "projectId": "replace-with-project-id",
+  "template": "openwork-computer",
+  "resources": {"cpu": 2, "memoryMiB": 4096, "diskGiB": 10},
+  "capabilities": ["exec", "files", "ports.expose"],
+  "ttlSeconds": 900,
+  "labels": {"openwork.sandbox.key": "gallery-example"}
+}

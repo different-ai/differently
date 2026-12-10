@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/different-ai/differently/pkg/adapter"
@@ -356,7 +357,8 @@ type Client struct {
 	Token   string
 	HTTP    *http.Client
 
-	info InfoResponse
+	infoMu sync.RWMutex
+	info   adapter.Info
 }
 
 // NewClient returns a client for baseURL.
@@ -368,16 +370,34 @@ func NewClient(baseURL, token string) *Client {
 
 // Discover fetches the remote info and capabilities.
 func (c *Client) Discover(ctx context.Context) (InfoResponse, error) {
-	var out InfoResponse
-	err := c.do(ctx, http.MethodGet, "/adapter/v1/info", nil, &out)
-	if err == nil {
-		c.info = out
+	resp, err := c.send(ctx, http.MethodGet, "/adapter/v1/info", nil, "")
+	if err != nil {
+		return InfoResponse{}, err
 	}
-	return out, err
+	defer resp.Body.Close()
+	versions := resp.Header.Values(ProtocolHeader)
+	if len(versions) != 1 || versions[0] != adapter.ProtocolVersion {
+		return InfoResponse{}, adapter.Unavailable(fmt.Errorf("remote discovery requires %s: %s", ProtocolHeader, adapter.ProtocolVersion))
+	}
+	var out InfoResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return InfoResponse{}, err
+	}
+	if out.Info.Protocol != adapter.ProtocolVersion {
+		return InfoResponse{}, adapter.Unavailable(fmt.Errorf("remote discovery requires info.protocol %s", adapter.ProtocolVersion))
+	}
+	c.infoMu.Lock()
+	c.info = out.Info
+	c.infoMu.Unlock()
+	return out, nil
 }
 
-// Info returns the last discovered info.
-func (c *Client) Info() adapter.Info { return c.info.Info }
+// Info returns the last successfully discovered info.
+func (c *Client) Info() adapter.Info {
+	c.infoMu.RLock()
+	defer c.infoMu.RUnlock()
+	return c.info
+}
 
 // Capabilities fetches capabilities from the remote.
 func (c *Client) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
@@ -564,6 +584,12 @@ func (c *Client) send(ctx context.Context, method, path string, body io.Reader, 
 		defer resp.Body.Close()
 		var env api.ErrorEnvelope
 		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env) == nil && env.Error != nil {
+			// A rejected adapter token is the pool's credential problem, as
+			// for every other backend (specification §5), not the API
+			// caller's: passed through, it would reach them as a 401.
+			if env.Error.Code == api.CodeUnauthenticated || env.Error.Code == api.CodePermissionDenied {
+				return nil, adapter.Unavailable(fmt.Errorf("the plugin rejected the adapter token (%s)", env.Error.Code))
+			}
 			return nil, env.Error
 		}
 		return nil, adapter.Unavailable(fmt.Errorf("%s %s: HTTP %s", method, path, strconv.Itoa(resp.StatusCode)))

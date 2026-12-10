@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Differently</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="stylesheet" href="/dashboard/style.css">
+<link rel="stylesheet" href="/dashboard/summary.css">
+<link rel="stylesheet" href="/local.css">
+<link rel="stylesheet" href="/cards.css">
+<link rel="stylesheet" href="/project-page.css">
+<link rel="stylesheet" href="/project-health.css">
+<link rel="stylesheet" href="/console-cards.css">
+<link rel="stylesheet" href="/stacks.css">
+</head>
+<body class="console-pending">
+<aside class="rail">
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+  <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div>
+  </nav>
+</aside>
+<main>
+  <div class="ask-bar" data-ask-bar>
+    <span class="brand tour-brand"><span class="brand-mark" aria-hidden="true"></span>Differently</span>
+    <p class="crumb">Local console <span aria-hidden="true">/</span> <strong id="place">Summary</strong></p>
+    <a class="ask-openwork" data-ask-screen="Summary" title="Open a draft question in OpenWork">Ask OpenWork</a>
+  </div>
+  <section id="start" aria-label="Start here" hidden>
+    <div class="start-tour" id="start-tour" hidden>
+      <div class="tour-top">
+        <div class="tour-position">
+          <span id="tour-position">Step 1 of 4</span>
+          <progress id="tour-progress" value="1" max="4" aria-labelledby="tour-position"></progress>
+        </div>
+        <button type="button" class="tour-link" id="tour-skip">Skip tour</button>
+      </div>
+      <div class="tour-step" data-tour-step>
+        <div class="tour-picture tour-credentials" aria-hidden="true">
+          <svg viewBox="0 0 300 190" focusable="false"><use href="/tour-art.svg#credentials"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Your cloud keys never reach us</h1>
+          <p>Differently deploys your applications and places your agents' sandboxes on infrastructure you control. When you deploy, the cloud CLI on this machine signs in directly with your cloud provider.</p>
+        </div>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <div class="tour-picture tour-clouds" aria-hidden="true">
+          <svg viewBox="0 0 300 190" focusable="false"><use href="/tour-art.svg#clouds"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Choose your cloud</h1>
+          <p>Choose your own cluster or plan one on AWS, Azure, or Google Cloud. When you move a service, plan how its data will move too.</p>
+          <div class="tour-resources">
+            <a href="https://different-ai.github.io/differently/docs/deploy/day-2/#move-an-installation-to-another-cloud" target="_blank" rel="noreferrer">Cloud migration guide</a>
+          </div>
+        </div>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <div class="tour-picture tour-review" aria-hidden="true">
+          <svg viewBox="0 0 300 190" focusable="false"><use href="/tour-art.svg#review"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Inspect the code and the plan</h1>
+          <p>Differently is <a href="https://github.com/different-ai/differently" target="_blank" rel="noreferrer">open source</a> under Apache 2.0. You can host it yourself and review the generated Terraform or Helm files before deploying.</p>
+        </div>
+      </div>
+      <div class="tour-step" data-tour-step hidden>
+        <div class="tour-picture tour-deploy" aria-hidden="true">
+          <svg viewBox="0 0 300 190" focusable="false"><use href="/tour-art.svg#deploy"></use></svg>
+        </div>
+        <div class="tour-copy">
+          <h1 tabindex="-1">Deploy when you're ready</h1>
+          <p>Apply the files yourself, or use the GitHub Actions kit. It checks the Helm plan on pull requests. You start the rollout.</p>
+          <div class="tour-resources">
+            <a href="https://github.com/different-ai/differently/tree/pre-release/deploy/github-actions" target="_blank" rel="noreferrer">GitHub Actions setup</a>
+          </div>
+        </div>
+      </div>
+      <div class="tour-bottom">
+        <div class="tour-buttons">
+          <button type="button" id="tour-back" hidden>Back</button>
+          <button type="button" class="tour-primary" id="tour-next">Next</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="summary" hidden></section>
+  <section id="projects" hidden></section>
+  <section id="launch" hidden>
+    <a href="/dashboard/#sandboxes">Back to Sandboxes</a><h1>Create sandbox</h1>
+    <ol class="launch-steps" aria-label="Launch progress"><li>Environment</li><li>Configuration</li><li>Review</li><li>Connect</li></ol>
+    <div class="launch-panel"></div>
+  </section>
+  <section id="installation" hidden>
+    <h1>Installation</h1>
+    <p class="tag">A setup file, <code>differently.yaml</code>, is the written record of what you run and where. Open one to check its infrastructure before anything is deployed.</p>
+    <div id="installation-body"><p class="tag">Reading…</p></div>
+  </section>
+  <section id="setup-file" hidden>
+  <h1>Setup file</h1>
+  <p class="tag">See what applying your setup file would change on the running server. Nothing changes until you apply it.</p>
+  <div class="cloud-actions"><button type="button" id="refresh-setup">Refresh comparison</button>
+  </div>
+  <section id="setup"><p class="tag">Reading…</p></section>
+  <details class="setting-options"><summary>Export settings and Helm values</summary>
+  <button type="button" id="export-setup">Download remote placement settings</button>
+  <p id="export-status" class="tag" role="status"></p>
+  <details>
+    <summary>Generate Kubernetes Helm values</summary>
+    <p>Use a pool setup YAML file with a PVC name, one template, and OpenSandbox addresses and Kubernetes Secret references. This profile uses containers on a shared worker kernel.</p>
+    <label for="helm-input">Pool setup YAML</label>
+    <input id="helm-input" type="file" accept=".yaml,.yml,application/yaml">
+    <button type="button" id="generate-helm">Download Helm values</button>
+    <p id="helm-status" role="status"></p>
+  </details>
+  </details>
+  </section>
+  <section id="cloud" class="cloud-page" hidden>
+    <div class="ds-header"><div><h1>Cloud resources</h1><p>What already exists in your cloud accounts, so you can reuse it instead of creating it twice. Scanning only reads.</p></div>
+      <button type="button" class="ds-refresh" id="cloud-scan">Refresh inventory</button></div>
+    <p class="cloud-time" id="cloud-status" role="status"></p>
+    <div id="inventory"></div>
+    <details class="setting-options"><summary>Compare or export inventory</summary>
+      <p class="ds-caption">Save the identified resources as a definition, or compare a definition with a fresh scan.</p>
+      <div class="cloud-actions"><button type="button" id="cloud-export" disabled>Download definition</button>
+        <button type="button" id="cloud-compare">Compare a file…</button><input type="file" accept=".json,application/json" id="cloud-file" hidden></div>
+      <div id="cloud-diff" role="status"></div>
+    </details>
+  </section>
+  <section id="cloud-secrets" class="cloud-page" hidden>
+    <div class="ds-header"><div><h1>Cloud secrets</h1><p>Put one secret value into every cloud that needs it, without pasting it into each cloud's console. Each destination gets a new version.</p></div></div>
+    <form id="publish-secret" autocomplete="off">
+      <fieldset><legend>Secret</legend>
+        <label>Name<input id="secret-name" required placeholder="sandbox-api-key" spellcheck="false" autocapitalize="off"></label>
+        <label>Value<input id="secret-value" type="password" autocomplete="new-password" required></label>
+        <label id="multiline-label" hidden>Multiline value<textarea id="secret-multiline" rows="4" spellcheck="false" disabled></textarea></label>
+        <label class="check"><input type="checkbox" id="use-multiline"> Enter a multiline value as visible text</label>
+      </fieldset>
+      <fieldset><legend>Destinations</legend>
+        <p class="tag">Enter a destination below or select one from <a href="/cloud">Cloud resources</a>.</p>
+        <div class="cloud-target"><label class="check"><input type="checkbox" id="use-azure"> Azure Key Vault</label>
+          <div class="cloud-fields" id="azure-fields" hidden>
+            <label>Subscription ID<input id="secret-sub" placeholder="Subscription UUID" required disabled></label>
+            <label>Vault name<input id="secret-vault" placeholder="team-sandbox-vault" required disabled></label></div></div>
+        <div class="cloud-target"><label class="check"><input type="checkbox" id="use-aws"> AWS Secrets Manager</label>
+          <div class="cloud-fields" id="aws-fields" hidden>
+            <label>Account ID<input id="secret-aws-account" placeholder="123456789012" inputmode="numeric" required disabled></label>
+            <label>Region<input id="secret-aws-region" placeholder="us-east-1" required disabled></label>
+            <p class="tag">The AWS CLI must be signed in to this account. New secrets are tagged for discovery, and existing secrets keep their settings.</p></div></div>
+        <div class="cloud-target"><label class="check"><input type="checkbox" id="use-gcp"> Google Secret Manager</label>
+          <div class="cloud-fields" id="gcp-fields" hidden><label>Project ID or number<input id="secret-project" placeholder="team-sandbox" required disabled></label>
+            <p class="tag">New secrets use automatic replication.</p></div></div>
+      </fieldset>
+      <div class="cloud-actions"><button class="primary" id="publish" type="submit" disabled>Publish version</button></div>
+    </form>
+    <div id="publish-result" role="status"></div>
+  </section>
+  <section id="machine" hidden>
+  <h1>This machine</h1>
+  <p class="tag">What Differently can use from this computer: the CLIs installed here and the accounts they are signed in to. It only reads.</p>
+  <button type="button" id="refresh-machine">Refresh discovery</button>
+  <h2>Available next steps</h2>
+  <section id="possible"><p class="tag">Checking available tools…</p></section>
+  <details class="setting-options"><summary>Discovered resources</summary><div id="found"></div></details>
+  <details class="setting-options"><summary>Installed tools and prerequisites</summary>
+    <section id="tools"></section>
+    <section id="prerequisites"></section>
+  </details>
+  <details id="commands-box" hidden><summary class="tag">Commands that were run. All of them only read.</summary><pre id="commands"></pre></details>
+  </section>
+</main>
+<script src="/tools.js"></script>
+<script type="module" src="/local.js"></script>
+</body>
+</html>

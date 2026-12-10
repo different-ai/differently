@@ -19,10 +19,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/different-ai/differently/internal/audit"
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/store"
+	"github.com/different-ai/differently/internal/store/sqltransfer"
 	"github.com/different-ai/differently/pkg/api"
 )
 
@@ -41,6 +43,20 @@ type Store struct {
 
 	leaderMu   sync.Mutex
 	leaderConn *pgxpool.Conn
+}
+
+func init() {
+	store.Register("postgres", store.Driver{
+		Summary: "PostgreSQL; durable, and shared by several replicas",
+		Durable: true,
+		Shared:  true,
+		Open: func(ctx context.Context, o store.Options) (store.Store, error) {
+			if o.DSN == "" {
+				return nil, fmt.Errorf("store.driver is postgres but %s is empty", o.DSNEnv)
+			}
+			return Open(ctx, o.DSN)
+		},
+	})
 }
 
 // Open connects to dsn.
@@ -306,6 +322,14 @@ func (s *Store) DeleteStack(ctx context.Context, name string) error {
 	return err
 }
 
+func (s *Store) CreateSecret(ctx context.Context, rec store.SecretRecord) error {
+	tag, err := s.pool.Exec(ctx, "INSERT INTO secrets (name, doc) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", rec.Name, rec)
+	if err == nil && tag.RowsAffected() == 0 {
+		return api.Errorf(api.CodeConflict, "secret %s already exists", rec.Name)
+	}
+	return err
+}
+
 func (s *Store) PutSecret(ctx context.Context, rec store.SecretRecord) error {
 	_, err := s.pool.Exec(ctx, "INSERT INTO secrets (name, doc) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET doc = EXCLUDED.doc", rec.Name, rec)
 	return err
@@ -357,7 +381,7 @@ func (s *Store) DeletePool(ctx context.Context, name string) error {
 			return err
 		}
 		var busy string
-		err := tx.QueryRow(ctx, "SELECT id FROM sandboxes WHERE pool = $1 AND status NOT IN ('terminated','failed','queued') LIMIT 1", name).Scan(&busy)
+		err := tx.QueryRow(ctx, "SELECT id FROM sandboxes WHERE pool = $1 AND status NOT IN ('terminated','failed') LIMIT 1", name).Scan(&busy)
 		if err == nil {
 			return api.Errorf(api.CodeConflict, "pool %s still hosts sandbox %s; drain it first", name, busy)
 		}
@@ -839,3 +863,14 @@ func (s *Store) TryLeader(ctx context.Context) (bool, error) {
 }
 
 var _ store.Store = (*Store)(nil)
+
+func (s *Store) Export(ctx context.Context) ([]store.Change, error) {
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer db.Close()
+	return sqltransfer.Export(ctx, db)
+}
+func (s *Store) Import(ctx context.Context, records []store.Change) error {
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer db.Close()
+	return sqltransfer.Import(ctx, db, records, true)
+}

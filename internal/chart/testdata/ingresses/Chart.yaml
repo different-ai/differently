@@ -1,0 +1,5 @@
+apiVersion: v2
+name: greeter
+description: A test chart with two Ingresses, the second a part's own, whose tls entry the chart writes from a Secret's name.
+version: 1.0.0
+appVersion: "1.0.0"

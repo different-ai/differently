@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+# Poll /ready after exec returns. The sandbox lifetime bounds the child.
+python /opt/gallery/web.py "$@" </dev/null >/tmp/gallery-web.log 2>&1 &

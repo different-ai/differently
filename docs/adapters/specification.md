@@ -196,10 +196,11 @@ E0.34.
 - Base path `/adapter/v1`. JSON request and response bodies; request JSON is
   limited to 4 MiB.
 - Every response carries `Differently-Adapter-Protocol: 1`; `/info` also
-  returns `info.protocol`. A breaking change bumps the number.
+  returns `info.protocol`. Discovery requires both values to match the supported version. A missing or incompatible version fails the capability probe and makes the pool unavailable for placement. A breaking change bumps the number.
 - Authentication: when the server has a token, every route (including
   `/info` and `/health`) requires `Authorization: Bearer <token>`, compared in
-  constant time; failures are `401 unauthenticated`.
+  constant time; failures are `401 unauthenticated`, which Differently's
+  client reports as `provider_unavailable` (the pool's credential problem).
 - Errors: `{"error": {"code", "message", "details"}}` with the status from
   `api.Error.HTTPStatus`, except `insufficient_capacity` and
   `sandbox_failed`, which are 503.
@@ -429,9 +430,13 @@ the HTTP route avoids both steps.
 
 ## 11. Adapter conformance checklist
 
-Until a shared conformance suite for adapters exists (backlog E0.34), check
-by hand. `internal/adapters/opensandbox/live_test.go` is an example of a live
-check against a real backend behind a build tag:
+Level 0 of the [acid test](../acid-test.md) runs this checklist (with levels
+1 and 2 for exec and files): `differently-acid run -config FILE -pool NAME`
+against a live backend, or `acidtest.Check` from an adapter's own tests
+against a fake of its API. What it does not cover yet (the dropped first
+response, concurrent creates) is checked by hand.
+`internal/adapters/opensandbox/live_test.go` is an example of a live check
+against a real backend behind a build tag:
 
 - [ ] `Create` twice with the same ID returns the same ref, including when the
       first call's response is dropped.
@@ -459,17 +464,15 @@ Fixed before the initial import: the short HTTP client timeouts that cut off
 long execs (now 2 h 15 min, bounded by the caller's context) and
 `invalid_request` from `Create` being retried as an outage (it now fails the
 sandbox). The Firecracker pool's issues (idempotency across stale agents,
-`Delete` on a vanished agent) left with it. Open:
+`Delete` on a vanished agent) left with it. The HTTP client checks the protocol major during discovery. Reconciliation
+removes extra owned references after placement, including duplicates on the same pool.
+The three supported remote providers move their own expiry when the TTL changes.
+OpenSandbox synchronous exec and file downloads return errors on oversized output.
+The [readiness report](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md#implementation-gates)
+records the verification for these changes.
 
-- The client does not check `Differently-Adapter-Protocol` or `info.protocol`
-  (E0.25), and no test covers the protocol (E0.34).
-- The reconciler does not detect two instances for one sandbox on the same
-  pool (E0.21). The OpenSandbox adapter's lookup-then-create is not atomic,
-  so two overlapping schedulers could in principle create two.
-- `opensandbox`: OpenSandbox's `timeout` is set from the TTL only at
-  creation, so extending a sandbox's TTL does not extend it (E0.20).
-- `opensandbox`: synchronous exec output is collected without a size limit,
-  and `ReadFile` stops at 100 MiB without an error (E0.35).
+Open items include the following.
+
 - `opensandbox`: `diskGiB` is not sent to OpenSandbox.
 - `opensandbox`: with `templateId` set, the pool advertises only that
   template, so placement rejects requests for any other template and the

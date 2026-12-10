@@ -13,6 +13,7 @@ import (
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/internal/policy"
+	"github.com/different-ai/differently/internal/storage"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -109,6 +110,9 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, p auth.Pr
 		}
 		proj.Quota = *req.Quota
 	}
+	if proj.Quota.MaxStorageBytes < 0 {
+		return api.Errorf(api.CodeInvalidRequest, "project maxStorageBytes must be nonnegative")
+	}
 	if err := s.Store.CreateProject(r.Context(), proj); err != nil {
 		return err
 	}
@@ -134,7 +138,21 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if err != nil || !p.CanAccess(proj.OrgID, proj.ID) || p.ProjectID != "" {
 		return api.Errorf(api.CodeNotFound, "project %s not found", r.PathValue("id"))
 	}
-	if err := s.Store.DeleteProject(r.Context(), proj.ID); err != nil {
+	ctx := r.Context()
+	t := storage.Tenant{Org: proj.OrgID, Project: proj.ID}
+	if s.Storage != nil {
+		if err := s.Storage.SealEmptyProject(ctx, t); err != nil {
+			return err
+		}
+	}
+	if err := s.Store.DeleteProject(ctx, proj.ID); err != nil {
+		// A definite refusal leaves the project in place. An ambiguous
+		// storage error keeps admissions sealed until deletion is retried.
+		if s.Storage != nil && api.IsCode(err, api.CodeConflict) {
+			if reopenErr := s.Storage.ReopenProject(ctx, t); reopenErr != nil {
+				return reopenErr
+			}
+		}
 		return err
 	}
 	s.audit(r, p, "project.delete", proj.ID, proj.OrgID, proj.ID, nil)
@@ -353,8 +371,8 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	if groupBy == "" {
 		groupBy = "pool"
 	}
-	if !slices.Contains([]string{"pool", "project", "org", "trust"}, groupBy) {
-		return api.Errorf(api.CodeInvalidRequest, "groupBy must be pool, project, org or trust")
+	if !slices.Contains([]string{"pool", "project", "org", "trust", "sandbox"}, groupBy) {
+		return api.Errorf(api.CodeInvalidRequest, "groupBy must be pool, project, org, trust or sandbox")
 	}
 	f := store.SandboxFilter{OrgID: p.OrgID, ProjectID: p.ProjectID}
 	if p.Operator() {
@@ -375,14 +393,30 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		if rec.CreatedAt.After(to) || (rec.EndedAt != nil && rec.EndedAt.Before(from)) {
 			continue
 		}
-		key := map[string]string{"pool": rec.Pool, "project": rec.ProjectID, "org": rec.OrgID, "trust": rec.Trust}[groupBy]
+		key := map[string]string{"pool": rec.Pool, "project": rec.ProjectID, "org": rec.OrgID, "trust": rec.Trust, "sandbox": rec.ID}[groupBy]
 		if key == "" {
 			key = "(unplaced)"
 		}
+		model, hasModel := costs[rec.Pool]
+		hourly := model.HourlyCost(rec.Resources)
+		currency := model.PricedCurrency()
 		l, ok := lines[key]
 		if !ok {
 			l = &api.UsageLine{Key: key}
+			if groupBy == "pool" {
+				l.PoolDetails = &api.PoolUsageDetails{}
+				if hasModel {
+					l.PoolDetails.CostModel = &model
+				}
+			}
 			lines[key] = l
+		}
+		if d := l.PoolDetails; d != nil && rec.Status == api.StatusRunning {
+			d.Running++
+			d.Resources.CPU += rec.Resources.CPU
+			d.Resources.MemoryMiB += rec.Resources.MemoryMiB
+			d.Resources.DiskGiB += rec.Resources.DiskGiB
+			d.HourlyEstimate += hourly
 		}
 		run := rec.RunSeconds
 		if rec.RunningSince != nil {
@@ -391,9 +425,14 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		add := api.UsageLine{
 			Sandboxes: 1, RunSeconds: run, QueueSeconds: rec.QueueSeconds,
 			CPUSeconds: run * float64(rec.Resources.CPU), MemoryGiBSeconds: run * float64(rec.Resources.MemoryMiB) / 1024,
-			EstimatedCost: run / 3600 * costs[rec.Pool].HourlyCost(rec.Resources),
+			EstimatedCost: run / 3600 * hourly,
 		}
 		for _, t := range []*api.UsageLine{l, &total} {
+			if t.Sandboxes == 0 {
+				t.CostCurrency = currency
+			} else if t.CostCurrency != currency {
+				t.CostCurrency = ""
+			}
 			t.Sandboxes += add.Sandboxes
 			t.RunSeconds += add.RunSeconds
 			t.QueueSeconds += add.QueueSeconds
@@ -402,7 +441,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 			t.EstimatedCost += add.EstimatedCost
 		}
 	}
-	rep := api.UsageReport{From: from, To: to, GroupBy: groupBy, Total: total, Note: "estimated from configured pool cost models; provider invoices are not reconciled"}
+	rep := api.UsageReport{From: from, To: to, GroupBy: groupBy, Total: total, Note: "Lifetime runtime of sandbox records overlapping the selected window. Estimates use current configured pool rates and exclude provider invoice adjustments."}
 	for _, l := range lines {
 		rep.Lines = append(rep.Lines, *l)
 	}
@@ -507,6 +546,9 @@ func (s *Server) putPolicy(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if pol.Strategy != "" && !policy.ValidStrategy(pol.Strategy) {
 		return api.Errorf(api.CodeInvalidRequest, "unknown strategy %q", pol.Strategy)
 	}
+	if err := config.ValidateEgressModes(pol.AllowedEgress); err != nil {
+		return api.Errorf(api.CodeInvalidRequest, "allowedEgress: %v", err)
+	}
 	if err := config.ValidateAttestationNames(pol.RequiredAttestations...); err != nil {
 		return api.Errorf(api.CodeInvalidRequest, "requiredAttestations: %v", err)
 	}
@@ -559,11 +601,17 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request, p auth.Pri
 	}
 	active, _ := s.Store.PoolActive(r.Context())
 	type view struct {
-		Pool         string   `json:"pool"`
-		Adapter      string   `json:"adapter"`
-		Trust        string   `json:"trust"`
-		Region       string   `json:"region,omitempty"`
-		Enabled      bool     `json:"enabled"`
+		Pool    string `json:"pool"`
+		Adapter string `json:"adapter"`
+		Trust   string `json:"trust"`
+		Region  string `json:"region,omitempty"`
+		// Enabled says whether placement may send new sandboxes here: the
+		// pool is enabled and not draining.
+		Enabled bool `json:"enabled"`
+		// Draining says the pool is enabled but drained: it takes no new
+		// sandboxes and those running stay. A disabled pool reports false,
+		// so enabled and draining both false means disabled.
+		Draining     bool     `json:"draining"`
 		Health       string   `json:"health"`
 		Capabilities []string `json:"capabilities"`
 		// Attestations names what the pool currently holds, so a tenant can
@@ -584,7 +632,12 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request, p auth.Pri
 			}
 		}
 		sort.Strings(held)
-		out.Items = append(out.Items, view{Pool: pl.Name, Adapter: pl.Adapter, Trust: pl.Trust, Region: pl.Region, Enabled: pl.Enabled && !pl.Draining, Health: pl.Health.Status, Capabilities: pl.Capabilities, Attestations: held})
+		health := "unknown"
+		if pl.Health != nil {
+			health = pl.Health.Status
+		}
+		out.Items = append(out.Items, view{Pool: pl.Name, Adapter: pl.Adapter, Trust: pl.Trust, Region: pl.Region,
+			Enabled: pl.Enabled && !pl.Draining, Draining: pl.Enabled && pl.Draining, Health: health, Capabilities: pl.Capabilities, Attestations: held})
 	}
 	writeJSON(w, 200, out)
 	return nil

@@ -1,0 +1,30 @@
+# One cluster shape on Google Cloud, Azure and AWS, in differently.yaml version 2
+# (the rest of the file, such as pools and templates, can sit beside it).
+# Replace the accounts, then:
+#   differently cloud diff
+#   differently cloud apply --yes
+# Or render the files apply deploys (copies in infra/):
+#   differently cloud render --dir infra
+# Guide: docs/guides/infrastructure-file.md
+version: 2
+installation: sandbox-demo
+
+cluster:
+  name: differently
+  nodes: {size: standard, count: 2}
+runtime: {opensandbox: true}
+
+targets:
+  aws:
+    cloud: aws
+    account: "000000000000"            # quoted: the 12-digit account ID
+    location: us-east-1
+  azure:
+    cloud: azure
+    account: REPLACE_WITH_SUBSCRIPTION_ID
+    location: eastus
+    resourceGroup: differently
+  gcp:
+    cloud: gcp
+    account: REPLACE_WITH_PROJECT_ID
+    location: us-central1-a

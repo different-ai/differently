@@ -1,21 +1,34 @@
 // Differently console: a thin client over the public API. Every action uses
 // the signed-in key, so the console can do nothing the key cannot.
-"use strict";
+import { connectedSummary, mountSummary, readReadiness } from "./summary.js";
+import { mountUsage } from "./usage.js";
+import { createNavigation, hasScope } from "./navigation.js";
+import { createStorageView } from "./storage.js";
+import { registerScreenTools } from "./webmcp.js";
+
+registerScreenTools(document, "Dashboard");
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const enc = encodeURIComponent;
 const when = (t) => (t ? esc(new Date(t).toLocaleString()) : "—");
-const SCOPES = ["admin", "org:admin", "sandboxes:read", "sandboxes:write", "sandboxes:exec", "projects:write", "keys:write", "usage:read", "audit:read", "policies:write"];
+const SCOPES = ["admin", "org:admin", "sandboxes:read", "sandboxes:write", "sandboxes:exec", "projects:write", "keys:write", "usage:read", "audit:read", "policies:write", "storage:read", "storage:write"];
 let me = null;
+let workspaceProject = "";
+let selectedWorkspace = "";
+const formatBytes = (value) => new Intl.NumberFormat(undefined, { style: "unit", unit: "byte" }).format(value);
+function metadataDetails(value) {
+  if (value === undefined || value === null) return "—";
+  return `<details class="metadata-details"><summary>View metadata</summary><pre>${esc(JSON.stringify(value, null, 2))}</pre></details>`;
+}
 // flash is shown once above the next rendered view, then dropped. It can hold
 // a new token, so it is never logged or stored.
 let flash = "";
 // can mirrors the server's scope check: admin and org:admin imply tenant scopes.
-const can = (s) => me.scopes.includes("admin") || me.scopes.includes(s) || (s !== "admin" && me.scopes.includes("org:admin"));
+const can = (scope) => hasScope(me.scopes, scope);
 
 function key() { try { return sessionStorage.getItem("dly-key") || ""; } catch { return ""; } }
-async function call(method, path, body) {
-  const res = await fetch(path, { method, headers: { Authorization: "Bearer " + key(), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+async function call(method, path, body, extraHeaders = {}) {
+  const res = await fetch(path, { method, headers: { Authorization: "Bearer " + key(), "Content-Type": "application/json", ...extraHeaders }, body: body ? JSON.stringify(body) : undefined });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error((data.error && `${data.error.code}: ${data.error.message}`) || res.statusText), { status: res.status, code: data.error && data.error.code, details: (data.error && data.error.details) || {} });
@@ -26,6 +39,12 @@ function table(cols, rows) {
   return `<div class="scroll"><table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((v) => `<td>${v}</td>`).join("")}</tr>`).join("")}</table></div>`;
 }
 const status = (s) => `<span class="${s === "running" || s === "healthy" ? "ok" : s === "failed" || s === "unavailable" ? "bad" : "warn"}">${esc(s)}</span>`;
+// poolState names what a pool from GET /v1/capabilities does with new
+// sandboxes, apart from its health: a drained pool can still be healthy. Keep
+// it in step with poolState in console/src/lib/ui.ts.
+const poolState = (p) => (p.draining ? "draining" : p.enabled ? "enabled" : "disabled");
+const POOL_STATES = { enabled: ["ok", "Placement may send new sandboxes here"], draining: ["warn", "Takes no new sandboxes; running ones stay"], disabled: ["off", "Placement does not use this pool"] };
+const stateBadge = (s) => `<span class="${POOL_STATES[s][0]}" title="${POOL_STATES[s][1]}">${s}</span>`;
 const tokenBox = (t) => `<div class="token"><strong>Store it now; it is not shown again.</strong><div><code id="new-token">${esc(t)}</code><button data-copy>Copy</button></div></div>`;
 
 // Provider kinds the console can add (those in the default server build; the
@@ -46,33 +65,73 @@ function pickKind() {
     : `<input data-cfg="${k}" placeholder="${label}" title="${label}"${required ? " required" : ""}>`).join("");
 }
 
+const storageView = createStorageView({
+  call, esc, table, status, when, bytes: formatBytes, metadata: metadataDetails, me: () => me, can,
+});
+
 const views = {
-  async overview() {
+  storage: storageView.render,
+  async activity() {
     const [sbx, caps, quota] = await Promise.all([call("GET", "/v1/sandboxes?limit=500"), call("GET", "/v1/capabilities"), me.orgId ? call("GET", "/v1/quotas").catch(() => null) : null]);
     const by = {}; sbx.items.forEach((s) => (by[s.status] = (by[s.status] || 0) + 1));
     const cards = ["running", "queued", "provisioning", "stopped", "failed"].map((s) => `<div class="card"><div class="tag">${s}</div><div class="n">${by[s] || 0}</div></div>`).join("");
     const queued = sbx.items.filter((s) => s.status === "queued");
-    return `<h1>Overview</h1><div class="cards">${cards}</div>
-      <h2>Pools</h2>${table(["Pool", "Adapter", "Trust", "Region", "Health", "Capabilities"], caps.items.map((p) => [esc(p.pool), esc(p.adapter), esc(p.trust), esc(p.region), status(p.health), `<code>${esc((p.capabilities || []).join(" "))}</code>`]))}
+    return `<h1>Live activity</h1><p class="tag">Status of the latest 500 visible sandboxes. Updated at ${esc(new Date().toLocaleTimeString())}.</p><div class="cards">${cards}</div>
+      <h2>Pools</h2>${table(["Pool", "Adapter", "Trust", "Region", "State", "Health", "Capabilities"], caps.items.map((p) => [esc(p.pool), esc(p.adapter), esc(p.trust), esc(p.region), stateBadge(poolState(p)), status(p.health), `<code>${esc((p.capabilities || []).join(" "))}</code>`]))}
       <h2>Queue</h2>${table(["Sandbox", "Classification", "Waiting because"], queued.map((s) => [`<code>${esc(s.id)}</code>`, esc(s.classification), esc(s.statusReason)]))}
       ${quota ? `<h2>Quota</h2><pre>${esc(JSON.stringify(quota, null, 2))}</pre>` : ""}`;
   },
   async sandboxes() {
-    const sbx = await call("GET", "/v1/sandboxes?limit=200");
-    return `<h1>Sandboxes</h1>
-      <form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre>
-      ${table(["ID", "Status", "Pool", "Trust", "Size", "Class", "Created", ""], sbx.items.map((s) => [
-        `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `${s.resources.cpu} vCPU / ${s.resources.memoryMiB} MiB`, esc(s.classification),
-        esc(new Date(s.createdAt).toLocaleString()), s.status === "terminated" || s.status === "failed" ? "" : `<button data-del="${esc(s.id)}">Delete</button>`]))}`;
+    const [sbx, usage] = await Promise.all([
+      call("GET", "/v1/sandboxes?limit=200"),
+      can("usage:read") ? call("GET", "/v1/usage?groupBy=sandbox").catch(() => null) : null,
+    ]);
+    const usageByID = new Map((usage?.lines || []).map((line) => [line.key, line]));
+    return `<div class="ds-header"><h1>Sandboxes</h1>${local && can("sandboxes:write") ? '<a class="ask-openwork" href="/sandboxes/new">Create sandbox</a>' : ""}</div><p class="tag">Every sandbox this key can see, with where it runs and its state.</p>
+      <details class="view-options"><summary>Run a command in a sandbox</summary><form id="exec-form"><input id="exec-id" placeholder="sandbox id" required><input id="exec-cmd" placeholder="command, e.g. uname -a" required><button>Run</button></form><pre id="exec-out" hidden></pre></details>
+      ${table(["ID", "Status", "Pool", "Trust", "Workspace", "Size", "Class", "Created", "vCPU hours", "Metadata", ""], sbx.items.map((s) => [
+        `<code>${esc(s.id)}</code>`, status(s.status), esc(s.pool), esc(s.trust), `<code>${esc(s.workspaceId)}</code>`,
+        `${s.resources.cpu} vCPU / ${s.resources.memoryMiB} MiB`, esc(s.classification), when(s.createdAt),
+        usageByID.has(s.id) ? (usageByID.get(s.id).cpuSeconds / 3600).toFixed(3) : "—",
+        metadataDetails(s.metadata), s.status === "terminated" || s.status === "failed" ? "" : `<button data-del="${esc(s.id)}">Delete</button>`]))}`;
   },
-  async usage() {
-    const u = await call("GET", "/v1/usage?groupBy=pool");
-    return `<h1>Usage</h1><p class="tag">${esc(u.note)}</p>${table(["Pool", "Sandboxes", "Run hours", "vCPU hours", "Est. cost"], u.lines.map((l) => [esc(l.key), l.sandboxes, (l.runSeconds / 3600).toFixed(2), (l.cpuSeconds / 3600).toFixed(2), l.estimatedCost.toFixed(4)]))}`;
+  async workspaces() {
+    const project = me.projectId || workspaceProject;
+    const selector = me.projectId ? "" : `<form id="workspace-project-form">
+      <label for="workspace-project">Project ID</label>
+      <input id="workspace-project" value="${esc(workspaceProject)}" required><button>Show workspaces</button>
+    </form>`;
+    const heading = `<h1>Workspaces</h1><p class="tag">Files a project keeps between sandboxes, and where each is stored.</p>${selector}`;
+    if (!project) return heading;
+    const query = "?projectId=" + enc(project);
+    let list;
+    try {
+      list = await call("GET", "/v1/workspaces" + query);
+    } catch (err) {
+      return heading + `<p class="bad" role="status">${esc(err.message)}</p>`;
+    }
+    let detail = "";
+    if (selectedWorkspace && can("usage:read")) {
+      try {
+        const u = await call("GET", "/v1/workspaces/" + enc(selectedWorkspace) + "/usage" + query);
+        detail = `<h2>Workspace usage</h2><p><code>${esc(u.workspaceId)}</code></p>${table(
+          ["Files", "Last verified size", "Retained bytes", "Uploaded", "Reused", "Restored", "Last verified save"],
+          [[u.files, formatBytes(u.logicalBytes), formatBytes(u.retainedBytes), formatBytes(u.uploadedBytes),
+            formatBytes(u.reusedBytes), formatBytes(u.restoredBytes), when(u.lastCheckpointAt)]])}`;
+      } catch (err) {
+        detail = `<p class="bad" role="status">${esc(err.message)}</p>`;
+      }
+    }
+    return heading + table(["Workspace", "Sandbox", "Last verified save", "Metadata", "Usage"], list.items.map((w) => [
+      `<code>${esc(w.id)}</code>`, `<code>${esc(w.sandboxId)}</code>`, when(w.checkpoint?.committedAt), metadataDetails(w.metadata),
+      can("usage:read") ? `<button data-workspace-usage="${esc(w.id)}">Show usage</button>` : "—",
+    ])) + detail;
   },
+  usage() { return '<div id="usage-report"></div>'; },
   async audit() {
     const ev = await call("GET", "/v1/audit-events?limit=200&order=desc");
     const verify = me.operator ? await call("GET", "/v1/admin/audit/verify") : null;
-    return `<h1>Audit</h1>${verify ? `<p>Hash chain: ${verify.ok ? "<span class='ok'>intact</span>" : `<span class='bad'>broken at ${verify.brokenAt}: ${esc(verify.problem)}</span>`} (${verify.events} events)</p>` : ""}
+    return `<h1>Audit</h1><p class="tag">The record of who did what on this server. Each entry is chained to the one before, so a changed entry shows.</p>${verify ? `<p>Hash chain: ${verify.ok ? "<span class='ok'>intact</span>" : `<span class='bad'>broken at ${verify.brokenAt}: ${esc(verify.problem)}</span>`} (${verify.events} events)</p>` : ""}
       ${table(["#", "Time", "Actor", "Action", "Resource", "Details"], ev.items.map((e) => [e.seq, esc(new Date(e.time).toLocaleString()), esc(e.actor), esc(e.action), `<code>${esc(e.resource)}</code>`, `<code>${esc(JSON.stringify(e.details || {}))}</code>`]))}`;
   },
   async keys() {
@@ -84,17 +143,17 @@ const views = {
       esc(k.projectId) || (k.orgId ? "all projects" : "—"), `<code>${esc(k.scopes.join(" "))}</code>`, when(k.createdAt), k.expiresAt ? when(k.expiresAt) : "never", k.lastUsedAt ? when(k.lastUsedAt) : "never",
       k.revoked ? "<span class='bad'>revoked</span>" : live(k) ? "<span class='ok'>active</span>" : "<span class='bad'>expired</span>",
       live(k) ? `<button data-rotate="${esc(k.id)}">Rotate</button> <button data-revoke="${esc(k.id)}">Revoke</button>` : ""]);
-    return `<h1>API keys</h1>
-      <h2>Create a key</h2><p class="tag">A key can only hold scopes the signed-in key holds.</p>
+    return `<h1>API keys</h1><p class="tag">Keys that let an app or a person call this server, each limited to its scopes.</p>
+      <details class="view-options"><summary>Create a key</summary><p class="tag">A key can only hold scopes the signed-in key holds.</p>
       <form id="key-form"><input id="nk-name" placeholder="key name" required>
         ${orgs ? `<select id="nk-org" title="organization"><option value="">no organization (operator key)</option>${orgs.items.map((o) => `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.id)})</option>`).join("")}</select>` : ""}
         <input id="nk-project" placeholder="project id (optional)" value="${esc(me.projectId)}"${me.projectId ? " disabled" : ""}><input id="nk-ttl" type="number" min="1" step="1" placeholder="expires after hours (optional)">
-        <div class="checks">${SCOPES.filter(can).map((s) => `<label><input type="checkbox" name="scope" value="${s}"> ${s}</label>`).join("")}</div><button>Create key</button></form>
+        <div class="checks">${SCOPES.filter(can).map((s) => `<label><input type="checkbox" name="scope" value="${s}"> ${s}</label>`).join("")}</div><button>Create key</button></form></details>
       <h2>Keys</h2>${table(["Name", "ID", ...(orgs ? ["Org"] : []), "Project", "Scopes", "Created", "Expires", "Last used", "State", ""], rows)}`;
   },
   async pools() {
     const [pools, secrets] = await Promise.all([call("GET", "/v1/admin/pools"), call("GET", "/v1/admin/secrets")]);
-    return `<h1>Pools</h1>${table(["Pool", "Adapter", "Trust", "Enabled", "Draining", "Active", "Free CPU", "Health", ""], pools.items.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), p.enabled, p.draining, p.active,
+    return `<h1>Sandbox capacity</h1><p class="tag">Each pool is one configured place sandboxes can run: a provider, an account or cluster, and its limits.</p>${table(["Pool", "Adapter", "Trust", "Enabled", "Draining", "Active", "Free CPU", "Health", ""], pools.items.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), p.enabled, p.draining, p.active,
         p.capacity && p.capacity.bounded ? `${p.capacity.freeCPU}/${p.capacity.totalCPU}` : "provider", status(p.health && p.health.status),
         `<button data-drain="${esc(p.name)}" data-on="${p.draining}">${p.draining ? "Undrain" : "Drain"}</button>${p.enabled ? ` <button data-use="${esc(p.name)}">Use for new sandboxes</button>` : ""}`]))}
       <h2>Add provider</h2><p class="tag">The API key is sealed on the server as a stored credential and the pool refers to it by name; it is never shown again. Leave the key empty to reuse a stored credential.</p>
@@ -107,28 +166,61 @@ const views = {
       ${table(["Secret", "Fingerprint", "Used by", "Updated", ""], secrets.items.map((s) => [esc(s.name), `<code>${esc(s.fingerprint)}</code>`, esc((s.usedBy || []).join(", ")) || "—", `${when(s.updatedAt)} <span class="tag">${esc(s.updatedBy)}</span>`,
         `<button data-replace="${esc(s.name)}">Replace value</button> <button data-unset="${esc(s.name)}">Delete</button>`]))}`;
   },
-  async tenants() {
+  async organizations() {
     const orgs = await call("GET", "/v1/admin/organizations");
-    return `<h1>Tenants</h1><form id="org-form"><input id="org-name" placeholder="organization name" required><button>Create organization</button></form>
+    return `<h1>Organizations</h1><p class="tag">An organization groups projects and their quotas. Each project belongs to one.</p><form id="org-form"><input id="org-name" placeholder="organization name" required><button>Create organization</button></form>
       ${table(["ID", "Name", "Suspended", "Quota"], orgs.items.map((o) => [`<code>${esc(o.id)}</code>`, esc(o.name), o.suspended ? "<span class='bad'>yes</span>" : "no", `<code>${esc(JSON.stringify(o.quota))}</code>`]))}`;
   },
   async trust() {
     const t = await call("GET", "/v1/admin/trust-report");
-    return `<h1>Trust report</h1><p>Telemetry: ${esc(t.telemetry)}. Global external placement: <strong>${esc(t.globalPolicy.external)}</strong>. Audit chain: ${t.auditChain.ok ? "<span class='ok'>intact</span>" : "<span class='bad'>broken</span>"}.</p>
+    return `<h1>Trust report</h1><p class="tag">What this server allows about where work may run, in one place to show a reviewer.</p><p>Telemetry: ${esc(t.telemetry)}. Global external placement: <strong>${esc(t.globalPolicy.external)}</strong>. Audit chain: ${t.auditChain.ok ? "<span class='ok'>intact</span>" : "<span class='bad'>broken</span>"}.</p>
       <h2>Pools and trust boundaries</h2>${table(["Pool", "Adapter", "Trust", "Endpoint", "Credential", "Approved for external work"], t.pools.map((p) => [esc(p.name), esc(p.adapter), esc(p.trust), `<code>${esc(p.endpoint)}</code>`, `<code>${esc(p.credentialRef)}</code>`, p.trust === "external" ? (p.approvedForExternalPlacement ? "<span class='warn'>yes</span>" : "no") : "—"]))}
       <h2>Recent external placements</h2>${table(["Sandbox", "Org", "Pool", "Class", "Created by", "Why"], (t.recentExternalPlacements || []).map((p) => [`<code>${esc(p.sandboxId)}</code>`, esc(p.orgId), esc(p.pool), esc(p.classification), esc(p.createdBy), esc(p.reason)]))}
-      <h2>What Differently cannot prove</h2><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
+      <details class="view-options"><summary>Limits of this report</summary><ul>${t.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`;
   },
 };
 
+let renderID = 0, refreshTimer;
 async function render() {
-  const name = (location.hash || "#overview").slice(1);
-  const view = views[name] || views.overview, note = flash;
+  clearTimeout(refreshTimer);
+  const id = ++renderID;
+  if (!me) return;
+  const hash = location.hash.slice(1);
+  const name = Object.hasOwn(views, hash) ? hash : "overview";
+  const label = navigation.select(name);
+  $("#place").textContent = label || "Dashboard";
+  if (!label) {
+    $("#view").innerHTML = '<p class="notice">This key cannot open this page.</p>';
+    return;
+  }
+  const note = flash;
   flash = "";
-  let html; try { html = await view(); } catch (e) { html = `<p class="error">${esc(e.message)}</p>`; }
+  $("#view").removeAttribute("data-ask-screen");
+  if (name === "overview") {
+    $("#view").innerHTML = '<div id="summary"></div>';
+    return mountSummary($("#summary"), () => connectedSummary({
+      version: () => call("GET", "/version"), identity: () => call("GET", "/v1/me"),
+      readiness: () => readReadiness(location.origin),
+      usage: () => call("GET", "/v1/usage?groupBy=pool"),
+      adminPools: async () => (await call("GET", "/v1/admin/pools")).items,
+      visiblePools: async () => (await call("GET", "/v1/capabilities")).items,
+    }));
+  }
+  let html; try { html = await views[name](); } catch (e) { html = `<p class="error">${esc(e.message)}</p>`; }
+  if (id !== renderID) return;
   $("#view").innerHTML = (note ? `<div class="notice">${note}</div>` : "") + html;
+  $("#view").dataset.askScreen = label;
+  if (name === "usage") return mountUsage($("#usage-report"), (from, groupBy) =>
+    call("GET", "/v1/usage?" + new URLSearchParams({from: from.toISOString(), groupBy})));
   if ($("#pk-kind")) pickKind();
+  if (name === "activity" && !document.hidden) refreshTimer = setTimeout(render, 10000);
 }
+document.addEventListener("visibilitychange", () => {
+  if (location.hash === "#activity") {
+    clearTimeout(refreshTimer);
+    if (!document.hidden) render();
+  }
+});
 
 // storeSecret reads a value out of its input, clears the input and stores it.
 async function storeSecret(name, input) {
@@ -180,6 +272,11 @@ document.addEventListener("click", async (e) => {
   const d = e.target.dataset || {};
   try {
     if (d.del && confirm(`Delete ${d.del}?`)) { await call("DELETE", "/v1/sandboxes/" + enc(d.del)); render(); }
+    if (d.workspaceUsage) { selectedWorkspace = d.workspaceUsage; await render(); }
+    if (Object.keys(d).some((k) => k.startsWith("storage"))) {
+      const receipt = await storageView.click(d);
+      if (receipt !== null) { flash = receipt; await render(); }
+    }
     if (d.drain) { await call("POST", `/v1/admin/pools/${enc(d.drain)}/${d.on === "true" ? "undrain" : "drain"}`); render(); }
     if (d.use) await usePool(d.use);
     if (d.replace) {
@@ -211,6 +308,12 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
+    if (storageView.submit(f)) { await render(); return; }
+    if (f.id === "workspace-project-form") {
+      workspaceProject = $("#workspace-project").value.trim();
+      selectedWorkspace = "";
+      await render();
+    }
     if (f.id === "exec-form") {
       const out = $("#exec-out"); out.hidden = false; out.textContent = "running…";
       const r = await call("POST", `/v1/sandboxes/${enc($("#exec-id").value)}/exec`, { command: $("#exec-cmd").value });
@@ -239,13 +342,20 @@ document.addEventListener("submit", async (e) => {
 $("#logout").addEventListener("click", () => { try { sessionStorage.removeItem("dly-key"); } catch {} location.reload(); });
 window.addEventListener("hashchange", render);
 
+// Behind `differently console` the server on this machine adds the key to
+// every call and says so with a cookie named for its port, so there is no key
+// to ask for here, no sign-out, and a way back to that server's own page.
+const local = document.cookie.split("; ").includes("dly_local_" + location.port + "=1");
+const navigation = createNavigation(local);
+// Inside the local console these pages are part of it, and say so.
+if (local) $("#crumb-root").innerHTML = '<a href="/">Local console</a>';
 async function boot() {
-  if (!key()) { $("#login").hidden = false; return; }
+  if (!key() && !local) { $("#login").hidden = false; return; }
   try { me = await call("GET", "/v1/me"); } catch (e) { $("#login").hidden = false; $("#login-error").textContent = e.message; return; }
   me.scopes = me.scopes || [];
-  $("#login").hidden = true; $("#nav").hidden = false;
-  document.querySelectorAll(".admin").forEach((a) => (a.hidden = !me.operator));
-  document.querySelectorAll("[data-scope]").forEach((a) => (a.hidden = !can(a.dataset.scope)));
+  $("#login").hidden = true;
+  $("#logout").hidden = local;
+  navigation.update(me.scopes);
   render();
 }
 boot();

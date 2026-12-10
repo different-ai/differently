@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Try a sandbox · Differently</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="stylesheet" href="/dashboard/style.css" />
+    <link rel="stylesheet" href="/dashboard/summary.css" />
+    <link rel="stylesheet" href="/install.css" />
+    <link rel="stylesheet" href="/demos.css" />
+    <script type="module" src="/demos.js"></script>
+    <script type="module" src="/shell.js"></script>
+  </head>
+  <body data-page="demos">
+    <aside class="rail">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+      <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+      <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div></nav>
+    </aside>
+    <main class="wizard">
+      <div class="ask-bar" data-ask-bar>
+        <p class="crumb">Local console <span aria-hidden="true">/</span> <strong>Try a sandbox</strong></p>
+        <a class="ask-openwork" data-ask-screen="Try a sandbox" title="Open a draft question in OpenWork">Ask OpenWork</a>
+      </div>
+      <div class="ds-header">
+        <div>
+          <h1>Try a sandbox</h1>
+          <p>Launch a short-lived example on an eligible pool or connect an application.</p>
+        </div>
+      </div>
+      <label id="demo-project-field" hidden>Project <select id="demo-project"></select></label>
+      <div id="gallery-state" role="status">
+        <p id="gallery-message">Checking available demos…</p>
+        <div id="gallery-empty" class="actions" hidden>
+          <a class="button" href="/sandboxes/new">Launch a sandbox</a>
+          <a class="button secondary" href="/providers/setup">Set up providers</a>
+          <a href="https://different-ai.github.io/differently/docs/guides/demo-launcher/" target="_blank" rel="noopener">How to enable demos</a>
+        </div>
+      </div>
+      <section id="recommended" aria-label="Recommended demo" hidden></section>
+      <section id="demo-result" aria-labelledby="demo-title" hidden>
+        <div class="demo-head">
+          <span id="demo-icon" class="demo-tile" aria-hidden="true"></span>
+          <div>
+            <h2 id="demo-title" tabindex="-1">Demo</h2>
+            <p id="demo-description"></p>
+          </div>
+        </div>
+        <ol id="demo-steps" aria-label="Launch progress" hidden></ol>
+        <p id="demo-progress" role="status"></p>
+        <div id="observed"></div>
+        <div id="demo-actions"></div>
+      </section>
+      <details id="gallery" hidden>
+        <summary>Browse more demos</summary>
+        <div id="demo-list"></div>
+      </details>
+    </main>
+  </body>
+</html>

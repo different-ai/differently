@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +31,7 @@ const token = "kube-token-0123456789"
 type fakeKube struct {
 	t   *testing.T
 	srv *httptest.Server
+	mux *http.ServeMux
 
 	mu       sync.Mutex
 	objects  map[string]map[string]any // "sandboxes/name" or "sandboxclaims/name"
@@ -39,6 +41,24 @@ type fakeKube struct {
 	protos   []string // exec subprotocols the server accepts
 	failList bool
 
+	// markers holds the snapshot marker files of each pod (podsnapshot.go),
+	// and restore, when set, decides them for a pod the controller creates.
+	markers map[string]map[string]bool
+	restore func(sandbox string, obj map[string]any) map[string]bool
+	// stuckSuspend keeps suspended Sandboxes from reporting Suspended, and
+	// failMarker fails the exec that looks for a snapshot marker.
+	stuckSuspend bool
+	failMarker   bool
+	// allowedDomains are the label domains claims may add to their pods
+	// (agent-sandbox's allowed-label-domains); warm counts adopted Sandboxes.
+	allowedDomains []string
+	warm           int
+	// claimLag stops the claim controller copying claims' pod metadata onto
+	// their Sandboxes, as a controller that is behind would.
+	claimLag bool
+	// failClaimPatch refuses patches of claims.
+	failClaimPatch bool
+
 	// exec answers one command: stdout, stderr and the status to send.
 	exec     func(argv []string, stdin string) (string, string, map[string]any)
 	lastArgv []string
@@ -46,11 +66,12 @@ type fakeKube struct {
 }
 
 func newFakeKube(t *testing.T) *fakeKube {
-	f := &fakeKube{t: t, objects: map[string]map[string]any{}, pods: map[string]map[string]any{}, protos: []string{"v5.channel.k8s.io", "v4.channel.k8s.io"}}
+	f := &fakeKube{t: t, objects: map[string]map[string]any{}, pods: map[string]map[string]any{}, markers: map[string]map[string]bool{}, protos: []string{"v5.channel.k8s.io", "v4.channel.k8s.io"}, allowedDomains: []string{"sandbox.users.io"}}
 	f.exec = func(argv []string, stdin string) (string, string, map[string]any) {
 		return "out\n", "err\n", map[string]any{"status": "Success"}
 	}
 	mux := http.NewServeMux()
+	f.mux = mux
 	jsonOut := func(w http.ResponseWriter, code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
@@ -139,14 +160,20 @@ func newFakeKube(t *testing.T) *fakeKube {
 				status(w, 404, "NotFound", key+" not found")
 				return
 			}
-			var p map[string]map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&p)
-			spec, _ := obj["spec"].(map[string]any)
-			for k, v := range p["spec"] {
-				spec[k] = v
+			if f.failClaimPatch && r.PathValue("plural") == "sandboxclaims" {
+				status(w, 500, "InternalError", "etcd timeout")
+				return
 			}
-			md := obj["metadata"].(map[string]any)
-			md["generation"] = md["generation"].(int) + 1
+			var p map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			mergePatch(obj, p)
+			if p["spec"] != nil {
+				md := obj["metadata"].(map[string]any)
+				md["generation"] = md["generation"].(int) + 1
+			}
+			if r.PathValue("plural") == "sandboxclaims" {
+				f.reconcile(key, obj) // the claim controller watches its claims
+			}
 			jsonOut(w, 200, obj)
 		}))
 		mux.HandleFunc("DELETE "+base+"/{name}", authed(func(w http.ResponseWriter, r *http.Request) {
@@ -155,8 +182,17 @@ func newFakeKube(t *testing.T) *fakeKube {
 				status(w, 404, "NotFound", key+" not found")
 				return
 			}
+			if r.PathValue("plural") == "sandboxclaims" {
+				// The claim owns the Sandbox it adopted, and so its pod.
+				if sb := claimedSandbox(f.objects[key]); sb != "" {
+					delete(f.objects, "sandboxes/"+sb)
+					delete(f.pods, sb)
+					delete(f.markers, sb)
+				}
+			}
 			delete(f.objects, key)
 			delete(f.pods, r.PathValue("name"))
+			delete(f.markers, r.PathValue("name"))
 			jsonOut(w, 200, map[string]any{"status": "Success"})
 		}))
 	}
@@ -192,7 +228,28 @@ func newFakeKube(t *testing.T) *fakeKube {
 		}
 		_ = proto
 		f.mu.Lock()
-		out, errOut, st := f.exec(r.URL.Query()["command"], stdin)
+		argv := r.URL.Query()["command"]
+		var out, errOut string
+		var st map[string]any
+		pod := r.PathValue("name")
+		switch {
+		case len(argv) == 5 && argv[2] == `: > "$1"` && strings.HasPrefix(argv[4], markerPrefix):
+			// A snapshot marker, created before a checkpoint.
+			if f.markers[pod] == nil {
+				f.markers[pod] = map[string]bool{}
+			}
+			f.markers[pod][argv[4]] = true
+			st = map[string]any{"status": "Success"}
+		case len(argv) == 3 && argv[0] == "test" && strings.HasPrefix(argv[2], markerPrefix) && f.failMarker:
+			st = map[string]any{"status": "Failure", "reason": "InternalError", "message": "error dialing backend: EOF"}
+		case len(argv) == 3 && argv[0] == "test" && strings.HasPrefix(argv[2], markerPrefix):
+			st = map[string]any{"status": "Success"}
+			if !f.markers[pod][argv[2]] {
+				st = exitStatus("1")
+			}
+		default:
+			out, errOut, st = f.exec(argv, stdin)
+		}
 		f.mu.Unlock()
 		ws.send(chStdout, nil) // channel-open frames carry nothing
 		if out != "" {
@@ -208,6 +265,74 @@ func newFakeKube(t *testing.T) *fakeKube {
 	return f
 }
 
+// warmTemplateLabels are the pod labels of the warm pool's SandboxTemplate.
+var warmTemplateLabels = map[string]any{"app": "py"}
+
+func claimedSandbox(claim map[string]any) string {
+	st, _ := claim["status"].(map[string]any)
+	sb, _ := st["sandbox"].(map[string]any)
+	return str(sb["name"])
+}
+
+// reconcileClaim plays the claim controller: it adopts a warm Sandbox, whose
+// pod is already running and carries only the template's labels, then on
+// every pass rewrites that Sandbox's pod template metadata from the template
+// and the claim's additionalPodMetadata, whose labels must be in an allowed
+// domain. The claim is Ready when its Sandbox is.
+func (f *fakeKube) reconcileClaim(obj map[string]any) {
+	gen := obj["metadata"].(map[string]any)["generation"]
+	spec, _ := obj["spec"].(map[string]any)
+	extra, _ := spec["additionalPodMetadata"].(map[string]any)
+	extraLabels, _ := extra["labels"].(map[string]any)
+	extraAnn, _ := extra["annotations"].(map[string]any)
+	for k := range extraLabels {
+		domain, _, _ := strings.Cut(k, "/")
+		if !slices.Contains(f.allowedDomains, domain) {
+			obj["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "InvalidMetadata",
+				"message": fmt.Sprintf("invalid additionalPodMetadata: label domain %q is not in the allowlist", domain), "observedGeneration": gen}}}
+			return
+		}
+	}
+	sb := claimedSandbox(obj)
+	if sb == "" || f.objects["sandboxes/"+sb] == nil {
+		// Unclaimed, or its Sandbox is gone: the controller adopts another.
+		f.warm++
+		sb = fmt.Sprintf("py-warm-%d", f.warm)
+		pod := runningPod()
+		pod["metadata"] = map[string]any{"labels": maps.Clone(warmTemplateLabels)}
+		f.pods[sb] = pod
+		f.objects["sandboxes/"+sb] = map[string]any{
+			"metadata": map[string]any{"name": sb, "generation": 1},
+			"spec": map[string]any{"podTemplate": map[string]any{
+				"metadata": map[string]any{"labels": maps.Clone(warmTemplateLabels)},
+				"spec":     map[string]any{"runtimeClassName": "gvisor", "containers": []any{map[string]any{"name": "python", "image": "python:3.13"}}},
+			}},
+		}
+	}
+	sbObj := f.objects["sandboxes/"+sb]
+	labels := maps.Clone(warmTemplateLabels)
+	maps.Copy(labels, extraLabels)
+	meta := map[string]any{"labels": labels}
+	if len(extraAnn) > 0 {
+		meta["annotations"] = maps.Clone(extraAnn)
+	}
+	tmpl := sbObj["spec"].(map[string]any)["podTemplate"].(map[string]any)
+	if !f.claimLag && !sameJSON(tmpl["metadata"], meta) {
+		tmpl["metadata"] = meta
+		md := sbObj["metadata"].(map[string]any)
+		md["generation"] = md["generation"].(int) + 1
+	}
+	f.reconcile("sandboxes/"+sb, sbObj)
+	var sbState object
+	b, _ := json.Marshal(sbObj)
+	_ = json.Unmarshal(b, &sbState)
+	ready := map[string]any{"type": "Ready", "status": "False", "reason": "SandboxNotReady", "observedGeneration": gen}
+	if sbState.is("Ready") {
+		ready = map[string]any{"type": "Ready", "status": "True", "reason": "DependenciesReady", "observedGeneration": gen}
+	}
+	obj["status"] = map[string]any{"conditions": []any{ready}, "sandbox": map[string]any{"name": sb, "podIPs": []string{"10.0.0.9"}}}
+}
+
 // reconcile plays the controllers: a Sandbox gets a running pod and turns
 // Ready for its current generation (or Suspended), and a claim adopts a
 // warm Sandbox. Images named "missing" fail to pull.
@@ -218,15 +343,14 @@ func (f *fakeKube) reconcile(key string, obj map[string]any) {
 	spec, _ := obj["spec"].(map[string]any)
 	switch plural {
 	case "sandboxclaims":
-		warm := "warm-abcde"
-		f.pods[warm] = runningPod()
-		obj["status"] = map[string]any{
-			"conditions": []any{map[string]any{"type": "Ready", "status": "True", "reason": "DependenciesReady", "observedGeneration": gen}},
-			"sandbox":    map[string]any{"name": warm, "podIPs": []string{"10.0.0.9"}},
-		}
+		f.reconcileClaim(obj)
 	case "sandboxes":
 		if spec["operatingMode"] == "Suspended" {
+			if f.stuckSuspend {
+				return
+			}
 			delete(f.pods, name)
+			delete(f.markers, name)
 			obj["status"] = map[string]any{"conditions": []any{
 				map[string]any{"type": "Suspended", "status": "True", "reason": "PodTerminated", "observedGeneration": gen},
 				map[string]any{"type": "Ready", "status": "False", "reason": "SandboxSuspended", "observedGeneration": gen},
@@ -244,6 +368,9 @@ func (f *fakeKube) reconcile(key string, obj map[string]any) {
 			// First read: the pod is being created. After a spec change, Ready
 			// still reflects the previous generation, which must not count.
 			f.pods[name] = runningPod()
+			if f.restore != nil {
+				f.markers[name] = f.restore(name, obj)
+			}
 			c := map[string]any{"type": "Ready", "status": "False", "reason": "DependenciesNotReady", "observedGeneration": gen}
 			if g := gen.(int); g > 1 {
 				c = map[string]any{"type": "Ready", "status": "True", "reason": "DependenciesReady", "observedGeneration": g - 1}
@@ -251,11 +378,33 @@ func (f *fakeKube) reconcile(key string, obj map[string]any) {
 			obj["status"] = map[string]any{"conditions": []any{c}}
 			return
 		}
+		// The controller patches the template's labels onto the running pod.
+		tmd, _ := spec["podTemplate"].(map[string]any)["metadata"].(map[string]any)
+		f.pods[name]["metadata"] = map[string]any{"labels": tmd["labels"]}
 		st := map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True", "reason": "DependenciesReady", "observedGeneration": gen}}, "podIPs": []string{"10.0.0.5"}}
 		if spec["service"] == true {
 			st["serviceFQDN"] = name + ".ns1.svc.cluster.local"
 		}
 		obj["status"] = st
+	}
+}
+
+// mergePatch applies a JSON merge patch (RFC 7386) to obj.
+func mergePatch(obj, patch map[string]any) {
+	for k, v := range patch {
+		switch pv := v.(type) {
+		case nil:
+			delete(obj, k)
+		case map[string]any:
+			cur, ok := obj[k].(map[string]any)
+			if !ok {
+				cur = map[string]any{}
+				obj[k] = cur
+			}
+			mergePatch(cur, pv)
+		default:
+			obj[k] = v
+		}
 	}
 }
 
@@ -671,5 +820,88 @@ func TestTokenFileIsReread(t *testing.T) {
 	a.k.cachedAt = time.Now().Add(-2 * time.Minute) // past the cache
 	if err := a.Health(context.Background()); !api.IsCode(err, api.CodeProviderUnavailable) {
 		t.Fatalf("the rotated token was not read: %v", err)
+	}
+}
+
+// With auth: google the pool sends Google access tokens, here from a fake
+// metadata server, with the scopes GKE needs to see the account's email.
+// A token the API server rejects is dropped, so the next call fetches anew.
+func TestGoogleAuth(t *testing.T) {
+	f := newFakeKube(t)
+	var mu sync.Mutex
+	var scopes []string
+	issued := []string{"revoked-token-abc", token}
+	meta := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Metadata-Flavor") != "Google" || r.URL.Path != "/computeMetadata/v1/instance/service-accounts/default/token" {
+			w.WriteHeader(403)
+			return
+		}
+		scopes = append(scopes, r.URL.Query().Get("scopes"))
+		tok := issued[0]
+		if len(issued) > 1 {
+			issued = issued[1:]
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tok, "expires_in": 3599, "token_type": "Bearer"})
+	}))
+	t.Cleanup(meta.Close)
+	ca := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o, err := FromConfig(map[string]string{"apiServer": f.srv.URL, "caFile": ca, "namespace": "ns1", "auth": "google"}, api.TrustPrivate,
+		`{"type":"metadata_server","metadataHost":"`+meta.URL+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := a.Health(ctx); !api.IsCode(err, api.CodeProviderUnavailable) {
+		t.Fatalf("a revoked token: %v", err)
+	}
+	if err := a.Health(ctx); err != nil {
+		t.Fatalf("after the rejected token was dropped: %v", err)
+	}
+	if err := a.Health(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(scopes) != 2 {
+		t.Fatalf("%d token fetches, want 2: one per rejected token, then the cache", len(scopes))
+	}
+	if scopes[0] != "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email" {
+		t.Fatalf("scopes %q: GKE needs userinfo.email to see the account's email", scopes[0])
+	}
+}
+
+func TestGoogleAuthConfig(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	for cfg, want := range map[string]string{
+		`{"auth":"google"}`:                             "needs config.apiServer",
+		`{"apiServer":"https://k","auth":"kerberos"}`:   "auth must be google or unset",
+		`{"apiServer":"http://k:8080","auth":"google"}`: "needs an https://",
+	} {
+		var m map[string]string
+		_ = json.Unmarshal([]byte(cfg), &m)
+		if _, err := FromConfig(m, api.TrustPrivate, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", cfg, want, err)
+		}
+	}
+	federated := `{"type":"external_account","audience":"//iam.googleapis.com/x","subject_token_type":"urn:ietf:params:oauth:token-type:jwt","token_url":"https://sts.googleapis.com/v1/token","credential_source":{"file":"/var/run/token"}}`
+	if _, err := FromConfig(map[string]string{"apiServer": "https://k", "auth": "google"}, api.TrustPrivate, federated); err == nil || !strings.Contains(err.Error(), "service_account_impersonation_url") {
+		t.Errorf("federation without impersonation: %v", err)
+	}
+	o, err := FromConfig(map[string]string{"apiServer": "https://gke-1.us-central1.gke.goog", "auth": "google"}, api.TrustPrivate, "")
+	if err != nil || o.GoogleCredential != `{"type":"metadata_server"}` || o.Token != "" {
+		t.Fatalf("no credential means the metadata server: %+v %v", o, err)
+	}
+	o, _ = FromConfig(map[string]string{"apiServer": "https://k", "auth": "google"}, api.TrustPrivate, `{"type":"user"}`)
+	if _, err := New(o); err == nil || !strings.Contains(err.Error(), "config.auth google") {
+		t.Fatalf("a credential that is not Google's: %v", err)
 	}
 }

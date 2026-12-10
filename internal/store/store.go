@@ -1,7 +1,10 @@
 // Package store persists control-plane state.
 //
-// Two implementations share this contract: memory (development and tests) and
-// postgres (production, HA). Quota-sensitive transitions — admitting a request
+// Implementations are drivers, registered by name (driver.go) and chosen by
+// store.driver in the config file. The default build holds memory
+// (development and tests), file and sqlite (one machine, no database
+// service) and postgres (several replicas); every driver must pass
+// storetest.Run. Quota-sensitive transitions — admitting a request
 // and activating a queued sandbox onto a pool — are single atomic store
 // operations so concurrent requests cannot double-allocate or bypass quota.
 // Quota usage is always derived from sandbox state rather than kept in
@@ -20,6 +23,10 @@ import (
 // SandboxRecord is a sandbox plus fields that never leave the control plane.
 type SandboxRecord struct {
 	api.Sandbox
+	EgressCeiling      *api.Egress       `json:"egressCeiling,omitempty"`
+	WorkspaceStorage   bool              `json:"workspaceStorage,omitempty"`
+	StorageHomeRegion  string            `json:"storageHomeRegion,omitempty"`
+	PortRoutes         map[int]PortRoute `json:"portRoutes,omitempty"`
 	BackendRef         string            `json:"backendRef,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 	IdempotencyKey     string            `json:"idempotencyKey,omitempty"`
@@ -36,6 +43,12 @@ type SandboxRecord struct {
 	// a backend as given: if the template is removed before it boots, no pool
 	// is eligible.
 	TemplateDefined bool `json:"templateDefined,omitempty"`
+}
+
+// PortRoute is an expiring browser grant for a sandbox port.
+type PortRoute struct {
+	Secret    string    `json:"secret"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // KeyRecord is an API key plus its secret hash.
@@ -144,6 +157,8 @@ type Store interface {
 	ListKeys(ctx context.Context, orgID, projectID string) ([]KeyRecord, error)
 	UpdateKey(ctx context.Context, id string, fn func(*KeyRecord) error) (KeyRecord, error)
 
+	// CreateSecret inserts a sealed secret or returns a conflict if its name is taken.
+	CreateSecret(ctx context.Context, s SecretRecord) error
 	// PutSecret creates or replaces a sealed secret.
 	PutSecret(ctx context.Context, s SecretRecord) error
 	GetSecret(ctx context.Context, name string) (SecretRecord, error)

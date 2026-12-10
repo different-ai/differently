@@ -15,6 +15,37 @@ viewer streamed it, and OpenWork's `proof:live` passed through the gateway,
 pause and resume included. The runner fell back to its own provider when the
 gateway could not start a computer.
 
+## Deploy Den with the product CLI
+
+The [OpenWork 0.18.75 walkthrough](../../examples/stacks/openwork/install/local/README.md) installs the published Den Web and Den API with `differently diff` and `differently apply`, runs the MySQL migration, and opens first-administrator setup on loopback. This path supports an existing Kubernetes context, including EKS. The acceptance run used kind and verified local administrator sign-in. EKS was not exercised.
+
+The 0.18.75 chart predates the Workbot runner settings described below. The application-side sandbox acceptance used OpenWork's provider package and a real Differently/OpenSandbox pool. For a Workbot conversation, use a runner and chart build with the organization feature and Differently settings.
+
+## Self-host OpenWork Den from the install wizard
+
+After Differently deploys to a Google Cloud or Azure Kubernetes cluster, open
+**Ways to use Differently → Use it in OpenWork → Deploy OpenWork**. The wizard
+installs the official OpenWork Helm release in a separate namespace on that
+cluster. The chosen chart pins the image versions. Use the optional image
+override for a matching OpenWork build. Choose a release that supports
+[first-administrator setup](https://github.com/different-ai/openwork/blob/dev/packages/docs/self-host/deploy-to-your-cloud/first-administrator.mdx).
+
+Use the [OpenWork self-hosting guide](https://github.com/different-ai/openwork/blob/dev/packages/docs/start-here/self-host.mdx)
+to prepare MySQL and the credentials Secret. Sign Helm in to the chart registry. If the nodes need registry credentials for the private images, enter the name of an existing image pull Secret in the OpenWork namespace under **Kubernetes prerequisites and settings**. **Deploy OpenWork** is opt-in.
+By default the chart creates internal services and the CLI forwards Den Web
+and Den API to `127.0.0.1`. Keep the wizard open and follow the local
+**Open administrator setup** link. Use the nominated email and the one-time
+code from the credentials Secret to create the administrator, then use
+OpenWork's normal sign-in.
+
+**Publish OpenWork with public ingress** is a separate choice in the deploy
+form. Supply distinct Web and API hostnames, a public ingress class and a
+Kubernetes TLS Secret covering both hostnames. The public deployment checks
+HTTPS before providing the setup and team install links.
+
+This installs Den Web and Den API. To route Workbot computers through Differently,
+connect a compatible OpenWork runner separately using the steps below.
+
 ## What OpenWork needs, and where Differently provides it
 
 | OpenWork contract | Differently | Notes |
@@ -93,7 +124,7 @@ OpenWork computers:
 ## Templates: route one image name to every provider
 
 Workbot boots a prepared image, and each provider names its own copy
-differently (the runner's `SANDBOX_GATEWAY_TEMPLATE` names the template). A Differently template maps one
+differently (the runner's `HEADLESS_DIFFERENTLY_TEMPLATE` names the template). A Differently template maps one
 name to each pool's image, so the same computer can be placed on any of them:
 
 ```yaml
@@ -129,7 +160,7 @@ The key holds the default `sandboxes:read`, `sandboxes:write` and
 
 To replace the runner's key without downtime, rotate it with a grace period
 (`differently key rotate <key-id> --grace 1h`), set the new token as the
-runner's `SANDBOX_GATEWAY_API_KEY`, and let the old key lapse
+runner's `HEADLESS_DIFFERENTLY_API_KEY`, and let the old key lapse
 ([rotating API keys](keys-and-providers.md#rotate-differently-api-keys-without-downtime)).
 Provider keys can be stored in Differently, and which provider new computers
 use can be switched there (`differently admin pool use NAME`), with no change
@@ -137,21 +168,46 @@ to OpenWork ([keys and providers](keys-and-providers.md)).
 
 ## 3. Turn it on in OpenWork
 
-Differently is a **sandbox gateway** for Workbot, configured on the runner
-apart from its own provider (`HEADLESS_COMPUTER`, which stays Freestyle or
-Daytona). This describes OpenWork's
-[pull request #6649](https://github.com/different-ai/openwork/pull/6649);
-check it for the current state before relying on the details.
+The runner is told where Differently is and which project and template to
+ask under. These are the variables it reads at OpenWork commit `cf47f55`
+(`ee/apps/headless-runner/src/config.ts`); its own provider setting
+(`HEADLESS_COMPUTER`) stays as it is for the organizations that do not use
+Differently.
 
 ```bash
-SANDBOX_GATEWAY=differently
-SANDBOX_GATEWAY_URL=https://differently.example.com   # HTTPS only
-SANDBOX_GATEWAY_API_KEY=<the project key>
-SANDBOX_GATEWAY_TEMPLATE=workbot-computer             # the Differently template
+HEADLESS_DIFFERENTLY_URL=https://differently.example.com   # HTTPS only
+HEADLESS_DIFFERENTLY_API_KEY=<the project key>
+HEADLESS_DIFFERENTLY_PROJECT_ID=<the Differently project's ID, prj_...>
+HEADLESS_DIFFERENTLY_ORGANIZATION_ID=<the OpenWork organization's ID, org_...>
+HEADLESS_DIFFERENTLY_TEMPLATE=workbot-computer             # the Differently template
 ```
 
-Then turn on the `sandboxGateway` feature flag for the organizations that
-should use it; every other organization keeps the runner's own provider.
+`HEADLESS_DIFFERENTLY_ORGANIZATION_ID` is OpenWork's organization, the one
+whose Workbot uses these computers, not Differently's. All five must be set
+together, with the runner's `HEADLESS_DEN_API_URL` and
+`HEADLESS_DEN_CALLBACK_TOKEN`. Optional: `HEADLESS_DIFFERENTLY_PORT_MODE`
+(`native` or `gateway`), `HEADLESS_DIFFERENTLY_CONTRACT_COMMIT`, and
+`HEADLESS_DIFFERENTLY_SEED_NAME` with `HEADLESS_DIFFERENTLY_SEED_VERSION`.
+In OpenWork's Helm chart they are the values under
+`headlessRunner.differently`, and the key is read from the Secret named in
+`headlessRunner.differently.apiKeySecret`.
+
+Then turn on the `workbotDifferently` feature for the organizations that
+should use it (`config.features.workbotDifferently` in the chart, or the
+organization's override in Den Admin); every other organization keeps the
+runner's own provider.
+
+When Differently deploys OpenWork itself, none of this is typed by hand:
+the `computers` part of [the OpenWork stack](../../examples/stacks/openwork/README.md)
+has a `sandboxes` need, and `differently apply` makes the project's key and
+writes it into that Secret
+([sandboxes for the application](../stacks/deploy.md#sandboxes-for-the-application)).
+
+How Workbot behaves when Differently is unreachable or refuses, below, was
+written from OpenWork's
+[pull request #6649](https://github.com/different-ai/openwork/pull/6649),
+which named these settings `SANDBOX_GATEWAY_*`. It has not been checked
+again against `cf47f55`.
 
 - **Health decides, per new computer.** A flagged conversation's computer
   goes through Differently when `GET /v1/capabilities` answers with an
@@ -218,14 +274,14 @@ then the readiness route. A component is `healthy`, `degraded` (up, but not
 ready), `unavailable` or `unknown` (not probed yet), with the version its
 health route reports. The stack's health is the worst of its components that
 are not `optional`. `GET /v1/admin/stacks` returns it all,
-`POST /v1/admin/stacks/{name}/check` probes at once, and the console's
-**Stacks** page shows it beside the pools. A status that holds for two probes
+`POST /v1/admin/stacks/{name}/check` probes at once, and the hosted console's
+**Watched stacks** page shows it. A status that holds for two probes
 is written to the audit log as `stack.health`, and
 `differently_stack_component_up{stack,component}` is 1 on `/metrics` while a
 component is healthy, for alerts.
 
-Differently only reads these routes. It does not deploy, restart or configure
-OpenWork, and a stack's health never changes where sandboxes are placed. The
+Stack monitoring reads these routes without changing the OpenWork installation.
+A stack's health never changes where sandboxes are placed. The
 routes above were read from OpenWork's source on 17 November 2026; the probes
 are covered by tests against stand-in servers and have not yet been run
 against a live OpenWork installation.
@@ -235,9 +291,8 @@ against a live OpenWork installation.
 - **Idle deletion** is built from TTL extensions: a computer expires
   `HEADLESS_COMPUTER_KEEP_DAYS` after it was last resumed, not after its last
   command. Differently has no idle-based lifecycle of its own yet.
-- **Backstops.** On Daytona and Freestyle, a TTL change does not yet move
-  their own deletion deadline ([backlog E0.20](../backlog.md)). Keep their
-  TTLs generous or unset there.
+- **Backstops.** A TTL change moves the Daytona and Freestyle deletion deadlines.
+  Both receive a five-minute grace period so Differently can record expiry first.
 - **Desktop viewers** need a pool whose backend exposes ports without the
   backend's API key: Freestyle (public TLS host), Daytona (signed preview
   URL), or OpenSandbox behind its ingress gateway (signed URLs on the

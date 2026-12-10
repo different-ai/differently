@@ -8,3 +8,6 @@ export { ApiKeys, AuditEvents, Listing, Policies, Projects, Quotas, Snapshots, U
 export { Admin, AdminOrganizations, AdminPools, AdminProjects, AdminSecrets, AdminStacks, AdminTemplates } from "./admin.js";
 export { SDK_VERSION } from "./http.js";
 export type * from "./types.js";
+export { Workspaces } from "./workspaces.js";
+
+export { Storage } from "./storage.js";

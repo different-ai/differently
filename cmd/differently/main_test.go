@@ -254,6 +254,27 @@ func TestStartHint(t *testing.T) {
 	}
 }
 
+// Every command a person can run is in one of the groups differently --help
+// lists, so a new command is not left alone under "Additional Commands".
+func TestEveryCommandIsInAGroupOfHelp(t *testing.T) {
+	root := newRoot()
+	for _, g := range commandGroups {
+		for _, name := range g.commands {
+			if c, _, err := root.Find([]string{name}); err != nil || c.Name() != name {
+				t.Errorf("group %q names %q, which is not a command", g.title, name)
+			}
+		}
+	}
+	for _, c := range root.Commands() {
+		if c.Hidden || c.Name() == "help" || c.Name() == "completion" {
+			continue
+		}
+		if c.GroupID == "" {
+			t.Errorf("differently %s is in no group of differently --help: add it to commandGroups", c.Name())
+		}
+	}
+}
+
 // isolate gives the CLI an empty home and clears the variables that override
 // the config file, so a test reads and writes no real configuration.
 func isolate(t *testing.T) {
@@ -261,9 +282,11 @@ func isolate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	for _, k := range []string{"DIFFERENTLY_URL", "DIFFERENTLY_API_KEY", "DIFFERENTLY_PROJECT"} {
+	for _, k := range []string{"DIFFERENTLY_URL", "DIFFERENTLY_API_KEY", "DIFFERENTLY_PROJECT", setupFileEnv, homeEnv} {
 		t.Setenv(k, "")
 	}
+	// Tests never start a real local server.
+	t.Setenv(noLocalServerEnv, "1")
 }
 
 // devToken writes the token a local dev server leaves in the home directory.
@@ -284,7 +307,7 @@ func devToken(t *testing.T) {
 // ends: a "-o json" left behind would change what other tests print.
 func runCLI(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	t.Cleanup(func() { flagURL, flagKey, flagProject, flagOutput = "", "", "", "" })
+	t.Cleanup(func() { flagURL, flagKey, flagProject, flagOutput, flagSetupFile = "", "", "", "", "" })
 	root := newRoot()
 	var out, errOut strings.Builder
 	root.SetOut(&out)
@@ -509,7 +532,7 @@ func TestSavedProjectDoesNotHideTheDevServers(t *testing.T) {
 	// the dev server's token and project.
 	t.Setenv("DIFFERENTLY_URL", "")
 	t.Setenv("DIFFERENTLY_API_KEY", "")
-	if got, want := load(), (settings{URL: defaultURL, APIKey: "dly_dev_token", Project: "prj_default"}); got != want {
+	if got, want := load(), (settings{URL: defaultURL, APIKey: "dly_dev_token", Project: "prj_default", devKey: true}); got != want {
 		t.Errorf("with no server named the settings are %+v, want %+v", got, want)
 	}
 

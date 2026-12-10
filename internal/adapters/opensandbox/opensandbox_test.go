@@ -596,3 +596,64 @@ func TestOpenSandboxFastSandbox(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestExecOutputBudgetIsSharedByBothStreams(t *testing.T) {
+	var output execOutput
+	block := strings.Repeat("x", 64<<10)
+	// Offer a GiB in reusable chunks. The collector must refuse more output
+	// before allocating beyond its combined budget.
+	for i := range (1 << 30) / len(block) {
+		stream := "stdout"
+		if i%2 == 1 {
+			stream = "stderr"
+		}
+		err := output.append(api.ExecEvent{Stream: stream, Data: block})
+		if i*len(block) == maxExecOutput {
+			if !api.IsCode(err, api.CodeInvalidRequest) || output.stdout.Len()+output.stderr.Len() != maxExecOutput {
+				t.Fatalf("budget reached: size %d, err %v", output.stdout.Len()+output.stderr.Len(), err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("chunk %d: %v", i, err)
+		}
+	}
+	t.Fatal("output exceeded its budget")
+}
+
+func TestFileReadLimit(t *testing.T) {
+	for _, input := range []string{"", "abc", "abcd", "abcde"} {
+		data, err := readFileContent(strings.NewReader(input), 4)
+		if len(input) > 4 {
+			if !api.IsCode(err, api.CodeInvalidRequest) || data != nil {
+				t.Fatalf("oversize file: %q, %v", data, err)
+			}
+		} else if err != nil || string(data) != input {
+			t.Fatalf("file %q: %q, %v", input, data, err)
+		}
+	}
+}
+
+func TestDeclaredNetworkFeaturesNeedTheirRuntimeSettings(t *testing.T) {
+	cfg := map[string]string{"apiURL": "http://local/v1", "features": "network.egress-control,ports.local,ports.expose,exec"}
+	check := func(want bool, key string) {
+		t.Helper()
+		o, err := FromConfig(cfg, api.TrustPrivate, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := New(o).Capabilities(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, feature := range []string{adapter.FeatureEgressControl, adapter.FeatureLocalPorts, adapter.FeaturePorts} {
+			if c.Has(feature) != want {
+				t.Errorf("feature %s=%v, want %v", feature, c.Has(feature), want)
+			}
+		}
+	}
+	check(false, "")
+	cfg["ports"] = "signed"
+	cfg["egress"] = "none"
+	check(true, "local-key")
+}

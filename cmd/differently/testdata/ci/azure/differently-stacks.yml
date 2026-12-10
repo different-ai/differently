@@ -1,0 +1,206 @@
+# Deploys the stacks of differently.yaml from this repository. Written by
+# differently setup ci github (0.1.0-rc.7); run it again to change this file.
+# How it works: docs/stacks/ci.md.
+#
+# - A pull request into main: differently diff, posted on it as a comment.
+# - A merge into main: differently apply.
+# - A change that needs downtime is not applied on a merge: diff says why,
+#   and a person runs this workflow on main from the Actions tab with
+#   "accept downtime" ticked.
+#
+# Each target's jobs sign in with GitHub's OIDC token: diff as an identity
+# that trusts this repository's pull requests, apply as one that trusts only
+# main. No cloud key is stored. The diff identity may read no secret
+# value and write nothing: diff plans with --no-state-lock, so a diff taken
+# while an apply runs can be stale. A target's profile or identity in the
+# setup file is a person's own sign-in and means nothing here, so the CLI
+# leaves it out (DIFFERENTLY_CLOUD_SIGN_IN); the account, project or
+# subscription still decides where anything runs.
+#
+# Credentials come from this repository's secrets, each named as the setup
+# file's env: reference names it; nothing secret is in this file or the
+# setup file.
+name: Deploy stacks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      accept_downtime:
+        description: Apply changes that need downtime (diff says which, and why)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CLI_VERSION: 0.1.0-rc.7
+  CLI_SHA: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  SETUP_FILE: differently.yaml
+  DIFFERENTLY_CLOUD_SIGN_IN: environment
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  diff-eu:
+    name: diff (target eu)
+    # A pull request from a fork gets no OIDC token, and is not diffed.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: differently-diff-eu-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - name: Fetch the Differently CLI, checked by its SHA-256
+        run: bash deploy/github-actions/fetch-release.sh cli
+      - name: Sign in to Azure as differently-ci-82d90a77-diff, with GitHub's OIDC token
+        uses: ./deploy/github-actions/sign-in
+        with:
+          cloud: azure
+          azure-client-id: ${{ vars.DIFFERENTLY_EU_AZURE_DIFF_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.DIFFERENTLY_EU_AZURE_TENANT_ID }}
+          azure-subscription-id: 00000000-0000-0000-0000-000000000001
+      - name: differently diff
+        id: diff
+        run: |
+          set +e
+          "$RUNNER_TEMP/differently" diff -f "$SETUP_FILE" --stack board --no-state-lock > "$RUNNER_TEMP/diff.txt" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/diff.txt"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      # The DNS entries of the target's stacks whose zone the diff identity
+      # reads with its own rights. A record that differs is reported, never
+      # written: cloud dns apply is a person's, with the review value.
+      - name: differently cloud dns diff
+        run: |
+          : > "$RUNNER_TEMP/dns.txt"
+          entries=(eu)
+          for entry in "${entries[@]}"; do
+            {
+              echo "dns entry $entry:"
+              if "$RUNNER_TEMP/differently" cloud dns diff "$entry" -f "$SETUP_FILE"; then
+                :
+              else
+                echo "not read (exit $?): the stack's diff above does not depend on it"
+              fi
+              echo
+            } >> "$RUNNER_TEMP/dns.txt" 2>&1
+          done
+          cat "$RUNNER_TEMP/dns.txt"
+      # DNS entry apex is not diffed here: its zone is on Route 53, and the diff identity of target eu is on Azure.
+      - name: Post the diff on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CODE: ${{ steps.diff.outputs.code }}
+        run: |
+          marker='<!-- differently diff: target eu -->'
+          body="$RUNNER_TEMP/comment.md"
+          {
+            echo "$marker"
+            echo "### differently diff: target \`eu\`"
+            echo
+            if [[ "$CODE" == 0 ]]; then
+              echo "What a merge into \`main\` applies:"
+            else
+              echo "diff failed (exit $CODE):"
+            fi
+            echo
+            echo '````text'
+            # A comment holds 65536 characters. A longer diff keeps its start
+            # and its end, where diff sums up and names what it did not
+            # compare; only whole lines are kept.
+            if (( $(wc -c < "$RUNNER_TEMP/diff.txt") <= 60000 )); then
+              cat "$RUNNER_TEMP/diff.txt"
+            else
+              head -c 48000 "$RUNNER_TEMP/diff.txt" | sed '$d'
+              echo "[... the middle is cut to fit a comment; the whole diff is in this job's log ...]"
+              tail -c 8000 "$RUNNER_TEMP/diff.txt" | sed '1d'
+            fi
+            echo
+            echo '````'
+            if [[ -s "$RUNNER_TEMP/dns.txt" ]]; then
+              echo
+              echo "DNS entries, as \`differently cloud dns diff\` reads them now. A merge writes no record: a person runs \`cloud dns apply\` with the review value."
+              echo
+              echo '````text'
+              if (( $(wc -c < "$RUNNER_TEMP/dns.txt") <= 4000 )); then
+                cat "$RUNNER_TEMP/dns.txt"
+              else
+                head -c 4000 "$RUNNER_TEMP/dns.txt" | sed '$d'
+                echo "[... cut to fit a comment; the whole read is in this job's log ...]"
+              fi
+              echo '````'
+            fi
+          } > "$body"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
+          if [[ -n "$id" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$body" > /dev/null
+          else
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          fi
+          exit "$CODE"
+
+  apply-eu:
+    name: apply (target eu)
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: differently-apply-eu
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - name: Fetch the Differently CLI, checked by its SHA-256
+        run: bash deploy/github-actions/fetch-release.sh cli
+      - name: Sign in to Azure as differently-ci-82d90a77-apply, with GitHub's OIDC token
+        uses: ./deploy/github-actions/sign-in
+        with:
+          cloud: azure
+          azure-client-id: ${{ vars.DIFFERENTLY_EU_AZURE_APPLY_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.DIFFERENTLY_EU_AZURE_TENANT_ID }}
+          azure-subscription-id: 00000000-0000-0000-0000-000000000001
+      - name: Connect kubectl, when target eu has a cluster
+        run: '"$RUNNER_TEMP/differently" cloud connect -f "$SETUP_FILE" --target eu'
+      - name: differently apply
+        env:
+          ACCEPT_DOWNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.accept_downtime }}
+        run: |
+          flags=()
+          if [[ "$ACCEPT_DOWNTIME" == true ]]; then flags+=(--accept-downtime); fi
+          "$RUNNER_TEMP/differently" apply -f "$SETUP_FILE" --stack board "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

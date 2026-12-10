@@ -31,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/different-ai/differently/internal/id"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -507,6 +508,42 @@ func TestPortURL(t *testing.T) {
 	}
 }
 
+// Private forwarding carries application traffic through the authenticated
+// API without depending on a public gateway or provider preview address.
+func TestLocalPort(t *testing.T) {
+	if !advertises(t, "ports.local") {
+		t.Skip("the pool does not advertise private port forwarding")
+	}
+	c := tenant(t, "local-port", api.Quota{})
+	other := tenant(t, "local-port-other", api.Quota{})
+	sb := create(t, c, api.CreateSandboxRequest{Template: pythonTemplate})
+	sh(t, c, sb.ID, "mkdir -p /srv && echo private-port-from-sandbox > /srv/index.html && cd /srv && (nohup python3 -m http.server 8080 >/dev/null 2>&1 &) && sleep 1")
+	if err := c.CheckLocalPort(ctx(t), sb.ID, 8080); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.CheckLocalPort(ctx(t), sb.ID, 8080); !api.IsCode(err, api.CodeNotFound) {
+		t.Fatalf("foreign project access: %v", err)
+	}
+	var body []byte
+	eventually(t, 30*time.Second, "the authenticated route to serve the sandbox's page", func() bool {
+		req, err := http.NewRequestWithContext(ctx(t), http.MethodGet, c.BaseURL+"/v1/sandboxes/"+sb.ID+"/local-port/8080/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		body, _ = io.ReadAll(resp.Body)
+		return resp.StatusCode == http.StatusOK
+	})
+	if strings.TrimSpace(string(body)) != "private-port-from-sandbox" {
+		t.Fatalf("private route served %q", body)
+	}
+}
+
 // Idle auto-stop: after its idle timeout with no calls, the sandbox is
 // stopped (Kubernetes runtime, disk kept) or paused (Docker runtime, memory
 // kept), and the next exec wakes it with its files intact.
@@ -591,20 +628,43 @@ func TestReconcilesDriftInTheBackend(t *testing.T) {
 	// OpenSandbox's Kubernetes runtime can still be busy with an earlier
 	// test's slow create (504 POD_READY_TIMEOUT); retry the plant itself.
 	var code int
+	var marker string
 	for try := 0; try < 3; try++ {
+		marker = id.New("sbx")
 		code = osb(t, "POST", "/sandboxes", map[string]any{
 			"image": map[string]string{"uri": "debian:bookworm-slim"}, "entrypoint": []string{"tail", "-f", "/dev/null"},
 			"timeout": 600, "resourceLimits": map[string]string{"cpu": "1", "memory": "256Mi"},
-			"metadata": map[string]string{"differently-sandbox-id": "sbx_orphan_e2e", "differently-installation": v.Installation},
+			"metadata": map[string]string{"differently-sandbox-id": marker, "differently-installation": v.Installation},
 		}, &orphan)
 		if code != http.StatusGatewayTimeout {
 			break
 		}
 	}
-	if code != 202 || orphan.ID == "" {
+	if code != http.StatusAccepted && code != http.StatusInternalServerError {
 		t.Fatalf("could not plant an orphan: %d", code)
 	}
-	eventually(t, 60*time.Second, "the reconciler to delete the orphan", func() bool { return !osbExists(t, orphan.ID) })
+	if code == http.StatusAccepted && orphan.ID == "" {
+		t.Fatal("OpenSandbox accepted orphan creation without an instance ID")
+	}
+	// The live reconciler may delete our orphan while the backend is still
+	// preparing it. OpenSandbox then returns 500 before it can send the ID.
+	// Require the audit entry for this attempt and an absent or terminated
+	// instance (a Kubernetes backend can retain the terminal status).
+	eventually(t, 60*time.Second, "audited removal of orphan "+marker, func() bool {
+		var events api.List[api.AuditEvent]
+		if err := operator.Do(ctx(t), "GET", "/v1/audit-events?action=reconcile.orphan_deleted&resource="+marker, nil, &events); err != nil {
+			return false
+		}
+		for _, event := range events.Items {
+			ref := event.Details["ref"]
+			if event.Actor == "reconciler" && event.Resource == marker && ref != "" && (orphan.ID == "" || orphan.ID == ref) {
+				var backend struct{ Status struct{ State string } }
+				status := osb(t, "GET", "/sandboxes/"+ref, nil, &backend)
+				return status == http.StatusNotFound || (status == http.StatusOK && backend.Status.State == "Terminated")
+			}
+		}
+		return false
+	})
 
 	c := tenant(t, "drift", api.Quota{MaxActiveSandboxes: 1})
 	sb := create(t, c, api.CreateSandboxRequest{})

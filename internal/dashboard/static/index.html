@@ -5,17 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Differently Console</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="summary.css">
 </head>
 <body>
-<header>
-  <strong>Differently</strong><span class="tag">your infrastructure, your rules, one API</span>
-  <nav id="nav" hidden>
-    <a href="#overview">Overview</a><a href="#sandboxes">Sandboxes</a><a href="#usage">Usage</a><a href="#audit">Audit</a><a href="#keys" data-scope="keys:write">API keys</a>
-    <a href="#pools" class="admin">Pools</a><a href="#tenants" class="admin">Tenants</a><a href="#trust" class="admin">Trust report</a>
-    <button id="logout" class="link">Sign out</button>
+<aside class="rail">
+  <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span>Differently</a>
+  <button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false" hidden>Menu</button>
+  <nav id="nav" aria-label="Console" hidden><div id="menu-links"></div>
+    <button id="logout" class="link" hidden>Sign out</button>
   </nav>
-</header>
+</aside>
 <main>
+  <div class="ask-bar" data-ask-bar>
+    <p class="crumb"><span id="crumb-root">Dashboard</span> <span aria-hidden="true">/</span> <strong id="place">Sign in</strong></p>
+    <a class="ask-openwork" data-ask-screen="Dashboard sign in" title="Open a draft question in OpenWork">Ask OpenWork</a>
+  </div>
   <section id="login" hidden>
     <h1>Sign in</h1>
     <p>Paste an API key. It stays in this browser tab (session storage) and is sent only to this server.</p>
@@ -24,6 +28,6 @@
   </section>
   <section id="view"></section>
 </main>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

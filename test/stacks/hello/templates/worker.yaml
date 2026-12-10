@@ -1,0 +1,45 @@
+{{- /* An optional second service with a Secret of its own: it holds the key
+that asks Differently for sandboxes, which the web service never sees. */ -}}
+{{- if .Values.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    app.kubernetes.io/name: hello
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hello
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: worker
+    spec:
+      containers:
+        - name: worker
+          image: {{ .Values.image.web | quote }}
+          ports:
+            - name: http
+              containerPort: 80
+          env:
+            - name: DIFFERENTLY_URL
+              value: {{ required "worker.differently.url is required" .Values.worker.differently.url | quote }}
+            - name: DIFFERENTLY_PROJECT
+              value: {{ required "worker.differently.project is required" .Values.worker.differently.project | quote }}
+            - name: DIFFERENTLY_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "worker.existingSecret is required" .Values.worker.existingSecret }}
+                  key: DIFFERENTLY_API_KEY
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 2
+{{- end }}

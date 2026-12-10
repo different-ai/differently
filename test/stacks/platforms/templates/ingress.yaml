@@ -1,0 +1,46 @@
+{{- if .Values.ingress.enabled }}
+{{- /* OpenWork's shape: one Ingress for the application's hosts, and one for the AI gateway. */}}
+{{- range $ingress := list (dict "name" $.Release.Name "hosts" (list (dict "host" $.Values.ingress.web.host "service" "web") (dict "host" $.Values.ingress.chat.host "service" "web") (dict "host" $.Values.ingress.api.host "service" "api"))) (dict "name" (printf "%s-gateway" $.Release.Name) "hosts" (list (dict "host" $.Values.ingress.gateway.host "service" "router"))) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $ingress.name }}
+  labels:
+    {{- include "platforms.labels" $ | nindent 4 }}
+  {{- with $.Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $.Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $.Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- if eq .service "api" }}
+          - path: /v1/stream
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $.Release.Name }}-api
+                port:
+                  name: http
+          {{- end }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $.Release.Name }}-{{ .service }}
+                port:
+                  name: http
+    {{- end }}
+{{- end }}
+{{- end }}

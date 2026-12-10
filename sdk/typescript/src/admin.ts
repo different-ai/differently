@@ -4,6 +4,7 @@ import type {
   CreateOrganizationParams,
   CreateOrganizationResult,
   CreatePoolParams,
+  DemoCatalog,
   Organization,
   Page,
   Pool,
@@ -130,6 +131,11 @@ export class AdminSecrets {
     return (await this.#http.json<Page<Secret>>({ method: "GET", path: "/v1/admin/secrets" })).items ?? [];
   }
 
+  /** Stores a provider credential only if the name is unused. */
+  create(name: string, value: string): Promise<Secret> {
+    return this.#http.json<Secret>({ method: "POST", path: `/v1/admin/secrets/${enc(name)}`, json: { value } });
+  }
+
   /** Stores or replaces a value. Pools using it switch to the new value without a restart. */
   put(name: string, value: string): Promise<Secret> {
     return this.#http.json<Secret>({ method: "PUT", path: `/v1/admin/secrets/${enc(name)}`, json: { value } });
@@ -229,13 +235,18 @@ export class Admin {
     return this.#http.json<TrustReport>({ method: "GET", path: "/v1/admin/trust-report" });
   }
 
+  /** Returns the configured launcher entries and protected gateway status. */
+  demoCatalog(): Promise<DemoCatalog> {
+    return this.#http.json<DemoCatalog>({ method: "GET", path: "/v1/admin/demos" });
+  }
+
   /** Verifies the hash chain of the whole audit log. */
   verifyAudit(): Promise<AuditVerifyResult> {
     return this.#http.json<AuditVerifyResult>({ method: "GET", path: "/v1/admin/audit/verify" });
   }
 
   /** Terminates any tenant's sandbox. */
-  terminateSandbox(id: string, params: { reason?: string } = {}): Promise<SandboxInfo> {
+  terminateSandbox(id: string, params: { reason?: string; skipBackend?: boolean } = {}): Promise<SandboxInfo> {
     return this.#http.json<SandboxInfo>({ method: "POST", path: `/v1/admin/sandboxes/${enc(id)}/terminate`, json: params });
   }
 

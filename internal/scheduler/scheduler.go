@@ -207,7 +207,7 @@ func (s *Scheduler) PlacementInput(ctx context.Context, rec store.SandboxRecord,
 	class, _ := s.Config.Classification(rec.Classification)
 	in := policy.Input{
 		Sandbox: rec.Sandbox, Policies: policies, Classification: class,
-		Pools: s.Pools.Views(active), ExcludedPools: rec.ExcludedPools, Now: s.Now(),
+		Pools: s.Pools.Views(active), ExcludedPools: rec.ExcludedPools, Now: s.Now(), EgressCeiling: rec.EgressCeiling, StorageHomeRegion: rec.StorageHomeRegion,
 	}
 	s.applySpend(ctx, in.Pools)
 	if rec.FromSnapshot != "" {
@@ -225,6 +225,22 @@ func (s *Scheduler) PlacementInput(ctx context.Context, rec store.SandboxRecord,
 	}
 	if ok {
 		in.Template = &t
+		for i := range in.Pools {
+			p := &in.Pools[i]
+			workspaceEnabled := s.Config.Workspaces != nil || s.Config.Storage != nil || rec.WorkspaceStorage
+			relay := rec.WorkspaceStorage || s.Config.Storage != nil && rec.WorkspaceID == ""
+			if s.Config.Workspaces != nil {
+				relay = relay || slices.Contains(s.Config.Workspaces.RelayPools, p.Pool.Name)
+			}
+			if !workspaceEnabled || (!relay && policy.RuntimeFor(*p, nil).Egress.Mode == api.EgressNone) {
+				continue
+			}
+			if allowed, _ := t.Offers(p.Pool.Name); allowed && p.Pool.Config["workspaceRestore"] != "false" &&
+				p.Capabilities.Has(adapter.FeatureExec) && p.Capabilities.Has(adapter.FeatureFiles) &&
+				!p.Capabilities.Has(adapter.FeatureWorkspaceRestore) {
+				p.Capabilities.Features = append(slices.Clone(p.Capabilities.Features), adapter.FeatureWorkspaceRestore)
+			}
+		}
 	}
 	// A sandbox admitted or placed under a template does not fall back to
 	// the plain name when the template is removed.
@@ -347,23 +363,28 @@ func (s *Scheduler) dispatch(ctx context.Context) {
 				continue
 			}
 			metrics.Placements.WithLabelValues("waiting", "").Inc()
-			s.wait(ctx, rec.ID, "waiting for capacity: "+summarize(res.Decision), res.Decision)
+			s.wait(ctx, rec.ID, WaitReason(res.Decision), res.Decision)
 			continue
 		}
-		s.activate(ctx, rec, res, org, project, active)
+		s.activate(ctx, rec, res, org, project, active, policy.QueueExpired(in))
 	}
 }
 
-func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int) {
+func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res policy.Result, org api.Organization, project api.Project, active map[string]int, queueExpired bool) {
 	for _, name := range res.Ranked {
+		// Ranking uses local health and capacity. Another replica may have
+		// acknowledged a drain or disable since this pool view was refreshed.
 		pool, err := s.Store.GetPool(ctx, name)
-		if err != nil {
+		if err != nil || pool.Draining || !pool.Enabled {
 			continue
 		}
 		dec := *res.Decision
 		dec.Pool, dec.Outcome = name, "placed"
+		if selected, ok := res.Selections[name]; ok {
+			dec.Selected = &selected
+		}
 		if name != res.Decision.Pool {
-			dec.Reason += "; " + res.Decision.Pool + " filled concurrently, used next ranked pool " + name
+			dec.Reason = res.Decision.Pool + " became unavailable before activation; selected next eligible pool " + name
 		}
 		out, err := s.Store.ActivateSandbox(ctx, rec.ID, store.Activation{
 			Pool: name, Adapter: pool.Adapter, Trust: pool.Trust, Region: pool.Region, MaxConcurrency: pool.MaxConcurrency,
@@ -380,6 +401,10 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 			})
 			return
 		case api.IsCode(err, api.CodeQuotaExceeded):
+			if queueExpired {
+				s.fail(ctx, rec.ID, "queue timeout: tenant quota remained exhausted", res.Decision)
+				return
+			}
 			s.wait(ctx, rec.ID, "waiting for tenant quota: "+err.Error(), res.Decision)
 			return
 		case api.IsCode(err, adapter.CodeInsufficientCapacity):
@@ -389,7 +414,17 @@ func (s *Scheduler) activate(ctx context.Context, rec store.SandboxRecord, res p
 			return
 		}
 	}
-	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools filled concurrently", res.Decision)
+	if queueExpired {
+		s.fail(ctx, rec.ID, "queue timeout: ranked pools remained unavailable", res.Decision)
+		return
+	}
+	s.wait(ctx, rec.ID, "waiting for capacity: ranked pools are no longer available", res.Decision)
+}
+
+// WaitReason is the status reason of a sandbox that waits under decision d:
+// each eligible pool and why it cannot take the sandbox now.
+func WaitReason(d *api.PlacementDecision) string {
+	return "waiting for capacity: " + summarize(d)
 }
 
 func summarize(d *api.PlacementDecision) string {
@@ -461,6 +496,9 @@ func (s *Scheduler) startProvisioning(ctx context.Context) {
 		return
 	}
 	for _, rec := range recs {
+		if rec.WorkspaceID != "" && rec.BackendRef != "" {
+			continue // the workspace worker owns the remaining readiness checks
+		}
 		if !s.claim(rec.ID) {
 			continue
 		}
@@ -474,10 +512,24 @@ func (s *Scheduler) startProvisioning(ctx context.Context) {
 }
 
 func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
-	a, err := s.Pools.Adapter(rec.Pool)
+	a, view, err := s.Pools.AdapterView(rec.Pool)
 	if err != nil {
 		s.retry(ctx, rec, err)
 		return
+	}
+	if rec.Decision != nil && rec.Decision.Selected != nil {
+		selected := rec.Decision.Selected
+		actual := policy.RuntimeFor(view, nil)
+		selectedFeatures := slices.DeleteFunc(slices.Clone(selected.EffectiveCapabilities), func(f string) bool {
+			return f == adapter.FeatureWorkspaceRestore // derived from storage and the template
+		})
+		if view.Pool.Trust != rec.Trust || actual.Region != selected.Region || actual.Adapter != selected.Adapter ||
+			actual.RuntimeClass != selected.RuntimeClass || actual.Egress.Mode != selected.Egress.Mode ||
+			!slices.Equal(actual.Egress.Allow, selected.Egress.Allow) || !slices.Equal(actual.EffectiveCapabilities, selectedFeatures) ||
+			(view.Pool.Config["workspaceRestore"] == "false" && slices.Contains(selected.EffectiveCapabilities, adapter.FeatureWorkspaceRestore)) {
+			s.placeAgain(ctx, rec, "pool runtime configuration changed before provisioning")
+			return
+		}
 	}
 	// The template is read again here: it may have changed since placement.
 	// Unreadable, the sandbox waits for the next tick rather than boot the
@@ -516,6 +568,9 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		Env: rec.Env, Labels: labels, TTLSeconds: rec.TTLSeconds, FromSnapshot: rec.SnapshotBackendRef,
 		IdleTimeoutSeconds: rec.IdleTimeoutSeconds,
 	})
+	if err == nil {
+		err = adapter.VerifyEgress(createCtx, a, inst.Ref)
+	}
 	if err != nil {
 		s.retry(ctx, rec, err)
 		return
@@ -526,9 +581,15 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		r.BackendRef = inst.Ref
 		if inst.Region != "" {
 			r.Region = inst.Region
+			if r.Decision != nil && r.Decision.Selected != nil {
+				r.Decision.Selected.Region = inst.Region
+			}
 		}
 		if r.Status != api.StatusProvisioning {
 			return nil // deleted while provisioning: the terminator now has the ref
+		}
+		if r.WorkspaceID != "" {
+			return nil // the workspace worker verifies the directory before publishing readiness
 		}
 		r.Status, r.StatusReason, r.UpdatedAt = api.StatusRunning, "", now
 		if r.StartedAt == nil {
@@ -545,6 +606,29 @@ func (s *Scheduler) provision(ctx context.Context, rec store.SandboxRecord) {
 		metrics.Transitions.WithLabelValues(string(api.StatusRunning), rec.Pool).Inc()
 		s.Audit.Record(ctx, api.AuditEvent{Actor: "scheduler", OrgID: out.OrgID, ProjectID: out.ProjectID, Action: "sandbox.running", Resource: out.ID, Details: map[string]string{"pool": out.Pool, "backendRef": inst.Ref}})
 	}
+}
+
+// WorkspaceReady releases a restored workspace sandbox to the normal API.
+func (s *Scheduler) WorkspaceReady(ctx context.Context, sandboxID, workspaceID string) (store.SandboxRecord, error) {
+	return s.Store.UpdateSandbox(ctx, sandboxID, func(r *store.SandboxRecord) error {
+		if r.WorkspaceID != workspaceID {
+			return api.Errorf(api.CodeConflict, "sandbox belongs to another workspace")
+		}
+		if r.Status == api.StatusRunning {
+			return nil
+		}
+		if r.Status != api.StatusProvisioning || r.BackendRef == "" {
+			return api.Errorf(api.CodeInvalidState, "restored sandbox is no longer provisioning")
+		}
+		now := s.Now()
+		r.Status, r.StatusReason, r.UpdatedAt = api.StatusRunning, "", now
+		r.StartedAt, r.RunningSince = &now, &now
+		if r.TTLSeconds > 0 {
+			exp := now.Add(time.Duration(r.TTLSeconds) * time.Second)
+			r.ExpiresAt = &exp
+		}
+		return nil
+	})
 }
 
 // retry requeues after a provisioning failure or fails the sandbox once
@@ -620,13 +704,18 @@ func (s *Scheduler) destroy(ctx context.Context, rec store.SandboxRecord) {
 			return
 		}
 	}
+	completed := false
 	out, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
+		if r.Status != api.StatusTerminating {
+			return nil
+		}
+		completed = true
 		now := s.Now()
 		stopClock(r, now)
 		r.Status, r.EndedAt, r.UpdatedAt = api.StatusTerminated, &now, now
 		return nil
 	})
-	if err == nil {
+	if err == nil && completed {
 		s.nudge(ctx)
 		metrics.Transitions.WithLabelValues(string(api.StatusTerminated), out.Pool).Inc()
 		s.Audit.Record(ctx, api.AuditEvent{Actor: "scheduler", OrgID: out.OrgID, ProjectID: out.ProjectID, Action: "sandbox.terminated", Resource: out.ID, Details: map[string]string{"pool": out.Pool, "reason": out.StatusReason}})
@@ -769,6 +858,23 @@ func (s *Scheduler) nudge(ctx context.Context) {
 	s.Wake()
 }
 
+// ManualReconcile uses the same leadership and in-process guard as the timer.
+func (s *Scheduler) ManualReconcile(ctx context.Context) error {
+	leader, err := s.Store.TryLeader(ctx)
+	if err != nil {
+		return err
+	}
+	if !leader {
+		return api.Errorf(api.CodeConflict, "retry on the scheduler leader")
+	}
+	if !s.reconciling.CompareAndSwap(false, true) {
+		return api.Errorf(api.CodeConflict, "a reconciliation is already running")
+	}
+	defer s.reconciling.Store(false)
+	s.Reconcile(ctx)
+	return nil
+}
+
 // Reconcile corrects drift between the store and every healthy pool.
 func (s *Scheduler) Reconcile(ctx context.Context) {
 	poolsList, err := s.Store.ListPools(ctx)
@@ -817,8 +923,11 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 	// twice), so each sees the other's live instances and must leave them be.
 	for _, in := range owned {
 		rec, err := s.Store.GetSandbox(ctx, in.SandboxID)
-		elsewhere := rec.Pool != pool && in.Ref != rec.BackendRef && rec.Status != api.StatusQueued && rec.Status != api.StatusProvisioning
-		orphan := api.IsCode(err, api.CodeNotFound) || (err == nil && (rec.Status.Terminal() || elsewhere))
+		// Once a placement has a recorded reference, delete other references
+		// for the same sandbox even when the pool name matches.
+		placed := rec.Status != api.StatusQueued && rec.Status != api.StatusProvisioning
+		stale := placed && in.Ref != rec.BackendRef && (rec.BackendRef != "" || rec.Pool != pool)
+		orphan := api.IsCode(err, api.CodeNotFound) || (err == nil && (rec.Status.Terminal() || stale))
 		if !orphan {
 			continue
 		}
@@ -845,11 +954,28 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 			if in, ok := bySandbox[rec.ID]; ok && stale {
 				// Created before a crash: adopt it, unless it was deleted
 				// since the list was read (the terminator then needs the ref).
+				if verifyErr := adapter.VerifyEgress(ctx, a, in.Ref); verifyErr != nil {
+					s.retry(ctx, rec, verifyErr)
+					s.release(rec.ID)
+					continue
+				}
 				adopted := false
-				_, _ = s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
-					r.BackendRef = in.Ref
-					if adopted = r.Status == api.StatusProvisioning; !adopted {
+				_, err := s.Store.UpdateSandbox(ctx, rec.ID, func(r *store.SandboxRecord) error {
+					if r.Pool != pool || (r.BackendRef != "" && r.BackendRef != in.Ref) {
 						return nil
+					}
+					if r.Status == api.StatusTerminating {
+						// A deletion racing provisioning still needs the backend reference.
+						r.BackendRef = in.Ref
+						return nil
+					}
+					if r.Status != api.StatusProvisioning {
+						return nil
+					}
+					adopted = true
+					r.BackendRef = in.Ref
+					if r.WorkspaceID != "" {
+						return nil // the workspace worker still has to verify the directory
 					}
 					r.Status, r.RunningSince, r.UpdatedAt = api.StatusRunning, &now, now
 					if r.StartedAt == nil {
@@ -861,7 +987,7 @@ func (s *Scheduler) reconcilePool(ctx context.Context, pool string, a adapter.Ex
 					}
 					return nil
 				})
-				if adopted {
+				if err == nil && adopted {
 					metrics.Reconciled.WithLabelValues("adopted", pool).Inc()
 				}
 			} else if stale {

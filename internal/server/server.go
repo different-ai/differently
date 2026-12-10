@@ -30,8 +30,10 @@ import (
 	"github.com/different-ai/differently/internal/scheduler"
 	"github.com/different-ai/differently/internal/secrets"
 	"github.com/different-ai/differently/internal/stacks"
+	"github.com/different-ai/differently/internal/storage"
 	"github.com/different-ai/differently/internal/store"
 	"github.com/different-ai/differently/internal/version"
+	"github.com/different-ai/differently/internal/workspace"
 	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
 )
@@ -50,20 +52,26 @@ type Server struct {
 	Secrets *secrets.Box
 	// Stacks probes the application stacks this installation watches. Its
 	// loop (Stacks.Run) is started by the caller.
-	Stacks *stacks.Manager
+	Stacks     *stacks.Manager
+	Workspaces *workspace.Repository
+	Storage    *storage.Service
 	// ActivityBeat is how often a call still running in a sandbox counts as
 	// activity.
 	ActivityBeat time.Duration
 
-	limiter *limiter
-	now     func() time.Time
+	gatewayDomain     string
+	gatewayCredential string
+	limiter           *limiter
+	now               func() time.Time
 }
 
 // New wires a server.
 func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Scheduler, rec *auditlog.Recorder, log *slog.Logger, installation string) *Server {
 	return &Server{
 		Config: cfg, Store: st, Pools: pm, Scheduler: sch, Audit: rec, Log: log, Installation: installation,
-		ActivityBeat: 15 * time.Second,
+		ActivityBeat:      15 * time.Second,
+		gatewayDomain:     os.Getenv("DIFFERENTLY_GATEWAY_DOMAIN"),
+		gatewayCredential: os.Getenv("DIFFERENTLY_GATEWAY_CREDENTIAL"),
 		Stacks: stacks.New(stacks.Deps{Store: st, Audit: rec, Log: log, Resolve: func(ref string) (string, error) {
 			return config.ParseCredentialRef(ref).Resolve()
 		}}),
@@ -76,6 +84,15 @@ func New(cfg config.Config, st store.Store, pm *pools.Manager, sch *scheduler.Sc
 // config-declared pools. In dev mode it also creates a default organization
 // and project and writes a local operator token file.
 func (s *Server) Bootstrap(ctx context.Context) error {
+	if err := s.configureWorkspaces(ctx); err != nil {
+		return err
+	}
+	if err := s.configureStorage(ctx); err != nil {
+		return err
+	}
+	if (s.gatewayDomain != "" || s.gatewayCredential != "") && !s.gatewayEnabled() {
+		return fmt.Errorf("sandbox gateway requires DIFFERENTLY_GATEWAY_DOMAIN and a dedicated DIFFERENTLY_GATEWAY_CREDENTIAL of at least 32 characters")
+	}
 	token := os.Getenv(s.Config.Auth.BootstrapTokenEnv)
 	if token == "" && s.Config.Dev {
 		var err error
@@ -171,6 +188,7 @@ func (s *Server) Handler() http.Handler {
 
 	public("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	public("GET /readyz", s.ready)
+	public("POST /v1/gateway/resolve", s.resolvePortRoute)
 	public("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, api.VersionInfo{Version: version.Version, Commit: version.Commit, APIVersion: "v1", Installation: s.Installation})
 	})
@@ -191,6 +209,8 @@ func (s *Server) Handler() http.Handler {
 
 	authed("GET /v1/me", s.me)
 	s.sandboxRoutes(authed)
+	s.workspaceRoutes(authed, public)
+	s.storageRoutes(authed)
 	s.tenancyRoutes(authed)
 	s.adminRoutes(authed)
 	return s.recover(s.cors(mux))
@@ -220,6 +240,8 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 }
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) WriteHeader(code int) {
 	if w.status == 0 {

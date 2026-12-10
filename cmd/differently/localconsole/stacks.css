@@ -1,0 +1,93 @@
+#stacks { max-width: 860px; }
+.stack { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: clamp(14px, 3vw, 24px); margin: 18px 0; }
+.stack h2 { margin: 0 0 12px; font-size: 19px; } .stack h2 .tag { font-weight: 500; margin-left: 6px; }
+.stack h3 { margin: 22px 0 8px; font-size: 15px; } .stack h4 { margin: 14px 0 4px; font-size: 13px; }
+.stack-facts { align-items: baseline; gap: 8px 16px; }
+.stack-facts dd { overflow-wrap: anywhere; }
+.stack label.check { display: inline-flex; align-items: center; gap: 7px; font-weight: 400; }
+.stack-update { border-left: 3px solid var(--warn); padding: 6px 12px; }
+.stack-live { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: -4px 0 12px; }
+.stack-live .status { color: var(--fg); }
+.stack-deploys { margin: 6px 0 12px; }
+.stack-needs { list-style: none; padding: 0; margin: 0; }
+.stack-need { border-top: 1px solid var(--line); padding: 10px 0; }
+.stack-need-line { display: grid; grid-template-columns: 120px 1fr auto; gap: 12px; align-items: start; }
+.stack-editor { margin: 12px 0 4px 132px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: grid; gap: 10px; }
+.stack-how { display: grid; gap: 10px; margin-left: 24px; } .stack-how[hidden] { display: none; }
+.stack-field { display: grid; grid-template-columns: 150px minmax(0, 260px); gap: 3px 12px; align-items: center; }
+.stack-field label, .stack-field > span { font-weight: 500; }
+.stack-field small { grid-column: 2 / -1; color: var(--muted); max-width: 60ch; }
+.stack-field input[type=checkbox] { justify-self: start; width: 16px; height: 16px; accent-color: var(--accent); }
+.stack-more { margin-top: 10px; }
+.stack-badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.stack-badge.provided { color: var(--accent); border-color: var(--accent); }
+.stack-badge.blocked { color: var(--bad); border-color: var(--bad); }
+.stack-badge.missing { color: var(--warn); border-color: var(--warn); }
+.stack-contract { margin: 6px 0; padding-left: 22px; } .stack-contract li { padding: 3px 0; }
+.stack-parts { list-style: none; padding: 0; margin: 0; } .stack-parts li { padding: 4px 0; } .stack-parts .tag { margin-left: 23px; }
+.stack-add > summary { cursor: pointer; font-weight: 600; } .stack-add .stack-editor { margin-left: 0; margin-top: 12px; }
+.stack-need-line > strong { overflow-wrap: anywhere; } .stack-need-line > strong .tag { font-weight: 400; }
+.stack-review pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.stack-review, .stack-run { border-top: 1px solid var(--line); margin-top: 16px; }
+.stack-review ul, .stack-run ol { margin: 4px 0; padding-left: 20px; }
+.stack-refused { border-left-color: var(--bad); } .stack-fix { font-weight: 550; }
+.stack-forever li { color: var(--warn); }
+.stack-steps li { padding: 3px 0; } .stack-steps .stack-state { color: var(--muted); }
+.stack-steps li.done .stack-state { color: var(--accent); } .stack-steps li.failed .stack-state { color: var(--bad); font-weight: 600; }
+.stack-steps li.running .stack-state { color: var(--fg); font-weight: 600; } .stack-steps li.skipped, .stack-steps li.pending { color: var(--muted); }
+.stack button.primary:not(:disabled) { background: var(--accent); color: var(--bg); }
+@media (max-width: 640px) {
+  .stack-need-line { grid-template-columns: 1fr auto; } .stack-need-line > strong { grid-column: 1 / -1; }
+  .stack-editor { margin-left: 0; } .stack-field { grid-template-columns: 1fr; } .stack-field small { grid-column: 1; }
+}
+.stack-updates { margin-top: 18px; }
+.stack-updates .stack-field { margin: 8px 0; grid-template-columns: 150px minmax(0, 1fr); }
+.stack-updates-days, .stack-updates-inline { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-weight: 400; }
+.stack-updates-inline label { font-weight: 400; }
+.stack-updates-inline input[type=number], #installation-body .stack-updates-inline input[type=number] { width: 6em; }
+.stack-updates ol { margin: 6px 0 0; padding-left: 20px; }
+.stack-waiting > ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.stack-waiting-item + .stack-waiting-item { margin-top: 12px; }
+.stack-waiting-item p { margin: 0; }
+.stack-waiting pre { margin: 6px 0; padding: 8px 10px; overflow-x: auto; white-space: pre; font-size: 12px; }
+/* How a stack runs: the choices made for the person, each with its reason. */
+.stack-setup { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 10px; background: var(--bg); }
+.setup-lines { margin: 0; }
+.setup-line { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 2px 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.setup-line dt { color: var(--muted); font-weight: 500; }
+.setup-line dd { margin: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.setup-line dd small { color: var(--muted); }
+.setup-line.problem dd strong { color: var(--bad); } .setup-line.unknown dd strong { color: var(--warn); }
+.setup-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding-top: 10px; }
+.setup-actions .stack-more { margin-top: 0; } .setup-actions .stack-more .facts { margin-top: 8px; }
+.stack-customize { border-left: 3px solid var(--line); padding: 2px 0 2px 16px; margin: 14px 0; }
+.stack-places { border: 0; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.stack-places legend { font-weight: 600; font-size: 15px; margin-bottom: 6px; padding: 0; }
+.stack-place { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; font-weight: 400; cursor: pointer; }
+.stack-place input { margin-top: 3px; accent-color: var(--accent); }
+.stack-place > span { display: grid; gap: 1px; justify-items: start; } .stack-place small { color: var(--muted); }
+.stack-place.off { cursor: default; } .stack-place.off strong { color: var(--muted); }
+.stack-todo { border-left: 3px solid var(--warn); padding: 0 0 4px 14px; margin-top: 16px; }
+.stack-todo h3 { margin-top: 6px; } .stack-todo-needs { margin: 6px 0 0; padding-left: 18px; } .stack-todo-needs li { padding: 3px 0; }
+.stack-coming, .stack-scaling { margin: 4px 0; padding-left: 20px; color: var(--muted); } .stack-scaling { color: var(--fg); }
+@media (max-width: 640px) { .setup-line { grid-template-columns: 1fr; } }
+
+/* The review's answer: a few lines a person reads before Apply. */
+.review-answer { display: grid; margin: 8px 0 12px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 14px; }
+.review-line { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.review-line:first-child { border-top: 0; }
+.review-line dt { color: var(--muted); }
+.review-line dd { margin: 0; display: grid; gap: 2px; }
+.review-line small { color: var(--muted); }
+.review-line.warn strong, .review-line.warn small { color: var(--warn); }
+.review-more { display: grid; gap: 2px; margin-top: 4px; }
+.review-more .stack-more { margin-top: 4px; }
+.review-more h4 { margin: 12px 0 4px; }
+.review-settings { display: grid; grid-template-columns: minmax(150px, 32%) 1fr; gap: 6px 14px; margin: 0; }
+.review-settings dt { color: var(--muted); }
+.review-settings dd { margin: 0; display: grid; gap: 1px; overflow-wrap: anywhere; }
+.review-settings small { color: var(--muted); }
+.review-also { margin: 6px 0; }
+@media (max-width: 640px) {
+  .review-line, .review-settings { grid-template-columns: 1fr; gap: 2px; }
+}

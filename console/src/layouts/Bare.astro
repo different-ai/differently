@@ -1,5 +1,6 @@
 ---
 import '../styles/console.css';
+import AskOpenWork from '../components/AskOpenWork.astro';
 import { logo } from '../lib/icons';
 interface Props { title: string }
 const { title } = Astro.props;
@@ -17,12 +18,17 @@ const base = import.meta.env.BASE_URL;
       try { const t = localStorage.getItem('differently.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
     </script>
   </head>
-  <body>
+  <body data-webmcp-entry={title}>
     <div class="center">
       <div class="card">
         <a class="brand" href={base}><Fragment set:html={logo} />Differently</a>
         <slot />
+        <div class="card-help" data-ask-bar><AskOpenWork screen={title} /></div>
       </div>
     </div>
+    <script>
+      import { registerScreenTools } from "../../../internal/dashboard/static/webmcp.js";
+      registerScreenTools(document, "Hosted console");
+    </script>
   </body>
 </html>

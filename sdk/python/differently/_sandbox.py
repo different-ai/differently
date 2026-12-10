@@ -15,6 +15,7 @@ from .types import (
     Page,
     Placement,
     PlacementExplanation,
+    SandboxPreview,
     PortUrl,
     Resources,
     SandboxInfo,
@@ -276,9 +277,21 @@ class Sandbox:
         child = Sandbox(self._http, self._http.json("POST", f"{self._path}/fork"))
         return child.wait("running", timeout=timeout) if wait and child.status != "running" else child
 
-    def expose_port(self, port: int) -> PortUrl:
+    def check_local_port(self, port: int) -> None:
+        """Checks private forwarding without creating a browser link."""
+        self._http.json("GET", f"{self._path}/local-port/{port}")
+
+    def expose_port(
+        self, port: int, *, mode: Optional[str] = None, ttl_seconds: Optional[int] = None
+    ) -> PortUrl:
         """Returns a reachable URL for a port the sandbox listens on."""
-        return self._http.json("POST", f"{self._path}/ports", json={"port": port})
+        return self._http.json(
+            "POST", f"{self._path}/ports", json=compact(port=port, mode=mode, ttlSeconds=ttl_seconds)
+        )
+
+    def revoke_port(self, port: int) -> None:
+        """Revokes the expiring browser grant for this port."""
+        self._http.json("DELETE", f"{self._path}/ports/{port}")
 
     def explain_placement(self) -> PlacementExplanation:
         """Explains where the sandbox was (or would be) placed and why."""
@@ -305,11 +318,13 @@ class Sandboxes:
         profile: Optional[str] = None,
         resources: Optional[Resources] = None,
         capabilities: Optional[Sequence[str]] = None,
+        preferred_capabilities: Optional[Sequence[str]] = None,
         classification: Optional[str] = None,
         placement: Optional[Placement] = None,
         ttl_seconds: Optional[int] = None,
         env: Optional[Mapping[str, str]] = None,
         labels: Optional[Mapping[str, str]] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
         priority: Optional[int] = None,
         from_snapshot: Optional[str] = None,
         idle_timeout_seconds: Optional[int] = None,
@@ -325,12 +340,114 @@ class Sandboxes:
         Without ``project_id`` it goes to the client's default project, if one
         is set. Creation is retried safely under a per-call idempotency key.
         """
+        body = self._body(
+            project_id=project_id,
+            template=template,
+            profile=profile,
+            resources=resources,
+            capabilities=capabilities,
+            preferred_capabilities=preferred_capabilities,
+            classification=classification,
+            placement=placement,
+            ttl_seconds=ttl_seconds,
+            env=env,
+            labels=labels,
+            priority=priority,
+            from_snapshot=from_snapshot,
+            idle_timeout_seconds=idle_timeout_seconds,
+            max_run_seconds=max_run_seconds,
+            max_paused_seconds=max_paused_seconds,
+            preemptible=preemptible,
+        )
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
+        info = self._http.json(
+            "POST",
+            "/v1/sandboxes",
+            json=body,
+            headers={"Idempotency-Key": idempotency_key or str(uuid.uuid4())},
+            retry=True,
+        )
+        sandbox = Sandbox(self._http, info)
+        return sandbox.wait("running", timeout=timeout) if wait and sandbox.status != "running" else sandbox
+
+    def preview(
+        self,
+        *,
+        count: Optional[int] = None,
+        project_id: Optional[str] = None,
+        template: Optional[str] = None,
+        profile: Optional[str] = None,
+        resources: Optional[Resources] = None,
+        capabilities: Optional[Sequence[str]] = None,
+        preferred_capabilities: Optional[Sequence[str]] = None,
+        classification: Optional[str] = None,
+        placement: Optional[Placement] = None,
+        ttl_seconds: Optional[int] = None,
+        env: Optional[Mapping[str, str]] = None,
+        labels: Optional[Mapping[str, str]] = None,
+        priority: Optional[int] = None,
+        from_snapshot: Optional[str] = None,
+        idle_timeout_seconds: Optional[int] = None,
+        max_run_seconds: Optional[int] = None,
+        max_paused_seconds: Optional[int] = None,
+        preemptible: Optional[bool] = None,
+    ) -> SandboxPreview:
+        """Asks what ``create`` would do with these arguments now, ``count`` times,
+        without creating anything: the placement decision, how many requests
+        admission would accept, and how many sandboxes could start at once.
+        """
+        body = self._body(
+            project_id=project_id,
+            template=template,
+            profile=profile,
+            resources=resources,
+            capabilities=capabilities,
+            preferred_capabilities=preferred_capabilities,
+            classification=classification,
+            placement=placement,
+            ttl_seconds=ttl_seconds,
+            env=env,
+            labels=labels,
+            priority=priority,
+            from_snapshot=from_snapshot,
+            idle_timeout_seconds=idle_timeout_seconds,
+            max_run_seconds=max_run_seconds,
+            max_paused_seconds=max_paused_seconds,
+            preemptible=preemptible,
+        )
+        if count is not None:
+            body["count"] = count
+        return self._http.json("POST", "/v1/sandboxes/preview", json=body, retry=True)
+
+    def _body(
+        self,
+        *,
+        project_id: Optional[str] = None,
+        template: Optional[str] = None,
+        profile: Optional[str] = None,
+        resources: Optional[Resources] = None,
+        capabilities: Optional[Sequence[str]] = None,
+        preferred_capabilities: Optional[Sequence[str]] = None,
+        classification: Optional[str] = None,
+        placement: Optional[Placement] = None,
+        ttl_seconds: Optional[int] = None,
+        env: Optional[Mapping[str, str]] = None,
+        labels: Optional[Mapping[str, str]] = None,
+        priority: Optional[int] = None,
+        from_snapshot: Optional[str] = None,
+        idle_timeout_seconds: Optional[int] = None,
+        max_run_seconds: Optional[int] = None,
+        max_paused_seconds: Optional[int] = None,
+        preemptible: Optional[bool] = None,
+    ) -> Dict[str, Any]:
         body = compact(
             projectId=project_id or self._project_id,
             template=template,
             profile=profile,
             resources=resources,
             capabilities=list(capabilities) if capabilities is not None else None,
+            preferredCapabilities=list(preferred_capabilities) if preferred_capabilities is not None else None,
             classification=classification,
             placement=placement,
             ttlSeconds=ttl_seconds,
@@ -343,15 +460,7 @@ class Sandboxes:
             maxPausedSeconds=max_paused_seconds,
             preemptible=preemptible,
         )
-        info = self._http.json(
-            "POST",
-            "/v1/sandboxes",
-            json=body,
-            headers={"Idempotency-Key": idempotency_key or str(uuid.uuid4())},
-            retry=True,
-        )
-        sandbox = Sandbox(self._http, info)
-        return sandbox.wait("running", timeout=timeout) if wait and sandbox.status != "running" else sandbox
+        return body
 
     def get(self, sandbox_id: str) -> Sandbox:
         return Sandbox(self._http, self._http.json("GET", _sandbox_path(sandbox_id)))

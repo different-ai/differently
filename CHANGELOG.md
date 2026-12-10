@@ -6,6 +6,1510 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **An agent shows you a screen in the console.**
+  `differently console show SCREEN [PROJECT] [--highlight WORDS]` moves the
+  running console's window to a screen, brings it to the front on macOS,
+  and outlines the first thing on the screen whose words match. A project is
+  named by its name or ID; any console address works too. With `-o json` the
+  answer says where the window is, whether it answered and what it
+  outlined, with `ok`, `reasons` and `next`. With no window open, the
+  console opens one at the screen. The agents guide, the agent skill and
+  `llms.txt` now tell agents to work in the CLI and show the person in the
+  console, mapping questions ("what is connected?", "what is deployed?",
+  "where do I change this?") to screens, and never to open the console in a
+  browser of their own.
+
+### Changed
+
+- **The console window is a temporary app.** `differently console` starts
+  the window's browser with a profile folder made for that run, so it runs
+  apart from your own browser, with none of your tabs, extensions or
+  sign-ins. Ctrl-C closes the window and deletes the folder.
+- **One console per machine.** A running console records itself in
+  `~/.differently/console.json` (readable by you alone), and a second
+  `differently console` brings its window forward instead of starting
+  another. When port 7878 is taken and no `--port` is given, the console
+  picks a free port.
+- **No token in the output while a window is open.** `differently console`
+  prints the window's address without a token; the session link is printed
+  only with `--no-open` or when no window could open. The control token in
+  the record opens the console's control routes and nothing else.
+
+### Fixed
+
+- **The install command installs the newest release again.** `install.sh`
+  took the first release GitHub listed. GitHub lists the releases of one day
+  by name, so from the day `v0.1.0-rc.10` was published the command installed
+  `v0.1.0-rc.9`, which has no `differently wait`, `remove` or `cloud destroy`.
+  The script now takes the highest version in the list. Numbers compare as
+  numbers, and a release is above its own candidates. The releases feed,
+  which the script reads when the list does not answer, is ordered the same
+  way.
+- **A Key Vault address is written as one string literal.** On Container
+  Apps, each secret an app reads is a reference to
+  `<vault address>secrets/NAME/VERSION`, and the version is what `az`
+  answered. The rendered Terraform put that text between quotes of its own,
+  so a quote or a template sequence in it would have ended the string. It is
+  now `join("", [azurerm_key_vault.stack.vault_uri, "secrets/NAME/VERSION"])`,
+  with the literal written by the function that escapes every other value.
+  The address it evaluates to is the same.
+
+## [0.1.0-rc.10] — release candidate
+
+### Added
+
+- **What each command needs.** A new page, `docs/guides/permissions.md`,
+  says what each command reads and changes on a cluster and on each cloud,
+  and the smallest built-in role for it. On a cluster that is `edit` in
+  the stack's namespace for `diff`, `apply`, `update` and `status`. `view`
+  is not enough, because it excludes the Secrets Helm keeps releases in.
+  The in-cluster updater and the ingress need `cluster-admin` once. The page
+  also shows what you are told when the cluster refuses, and marks what has
+  not been run with a narrow account. The agents guide and the agent skill
+  link it. `docs/stacks/verification.md` records the run on kind of
+  December 9, 2026: version ranges, the window, downtime, feed problems, a
+  failed update, and people with `edit`, `admin` and `view` in one
+  namespace.
+- **A trial address, with no DNS.** A stack on a cluster may say
+  `inputs.address: trial`. `diff` and `apply` read the address of the
+  cluster's ingress controller and name the stack
+  `<stack>.<address>.sslip.io`, each address's subdomain in front, with
+  its certificate from the ClusterIssuer `differently`. An AWS load
+  balancer's host name is resolved to its lowest IPv4 address. It is
+  opt-in and for trials only: `diff` says sslip.io is a public DNS service
+  run by a third party. A cluster with no controller of Differently's, one
+  whose load balancer has no address yet, a local cluster on node ports, a
+  stack with its own ingress class, `profile: production` or the updater in
+  the cluster, and ECS, Cloud Run and Container Apps are refused, with the
+  reason. A context that may not read the controller's Service is told the
+  one permission the trial takes, `get` on Service `traefik` in namespace
+  `differently-ingress`. `remove` reads no trial address, so a trial stack
+  comes down after its controller is gone
+  ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
+  In both GKE runs, on 2026-12-04 and 2026-12-09, the person looked up the
+  load balancer's IP, typed sslip.io names into the setup file and applied
+  again.
+- **`apply` says what to do next.** Once it deploys a stack, `apply` lists
+  its addresses, each tried once over HTTPS with the first that answers
+  marked, and the chart's first-run steps. An address with a certificate
+  from a self-signed issuer is marked too, with the browser's warning
+  said; one whose certificate is not there yet gives the `kubectl … get
+  certificate` that shows why, and a 5xx is not ready. `differently status
+  -o json` gives the same in each stack's `open` field, from the hosts the
+  release's Ingresses answer on, with what differs from the setup file. A chart's description can
+  name the steps under the new optional `firstRun`: a line of text, and an
+  address to open or a Secret key to read
+  ([first-run steps](docs/stacks/chart-contract.md#first-run-steps)). A
+  key comes with the person's own command that reads it where the stack
+  runs (`kubectl`, `aws secretsmanager`, `gcloud secrets` or
+  `az keyvault`); Differently never reads or prints the value. OpenWork's
+  description names administrator setup and its one-time bootstrap code,
+  which the person on GKE had to find with `kubectl` and `base64` by hand.
+- **`cloud apply` waits for the load balancer's address.** Installing
+  the ingress on a cloud now waits, at most five minutes and saying so
+  every 30 seconds, for the cloud to give the controller's load balancer
+  its address, and names it: its IPv4 address when it has one of each. Having none by then is not a failure: the next
+  diff shows it ([the infrastructure file](docs/guides/infrastructure-file.md)).
+  The first apply on GKE on 2026-12-09 ran 13.6 minutes and ended with
+  "the load balancer has no address yet; run diff again in a minute".
+
+- **Every update report says why a newer version waits, and what to do.**
+  `differently update`, `--check`, `--due` (and the updater's job log),
+  `differently status` and the console's Updates section give each newer
+  version that waits for a person its reason and the steps and command
+  that move it on, in the same words, from the stack's update record.
+  `status` now reads that record on a cluster too. `differently update -o
+  json` and `differently status -o json` give the same under `waiting`
+  (`reason`, `why`, `do`, `command`), so an agent can act on it.
+  - A version whose `stack.yaml` changed the settings the stack gives says
+    what it dropped, what it asks for now and the setup file's change, read
+    by comparing the installed version's description with the new one.
+    OpenWork 0.18.79 traded its mail part's `mailHost`, `mailPort`,
+    `mailUser`, `mailSecure` and `SMTP_PASS` for one key, `EMAIL_URL`, and
+    the updater said only "the chart asks for no such input".
+  - A version that needs downtime says "0.18.79 is ready and needs your OK
+    because it stops the application for its migration (rolling: false)",
+    with `differently update --accept-downtime openwork`.
+  - `differently update --accept-downtime --in-window STACK` accepts that
+    downtime ahead of time: nothing changes now, and the updater takes that
+    version inside the window only while the version, its chart's sha256
+    in the signed feed and every reason still match. Anything else waits
+    for a person again: the updater withdraws an acceptance that no longer
+    matches and says what changed, and `status` and the console never say
+    it is taken. The acceptance is written spent before the update that
+    uses it starts.
+  - `differently update` takes the stack's name as an argument, as
+    `status` does; `--stack` still works.
+  - When the installed version refuses an entry written for a newer one,
+    `diff` and `apply` say that `differently update STACK` crosses to it.
+  - `status` and a person's `update` say when the updater in the cluster
+    reads an older copy of the setup file than the file, and that `apply`
+    refreshes it: apply records a digest of the copy on the updater.
+  - An update says that the chart's sha256 matched the signed feed.
+  - A refused feed says why and what to do: a key the stack does not trust
+    (the author may have rotated), a signature that no longer matches, an
+    older copy, an expired feed. A tampered chart and a chart that fails
+    the contract name the author as the one to tell, and list each item.
+    A range that leaves out the installed version, and an installed version
+    taken out of the feed, are named.
+  - `update -o json` gives `ok`, `reasons` and `next` on each element.
+  - `diff` no longer offers a version an update failed on as what
+    `differently update` takes: it says the version is held and that
+    `--retry` tries it again. The console says a window that is open now,
+    and until when, instead of when it next opens.
+  Found on GKE on 2026-12-09, and in a kind run of each update pattern
+  ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
+- **A trial comes down in two reviewed steps.** `differently remove STACK`
+  takes a stack away: a snapshot of each managed database whose cloud
+  keeps one past the database (on Cloud SQL after setting the instance to
+  keep its backups; on Azure, which deletes a server's backups with it,
+  none is taken and the plan says the data is lost), then the updater,
+  the Helm release or the container-service deployment, the needs it runs
+  as containers, its managed needs with the stack identity, and last the
+  stack's Secrets. `differently cloud destroy TARGET` first turns off
+  Terraform's deletion protection on a GKE cluster in the state, then
+  destroys what the target's stacks shared; deletes the cluster's
+  namespaces with LoadBalancer Services or volume claims, with each
+  volume set to `Delete`, so the cloud removes the load balancers and
+  disks before the cluster goes; destroys the cluster and network in the
+  target's state; takes the target's kubectl context out of the
+  kubeconfig; and deletes the state bucket unless `--keep-state-bucket`
+  is given. A reviewed run prints its steps and what each took away (a
+  namespace and its load balancer, a volume and its disk), and the
+  tool's own output only for a step that fails or with `--verbose`. Like `cloud dns apply`, each prints what it deletes, what data
+  is lost and what it keeps, with a review value that covers each
+  resource by its address, and runs only that plan with `--review VALUE`;
+  `-o json` prints the same. Both check that the target's kubectl context
+  points at the cluster the cloud describes before they touch it. `remove`
+  says what it read (the deployment, the namespace, the needs and updater
+  states with their resources) and, on a cluster, pulls the chart only
+  when something is left, at the version that is installed; it
+  refuses while the state says a need has deletion protection on, and
+  says how to lift it; it keeps Cloud SQL's final backup (30 days) unless
+  `--no-final-backup` turns it off first, and names the final snapshot RDS
+  keeps; it deletes Cloud Run secrets older charts left; it never deletes
+  an `existing:` need and names each DNS entry that still points at the
+  stack. `cloud destroy` refuses while a stack is deployed on the target
+  (one only in the setup file does not stop it),
+  while the cluster cannot be read, and, when the plan is printed, a file
+  that differs from the state so that turning off the protection would
+  change more. When the cloud says a resource in the state is gone, or the
+  tool could not save a state, the error gives the `state rm`,
+  `force-unlock` and `state push` commands filled in. Neither edits the
+  setup file. Tested against fakes; an earlier build of `cloud destroy`
+  took a GKE target down on a real project and left nothing
+  ([remove a stack](docs/stacks/deploy.md#remove-a-stack),
+  [destroy a target](docs/guides/infrastructure-file.md#destroy-a-target)).
+
+- **A release candidate's prep pull request takes one command.**
+  `scripts/release-prep.sh vX.Y.Z-rc.N` replaces the version where the 14
+  files that name the current release name it, adds the changelog heading
+  and starts the readiness page's section with the commits merged since the
+  previous tag. A heading such as `### Added` that pull requests repeated
+  under Unreleased becomes one, with every entry in order. It refuses a
+  working tree that is not clean, a branch without the tip of `pre-release`
+  and a version that does not follow the current one. `make
+  release-versions`, and a CI job on every pull request, fail when those
+  files name different releases.
+
+### Changed
+
+- The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
+  replace levels use the description the chart now carries. The full
+  example keeps this folder's copy, the same with Workbot's Ingress added.
+  Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
+  2026-12-09 (Los Angeles) on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-9-2026):
+  the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
+  on Cloud SQL and Memorystore with verified TLS.
+- **Agents and scripts wait with one command and read JSON.** In the real
+  runs on Google Cloud (2026-12-04 and 2026-12-10), agents looped with
+  `sleep` waiting for a cluster, an apply, a rollout or an update, read
+  words meant for a person, and put long command sequences together by
+  hand. Some sessions may not poll at all.
+  - `differently wait` blocks until a condition holds, then exits 0. It
+    exits 1 when the condition cannot hold without a person and 2 when
+    `--timeout` passes first. The conditions are `healthy STACK`,
+    `version STACK VERSION`, `address ADDRESS` (HTTPS with a valid
+    certificate), `update STACK [--since]` and `cluster TARGET`. Each
+    reads what another command already reads, the same way: a stack's
+    release and services as `update` reads them while it watches, its
+    update record, and a cluster's `/readyz` as the console asks it. It
+    prints a line on standard error when the reading changes.
+  - With `-o json`, `wait`, `status`, `diff`, `apply`, `chart check`,
+    `doctor`, `cloud diff`, `cloud apply` and `cloud estimate` add `ok`,
+    `exit`, `reasons` (a stable `code`, `text` and `subject`) and `next`
+    (commands to run) beside their own fields. `apply`, `cloud apply` and
+    `doctor` had no JSON before. `apply` and `cloud apply` now print their
+    words on standard error and one answer on standard output. `status` and
+    `cloud estimate` stay arrays, with the fields on each element. Every
+    field they printed before is still there.
+  - `scripts/e2e/gcp-stack.sh PROJECT REGION` is a guarded runbook for a
+    trial: `cloud estimate`, `cloud diff`, `cloud apply`, `wait cluster`,
+    the stack's `diff` and `apply`, `wait healthy`, `wait address`, then
+    `status`. It asks before each billable step, and checks that the
+    setup file has exactly one target with that project and region.
+    `aws-stack.sh` and `azure-stack.sh` do the same. For teardown, it
+    points to `differently remove` and then `cloud destroy`, each a
+    reviewed step.
+  - `cloud apply` without `--yes` exited 0 after printing its plan, so a
+    script took the plan for a change. It now exits 3 when there was
+    something to apply. So do `apply` and `update`, when a change needs
+    downtime that nobody accepted, and `cloud ingress` and
+    `setup install prepare` without `--yes`. Exit 0 always means it was
+    done.
+  - `status -o json` gives each newer version that waits for a person as
+    a reason with `update`'s code and its commands in `next`, and
+    `doctor -o json` lists the setup file's sign-ins in `signIns`, each
+    one that fails a `sign-in-failed` reason with its fix in `next`.
+    `apply -o json` gives what its "Next for stack" lines say, by stack,
+    in `open`, as `status -o json` does.
+  - `differently version` prints what `--version` does, with the commit;
+    `-o json` gives `{version, commit, go, os, arch}`. Agents try the
+    command first.
+  - The [agents guide](docs/guides/agents.md) and the agent skill teach
+    `wait` and JSON instead of loops, and `diff --stack` and
+    `apply --stack` for one stack: without it every run pulls every
+    stack's chart and plans every stack's needs with `tofu`.
+
+### Fixed
+
+- **An update no longer restarts services Helm just replaced.** After a
+  Secret change, apply and update restarted every workload so it read the
+  new Secret, even one the upgrade had just rolled: a second outage of a
+  few seconds on an update that changed the version. A workload whose pod
+  template the upgrade changed is no longer restarted
+  ([deploy](docs/stacks/deploy.md)).
+- **A key the chart no longer reads leaves the stack's Secret.** After
+  OpenWork 0.18.79 moved its mail settings to `EMAIL_URL`, `SMTP_HOST`,
+  `SMTP_PASS`, `SMTP_PORT`, `SMTP_SECURE` and `SMTP_USER` stayed in the
+  Secret. On a cluster each Secret now records the keys Differently wrote
+  there (`differently.dev/written-keys`); `diff` lists a written key the
+  description no longer reads as removed, and `apply` takes it out once
+  the new version has rolled out, or, in `differently update`, once it
+  stayed healthy, since a rollback runs the old version. It goes from
+  `kubectl apply`'s copy of the Secret in
+  `kubectl.kubernetes.io/last-applied-configuration` too. A key Differently
+  generated is kept and named once, and a key in neither record is left. A
+  Secret from before the record keeps every key, and the first apply says
+  which ones the description does not read and how to take them out.
+
+- **On Amazon ECS, Cloud Run and Azure Container Apps a key the chart no
+  longer reads goes too, after the rollout.** Each keeps the record of
+  written keys where it keeps the record of generated ones: the stack's
+  Secrets Manager secret on ECS, the release record on Cloud Run and
+  Container Apps. `apply` takes a stale key away once every service runs
+  on its new revision, and `differently update` once the new version
+  stayed healthy. ECS writes a new version of the stack's secret without
+  the key, Container Apps deletes the key's Key Vault secret (the vault
+  keeps it 7 days, and a later version that writes the key again recovers
+  it first), and Cloud Run destroys the key's Secret Manager secret, for
+  good (an apply that targets only that key's secret). Before taking a key
+  away, Differently reads the record again and takes only a key it still
+  names as written and not generated, and only while the services run
+  what that apply rolled out: after another apply or a rollback it leaves
+  the key and the next `apply` decides. A key in no record stays, and so
+  does every key of a Secret the description no longer has. On Cloud Run
+  this also ends a worse loss: the configuration destroyed a key's secret,
+  every version with it, as soon as no container read the key, in the
+  first step of the rollout, before the services had moved, for a
+  generated key as well, and for every key of a Secret the description
+  dropped. A key's secret now stays until Differently takes it away, and a
+  generated key's stays for good. On ECS a change to the records alone no
+  longer restarts the services, and a Secret the description drops keeps
+  its keys in the stack's secret. On Container Apps writing a key again
+  waits briefly when Key Vault is still recovering its deleted secret.
+
+- **A stack applies into a namespace someone else made, with a role that
+  covers only that namespace.** Someone given the `edit` or `admin` role in
+  one namespace could not apply a stack there: `apply` patched the
+  Namespace, which belongs to no namespace, and listed the cluster's
+  storage classes, and both were refused. `apply` now creates the namespace
+  only when it is missing and leaves one that is there as it is. When it
+  may not list storage classes, it says so, goes on, and names the
+  `kubectl get pvc` that shows a disk waiting for a class. When the cluster
+  refuses a request, `apply` and the install wizard now print what it
+  refused (the user, the verb and the object), where the updater's install
+  used to say only "exit status 1" because its input holds a Secret. That
+  refusal also says why the in-cluster updater needs a cluster admin once
+  (its ClusterRole, and a Role that grants everything in the namespace) and
+  that `updates.runner: external` is the way without one. The updater's
+  ClusterRole no longer patches its namespace; it only reads it. Once the
+  updater is there, `apply` gives its Role and ClusterRole again only when
+  they change or `diff` finds one missing or changed in the cluster, so a
+  person with `edit` can change the stack; when they are given again,
+  `diff` asks the cluster with a server-side dry run and stops the
+  stack before Helm runs if it is refused. When a step fails after the
+  stack was deployed, `apply` says what was already done instead of "the
+  rest is unchanged".
+- **`diff` sees when the in-cluster updater lost its rights.** A deleted or
+  edited Role, ClusterRole or binding of the updater, or its
+  ServiceAccount, left `diff` saying the stack matched while every run of
+  the updater failed in its Job's log. `diff` now reads those objects and
+  names each one that is missing or whose rules, role or subjects differ,
+  and `apply` puts back what it gives. A binding given another role is
+  deleted and made again, since Kubernetes refuses to change a binding's
+  role in place. What the kubectl context may not read is left uncompared.
+- **`diff` after a rollback asks for no second apply.** `helm
+  rollback`, which an update that does not stay healthy runs, describes the
+  revision it makes as "Rollback to N" and records no chart source. `diff`
+  read the source from that description and showed "chart source:
+  (previous source unrecorded) → …" with one change to apply, even when
+  nothing differed. It now follows the rollback to the revision it went
+  back to and takes that revision's source.
+- **The local console shows what runs from a setup file no project owns.**
+  Under **Setup files on this machine**, each file now lists its
+  applications, and each one has a status dot with the words a project's
+  status uses, the chart version that runs and its ready replicas, read
+  again every ten seconds (every two while a deployment is in progress).
+  **Installation** shows the same line on each application. The console
+  reads each stack at once with a bound, through the same read a project's
+  plan gets, changes nothing and writes nothing beside the file, and says
+  why when it cannot read one (no `kubectl` or `helm`, no kubectl context,
+  a sign-in to renew, a cluster that did not answer). A project still never
+  claims a hand-written file. **Summary** no longer says "Create your first
+  project" while such a file deploys applications: they come first, and
+  **New project** follows them.
+- **Cloud resources says why a Google Cloud project could not be scanned,
+  and removes the blocker.** Every project used to read "Could not read
+  Cloud Asset Inventory" and show nothing, even a GKE cluster Differently
+  had just created. The scan now tells a turned-off Cloud Asset Inventory
+  from an account that cannot search the project and from anything else,
+  which it quotes. Where the API is off, the local console offers "Turn on
+  Cloud Asset Inventory in PROJECT", asks first, runs `gcloud services
+  enable cloudasset.googleapis.com` only for a Google Cloud project the
+  latest scan found it off in and as that scan's account, with the command
+  built by the server, then scans again. Until it can be read, the scan
+  reads GKE clusters, Cloud SQL instances and VPC networks directly, keeps
+  those with Differently's labels or names, and marks the project's
+  coverage partial. `differently cloud inventory` prints the same command.
+- **A missing, expired or too narrow sign-in is named, with the commands
+  that fix it.** `diff`, `apply`, `update`, `status` and the local console
+  used to stop on a tool's raw error. Now:
+  - Before a stack is read, its target's cloud CLI is asked for a token,
+    with the target's account, tenant or profile. An expired `gcloud`, `az`
+    or `aws` sign-in stops that stack before any chart pull, Helm call or
+    OpenTofu plan, and the stack says `gcloud auth login` (or
+    `gcloud auth login <identity>`, `az login --tenant …`,
+    `aws sso login --profile …`).
+  - A registry's 401 or 403 to a chart pull, a version range's tag list or
+    an image says which case it is:
+    - no `registry` is given and the chart is private;
+    - the given sign-in was not accepted;
+    - the given sign-in may not read the package.
+  - On `ghcr.io` the message adds the `gh auth refresh -h github.com -s
+    read:packages` command and the commands that fill the setup file's
+    `registry:` references. It names the references, never the token.
+  - `diff -o json` and `status -o json` carry a `signIn` object with the
+    commands, for agents.
+  - The console shows the problem and the commands apart, in a stack's
+    review and on its chart, beside a cluster's Sign in button, and on an
+    application of a setup file no project owns.
+  - `differently doctor` checks each target's sign-in and each registry
+    reference of the setup file.
+  - A Kubernetes refusal says who may not do what in which namespace and
+    what a cluster admin runs: the built-in `edit` role only for `apply`
+    and `update`, and only in the stack's own namespace; read access to
+    Helm's Secrets for `diff`, `status` and `update --check` (the built-in
+    `view` role reads none); in any other namespace only the refused verb
+    on the refused object, or nothing; a cluster admin's step for objects
+    that belong to no namespace; and for the updater in the cluster, that
+    `diff` names its missing Role or binding and `apply --stack` puts it
+    back. It says when the stack's namespace does not
+    exist, or that the context cannot tell, and then starts with the
+    command that makes it. `differently cloud ingress` no longer cuts the
+    refusal to 100 characters.
+  - GKE's own hint, the Cloud IAM permissions that would also allow a
+    refused Kubernetes request, is kept in that message.
+  - A state bucket the sign-in may not use names the refused account and
+    the permission the cloud quoted, and gives the roles on that one
+    bucket and the command the project's owner runs. The old advice to
+    remove the bucket is gone: it holds the target's state.
+  - The updater in a GKE cluster whose Workload Identity binding is gone
+    records that it could not take its Google service account, and that
+    `diff` and `apply` put the binding back, instead of "gcloud crashed
+    (MetadataServerException)". `diff` names that binding, and every
+    other IAM binding a plan makes, by its role and member.
+  - `differently cloud inventory` with an account that sees no Google
+    Cloud project says that listing one needs `roles/browser` and
+    searching it `roles/cloudasset.viewer`, instead of "No accessible
+    scopes returned."
+  - `diff` renders the chart with the stack's values and refuses a stack
+    whose ClusterRole, CustomResourceDefinition or other cluster-wide
+    object the context may not create (`kubectl auth can-i`), before
+    `apply` writes the stack's Secrets and then stops at `helm upgrade`.
+  - A cloud CLI that could not reach the cloud (DNS, a proxy, "Max retries
+    exceeded") stops the stack with the CLI's whole first line and no
+    login, instead of being taken for an expired sign-in.
+  - A `ghcr.io` password that is a GitHub OAuth token (`gho_…`, what
+    `gh auth token` prints) gets a line in `diff` when it is about to be
+    written. The line says the pull Secret (or the container service's
+    registry secret) would hold a token that reaches whatever that gh
+    sign-in can. It links to a token with only `read:packages` and gives
+    `read -rs NAME && export NAME` to pass one without echoing it. Only the
+    prefix is looked at.
+
+  Found on Google Cloud, where the private OpenWork chart answered only
+  `403: denied`.
+- **A stale registry sign-in on the machine no longer breaks a chart
+  pull.** Helm read the sign-ins saved in its own registry file and, from
+  Helm 4, in Docker's. A refused `ghcr.io` sign-in saved there was sent
+  even for a public chart, and the pull failed until
+  `HELM_REGISTRY_CONFIG` was emptied by hand. Every chart pull now reads a
+  registry file made for it, holding only the stack's own sign-in, or
+  none. `DOCKER_CONFIG` points at the same folder, and the folder is
+  removed after the pull. This was checked against Helm 4.2.3 and a local
+  registry that logs the sign-in it is sent.
+- **The website names a new release as soon as it is published.** The site
+  run that merging a release prep pull request starts finished before the
+  release existed, so the website kept the previous release's pages and
+  install guide until someone ran the site workflow by hand, as after rc.8
+  and rc.9. The release workflow now publishes the site once the archives
+  and images are out.
+- **A first Cloud SQL for MySQL on Google Cloud is created.** The recipe
+  read the instance's DNS name, which its private zone and verified TLS
+  need, through a data source named by the instance. The first plan read
+  an instance that was not there yet and stopped with
+  `ow-…-database not found`, so `diff` and `apply` of any stack with a
+  managed MySQL on Google Cloud failed until the instance was made some
+  other way. The name now comes from the instance the module returns: the
+  first plan leaves it unknown until the instance exists, and a later
+  change to the instance does not replace the zone. Found by OpenWork
+  0.18.79 on GKE on 2026-12-09.
+
+## [0.1.0-rc.9] — release candidate
+
+### Added
+
+- **An agent knows how to adopt Differently.** The
+  [agents guide](docs/guides/agents.md) (`/agents.txt`) starts with which
+  option fits a person, what costs money and needs their yes, and what
+  each option needs from them as credential references. It has tasks with
+  checks for deploying a stack on a cluster or with no cluster, automatic
+  updates, a DNS entry for the stack's domain, and the GitHub Actions
+  workflow of `differently setup ci github`: when to use it, the trust and
+  repository secrets it needs, and what runs on a pull request and on a
+  merge. The same guidance is an
+  [Agent Skill](https://agentskills.io/specification),
+  [`skills/differently/SKILL.md`](skills/differently/SKILL.md), served at
+  `/skills/differently/SKILL.md` for people to add to Claude Code or any
+  agent that reads skills. The site build fails when one of these pages
+  names a `differently` command or flag the CLI's help does not list, or
+  when the skill breaks the specification.
+
+### Fixed
+
+- **`differently cloud estimate` no longer prices a cluster a target never
+  gets.** A target whose stacks all run on its cloud's container service
+  was priced as two nodes and a control plane (about USD 353 a month on
+  AWS, 660 on Google Cloud), though `cloud apply` creates no cluster there.
+  Each target is now priced as `cloud apply` places it and says which rule
+  decides: a cluster's nodes, or the NAT gateway of the network Differently
+  creates on AWS. A stack on a container service adds its services, sized
+  from its chart as Helm renders it, and the load balancer its public
+  address creates, with the same rates and code as a project's Costs tab
+  in the console. A chart that cannot be rendered leaves its services named
+  as unpriced and the total a subtotal. `-o json` gives each target's
+  parts.
+- **The CLI reference lists every command.** It listed only
+  `differently` itself, since the top-level help groups its commands under
+  titles of their own; it now has all 182 pages of help.
+
+## [0.1.0-rc.8] — release candidate
+
+What ran: tests against fakes of each DNS provider's API (Cloudflare,
+Vercel, Route 53, Cloud DNS, Azure DNS) and of each platform, and Route 53
+through the real AWS CLI against a local endpoint; the chart check against
+OpenWork's chart with the real Helm. No record has been
+written to a public zone, and no certificate issued through these records.
+
+### Added
+
+- **A DNS entry can name a stack.** `stack: NAME` in a `dns` entry writes
+  every record the stack's public addresses need in that zone, read from
+  where the stack runs: on a cluster the address each Ingress of the
+  release got, on ECS on Fargate ACM's validation records and the load
+  balancer, on Cloud Run the load balancer's address, and on Container
+  Apps the `asuid` TXT record with Azure's verification ID and the CNAME to
+  the app or the A record to the environment. `host` picks one of the
+  stack's addresses, and a host outside the zone is listed with the
+  reason. `differently cloud dns diff` shows each record with why it is
+  needed and what happens next; one review covers them all, and `apply`
+  still reads the provider again, writes only with that review, never
+  deletes a record and leaves proxied and provider-managed records alone
+  ([point a zone at a stack](docs/guides/dns.md#point-a-zone-at-a-stack)).
+- **TXT records and the zone's apex.** An entry writes TXT records, quoted
+  as each provider stores them. At a zone's apex a host name becomes a
+  flattened CNAME on Cloudflare, an ALIAS record on Vercel, and an alias A
+  record to the load balancer on Route 53 (`aliasZone` for an address
+  entry); Cloud DNS and Azure DNS have no alias to a host name, and the
+  entry says so.
+- **A part's own Ingress.** A part names the chart values of an Ingress it
+  renders beside the application's under `parts.<name>.ingress`. Either
+  block may name `tlsSecret`, the value that takes only the certificate
+  Secret's name, for a chart that writes the `tls` entry itself.
+  Differently sets each Ingress the same way, with a certificate Secret of
+  its own (`<stack>-<part>-tls`), and refuses those values under the
+  stack's `values`. `differently chart check` matches each rendered Ingress
+  to its block and fails a part that is on and renders none
+  ([a part's own Ingress](docs/stacks/chart-contract.md#a-parts-own-ingress)).
+  OpenWork's description turns on Workbot's Ingress this way, checked
+  against its chart at `3b12c56`. Its model gateway still has no Ingress in
+  the chart.
+- **Records left behind by a stack that moved or was taken down.** A DNS
+  entry that names a stack keeps pointing at the address the stack had, and
+  a released IP address, load balancer or app name can be given to someone
+  else. Differently still deletes no record, and now says so where it
+  matters. When a stack moves between platforms, `differently diff` and
+  `apply` name each DNS entry that names it, with how its records are
+  repointed. When a stack's platform holds nothing of it any more (no
+  Ingress of its release, no certificate on ECS, no recorded host on Cloud
+  Run or Container Apps), `cloud dns diff` says the entry's records may
+  still point at the old address and which of the provider's tools remove
+  them. The same applies when the stack is taken out of the setup file
+  while an entry still names it
+  ([when a stack moves or is taken down](docs/guides/dns.md#when-a-stack-moves-or-is-taken-down)).
+- **Whether a DNS entry's records still match.** `differently status` lists
+  each DNS entry that names a stack under that stack. It reads the entry as
+  `cloud dns diff` does, and says whether every record matches, differs,
+  waits for an address, or could not be read. It exits 1 when records
+  differ. A provider it cannot read, with no token or sign-in, is unknown,
+  and never a failure of the stack. The local console's component details
+  show each entry's records the same way, with the `cloud dns diff` and
+  `apply` commands to run, and write nothing. The diff job that
+  `differently setup ci github` writes runs `cloud dns diff` for each entry
+  whose zone its identity already reads: Route 53 with the target's
+  profile, Cloud DNS in the target's project, Azure DNS in its resource
+  group. It posts the result under the stack's diff. Cloudflare and Vercel
+  need a token any pull request could read, so they are left out, and the
+  command says what each left-out entry would need
+  ([see whether the records still match](docs/guides/dns.md#see-whether-the-records-still-match)).
+  Tested against a fake Route 53 and cluster. Not run against a real zone
+  or on GitHub.
+### Changed
+
+- **On ECS on Fargate one DNS review covers a stack's records.**
+  `differently apply` makes the stack's own Application Load Balancer with
+  no listener right after the base, before it waits for ACM, in a
+  configuration of its own (`stacks/NAME/ecs-load-balancer.tfstate`). It
+  prints the load balancer's address with the validation records, and a
+  DNS entry that names the stack writes both in one review while `apply`
+  waits. The HTTPS listener stays in the services' configuration and is
+  added once each certificate is issued, so nothing answers before then.
+  The load balancer is billed from when it is made. A stack with no host
+  left, or whose rules move to a listener the target names, loses its own
+  load balancer after the listeners come off it, and so does a removed
+  stack. A listener the target names is unchanged: there is no load
+  balancer of the stack's own
+  ([on Amazon ECS](docs/stacks/deploy.md#on-amazon-ecs)).
+- **A need may not be called `tls` or `pull`.** Its container's Secret,
+  `<stack>-<need>`, would take the name of a Secret Differently writes.
+- **`replace` is a list** of the values existing records have now, one per
+  record the entry may change. A value no record has is refused. When
+  records have other values, `cloud dns diff` names every one with its
+  current value and prints the `replace:` line that reviews them all,
+  ready to paste. A record of another type in the way, such as a CNAME
+  where the stack's new platform needs an A record, is named with its
+  value, for the provider's own tools to remove.
+- **Cloud Run and Container Apps record their hosts.** The record `apply`
+  keeps beside the state now holds each host, and on Cloud Run the load
+  balancer's address, which a DNS entry reads. A stack rc.7 applied has
+  them once an apply changes it.
+
+## [0.1.0-rc.7] — release candidate
+
+What ran, for everything below that touches a cloud: tests against fakes of
+each cloud's tools (`aws`, `gcloud`, `az`, OpenTofu) with the real Helm, and
+generated Terraform that passes `validate` with OpenTofu and Terraform. One
+stack has run in a real cloud account, on a cluster. It was OpenWork
+0.18.76 on Google Cloud on 2026-12-04, before the changes below
+([the run](docs/stacks/verification.md#run-on-google-cloud-december-4-2026)).
+Nothing here has run on AWS or Azure, and no stack has run with no cluster
+in a real cloud account.
+
+### Added
+
+- **An application with no Kubernetes cluster.** A stack runs on its
+  target's cluster or, when the target has none, on the cloud's own
+  container service: Amazon ECS on AWS Fargate, Google Cloud Run or Azure
+  Container Apps. The chart stays the one description of the application.
+  Differently renders it with Helm and turns what it renders into the
+  service's own resources
+  ([deploy with no cluster](docs/stacks/without-a-cluster.md),
+  [where a stack runs](docs/stacks/platforms.md)).
+  - **Choosing.** `runsOn` in a stack names the platform: `cluster`, `ecs`,
+    `cloud-run` or `container-apps`. Left out, the rules choose, and
+    `differently diff` prints `runs on:` with the rule that chose.
+    `differently chart check` says for each platform whether the chart can
+    run there and names each object that keeps it off, and
+    `differently discover` says whether each signed-in account can use its
+    container service.
+    A stack's `egress` keeps it on a cluster, and a version range does
+    not. A stack is judged with its own profile and parts, so a part only
+    some platforms can run keeps from the others the stacks that turn it
+    on, and no other stack. OpenWork's runner part, and Workbot and its
+    computers, which need it, run on a cluster or on ECS and are refused on
+    Cloud Run and Container Apps.
+  - **What the chart becomes.** A Deployment is an ECS service, a Cloud Run
+    service or a container app, running the image by its digest. The
+    migration runs once before the services change, and a failed one leaves
+    the old version serving. A CronJob is a schedule of the cloud's own,
+    with its `timeZone` and `suspend`. A HorizontalPodAutoscaler on CPU is
+    the service's own scaling. A volume one pod writes is EFS, Filestore or
+    an Azure file share, backed up daily and kept `storage.backupDays`
+    days, 7 when left out, and `diff` shows a change of the days. The
+    chart's Services keep their names inside the stack.
+  - **Addresses.** Every Ingress host gets a public address and a
+    certificate the cloud manages. On ECS that is an Application Load
+    Balancer of the stack's own with ACM, or rules on a listener the target
+    names. On Google Cloud it is one external Application Load Balancer. On
+    Container Apps it is a custom domain, with a route configuration when a
+    host's paths go to several apps. `apply` prints the DNS records to make
+    and makes none.
+  - **Secrets.** A stack's Secret values go to Secrets Manager, Secret
+    Manager or a key vault of the stack's own, written from a file only the
+    user may read and never into Terraform's state, a command line or a
+    log. A Secret the chart mounts as files, such as a need's certificate
+    authority, is mounted by each service's own means. The stack's
+    `registry` sign-in is kept in the same store, and `diff` says when it
+    is first written and when it changed, naming the registry alone. On
+    ECS it goes only to the containers whose image is on that registry.
+  - **One reading on all three.** Limits alone size a container, a path
+    with `pathType: Exact` is not a prefix, an emptyDir is shared by the
+    pod's containers, and a note of the translation is printed with a
+    change and is never one. A path other than `/` whose `pathType` is
+    neither `Prefix` nor `Exact` is refused. A container's `workingDir`
+    and an envFrom `prefix` are carried. Container Apps has no setting for
+    a working directory and refuses one. A CronJob's
+    `concurrencyPolicy: Forbid` or `Replace` is noted, not kept, because
+    every container service starts a scheduled run while the last one runs.
+    What a chart asks that a container service cannot keep is kept in
+    another form or refused by name, never ignored
+    ([the list](docs/stacks/platforms.md#what-each-container-service-does-not-take)).
+    A volume mount's `subPath` is kept on Container Apps and refused on ECS
+    and Cloud Run. A native sidecar, a second migration Job and a stack's
+    `ingress` off a cluster are refused. A Deployment with `strategy:
+    Recreate` is kept on ECS and shown as `downtime: rollout` on every
+    change, so a person accepts each one. On Cloud Run and Container Apps
+    it is refused when it mounts a PersistentVolumeClaim, and otherwise a
+    note says old and new overlap.
+  - **Removing.** No command removes a stack, and taking one out of the
+    file removes nothing. Each platform's removal, which no command calls
+    yet, keeps what holds the stack's data: its secrets, its volumes and
+    shares with their backups, its buckets and its logs. On a cluster the
+    chart's volumes are set to be retained before the release is
+    uninstalled.
+- **A target without a cluster.** A target gets a cluster only when
+  something needs one: OpenSandbox, a stack that runs on the cluster, or a
+  cluster it already has. Otherwise `differently cloud apply` gives it its
+  state bucket and a network, its own or one the file names, and no cluster.
+  `cloud diff` says which a target gets and why. For a target that gets a
+  cluster, it says what to take out of the file to stay off one
+  (`offCluster` in `-o json`). Apply never removes a cluster. On Azure a
+  target's own network has the Container Apps subnet with a cluster or
+  without, so a stack with `runsOn: container-apps` can run beside a
+  cluster. A cluster made earlier gains the subnet at its next
+  `differently cloud apply`, and `cloud diff` says so. A target may name
+  pieces it already has under `existing` (an ECS cluster, an HTTPS listener
+  and its rule priorities, a Container Apps environment), which diff reads
+  back before anything is created and Differently never changes
+  ([guide](docs/guides/infrastructure-file.md#a-target-without-a-cluster)).
+- **Databases, caches and buckets with no cluster.** A stack's managed
+  needs join the network `cloud apply` recorded for the target, with a
+  cluster or without one. On ECS the needs let in the stack's own security
+  group alone. On Azure a MySQL server goes in the subnet the target
+  delegates to it (`network.mysqlSubnet`). A trial (`profile: evaluation`)
+  on a container service takes each managed need at its smallest size, and
+  `provider: container` is refused there with the reason
+  ([the network](docs/stacks/platforms.md#the-network)).
+- **The stack identity.** Each stack has one identity on its target's
+  cloud, which each managed need grants on its own resource. It is an IAM
+  role, a Google service account or a user-assigned managed identity. A
+  container service attaches it to everything the stack runs, and `diff`
+  names the right whoever deploys needs on it. On a cluster it is federated
+  to the service account the chart names (`serviceAccount.value` in
+  `stack.yaml`) through EKS Pod Identity or Workload Identity Federation
+  for GKE, so the application may use the cloud's SDK instead of a key
+  ([the stack identity](docs/stacks/platforms.md#the-stack-identity)).
+- **A health job and `differently status`.** `apply` puts one scheduled job
+  on each target whose stacks run on a container service. Every 15 minutes
+  it reads each stack's health and writes it to the target's state bucket.
+  It reports to nothing outside the account, and its identity may read the
+  platform and write only those records. For a stack with a version range
+  it also fetches the stack's signed feed, checks it as `differently
+  update` does, and says when an update is ready: **Update ready: 1.5.0
+  (1.4.2 runs)**, in `differently status` and the console's Health tab. It
+  has no deploy rights and takes nothing, and a feed it cannot fetch or
+  trust is the reason given, never "up to date". Its rights are declared,
+  shown by `diff` under `health job/<target>` and approved by a person's
+  `apply`. A release that needs more stops and says so, and reading a
+  stack's update record is one of them. `differently status` prints
+  each stack's health from those records, or from the cluster, exits with
+  an error when one is not healthy, and says when the job has stopped
+  writing. Not built: removing the job, and making it from a bootstrap's
+  runner ([the health job](docs/stacks/platforms.md#the-health-job)).
+- **Updates of a stack on a container service.** A stack on ECS, Cloud Run
+  or Container Apps with a version range is updated by `differently
+  update`, or by `differently update --due` on a schedule of yours with
+  `updates.runner: external`, through the same steps as on a cluster: the
+  signed feed and the chart's digest in it, the range and the window, a
+  person's word for downtime, then the platform's own rollout, health watch
+  and rollback. Going back is safe, on every platform, when the chart has
+  no migration or says its migration can be undone. The update record is
+  kept beside the stack's state in the target's bucket
+  (`stacks/<stack>/updates.json`). Differently runs no updater in the
+  account. `updates.auto` with the default `runner: cluster` is refused on
+  a container service, with `runner: external` and `runsOn: cluster` named
+  as the two ways on, and is never given a cluster. The target's health
+  job says when an update is ready. Not built: the updater as the
+  container service's own scheduled job
+  ([updates](docs/stacks/platforms.md#updates)).
+- **Images by digest.** `differently diff`, `apply` and `update` resolve
+  every image a stack's chart runs to a digest through the registry's API,
+  with the stack's own `registry` sign-in sent to that registry alone, for
+  the architecture the platform runs. A missing image, an unreachable
+  registry or a tag that moved between `diff` and `apply` stops the stack
+  and names the image. ECS, Cloud Run and Container Apps deploy the
+  digest. On a cluster `diff` shows it and Helm still deploys the tag
+  ([guide](docs/stacks/deploy.md#images-by-digest)).
+- **Downtime is shown before apply.** `diff` says on a `downtime:` line,
+  and in `-o json`, when a change stops the application for a while: a
+  migration the chart marks `rolling: false`, a move between platforms, or
+  a rollout that cannot keep the old version serving. `apply` asks at a
+  terminal and otherwise refuses without `--accept-downtime`. The local
+  console shows it and refuses, and the updater never takes it. A stack whose
+  platform cannot say what runs is refused, not assumed new
+  ([guide](docs/stacks/deploy.md#downtime)).
+- **`differently render` and `apply --from`.** `differently render STACK
+  --out DIR` writes what `apply` would do for one stack, on whichever
+  platform it runs on: each OpenTofu configuration with its variables,
+  Helm's values and manifests on a cluster, and `steps.yaml`, the steps in
+  order. No file holds a secret value, and the same stack renders the same
+  bytes. `differently apply --from DIR` applies the folder, edited or not,
+  in apply's order and with its checks, and refuses a folder the stack no
+  longer renders to. A render touches nothing outside its folder
+  ([render](docs/stacks/render.md)).
+- **Stacks deploy from GitHub Actions.** `differently setup ci github`
+  marks each stack with `ci:` (one repository, and the branch whose merges
+  are applied) and writes `.github/workflows/differently-stacks.yml`. A
+  pull request runs `differently diff` and posts it as a comment, or the
+  start and the end of a diff too long for one. A merge runs
+  `differently apply`. A change that needs downtime waits for a person to
+  run the workflow with **accept downtime**
+  ([guide](docs/stacks/ci.md)).
+  - **Signing in.** Each job signs in with GitHub's OIDC token, and no
+    cloud key is stored. Diff signs in as an identity that trusts the
+    repository's pull requests, and apply as one that trusts only the
+    branch, never a wildcard. That is an IAM role on AWS, a workload
+    identity pool and service account on Google Cloud, and a managed
+    identity with a federated credential on Azure. The command prints the
+    trust, or creates it with `--create`, and prints the rights to give. It
+    grants none.
+  - **The diff identity reads no secret value and writes nothing.**
+    `differently diff --no-state-lock` plans without the state's lock, so
+    it only reads the state bucket. A target whose stacks may run on its
+    cluster gets no diff job yet, because Helm's releases are Secrets. Its
+    merges are applied.
+    On a container service, where the diff identity may not read a
+    stack's secrets or its registry sign-in, `diff` compares everything
+    else and ends with **secrets of NAMES were not compared: this identity
+    may not read them; apply compares them** (`secretsNotCompared` in
+    `-o json`), and `setup ci github` says so when it writes the workflow.
+    `apply` as such an identity changes nothing and says so. The diff job
+    is given the references of a stack's registry sign-in on every cloud,
+    because `diff` compares it with what the platform keeps.
+  - **CI or the updater, not both.** The file refuses a stack with both
+    `ci` and `updates.auto`, `setup ci github` refuses a stack the updater
+    keeps unless given `--move`, and `diff` says which deploys each stack
+    on a `deploys:` line. A scheduled `differently update --due` is the
+    updater wherever it runs, a GitHub workflow included.
+  - **In a GitHub Actions run** a stack is named or changed only when its
+    `ci` names that repository, and applied only from its branch. The
+    refusal gives the `ci` block to add.
+  - `differently diff --stack` and `apply --stack` plan or change only the
+    named stacks, and `differently cloud connect` connects kubectl to a
+    target's cluster.
+  - It is checked with golden workflows that actionlint lints and with
+    fake cloud CLIs. It has not run in a real GitHub repository or a real
+    cloud account.
+- **Managed buckets on Google Cloud and Azure.** An `objectStorage` need is
+  handed to the application as S3 fields on every cloud.
+  - On Google Cloud it is a private Cloud Storage bucket granted to the
+    stack identity, reached over S3 with an HMAC key that a person's
+    `apply` makes and keeps in the stack's Secret only.
+  - On Azure it is a storage account that takes no key and has no public
+    address, with one container. Differently runs Versity Gateway beside
+    the stack, signed in as the stack identity, to serve it over S3. The
+    gateway is a Deployment on a cluster and one more app on Container
+    Apps.
+  - A chart's need may list the protocols it speaks, `api: [s3,
+    azure-blob]`. One that lists `azure-blob` is given the storage account
+    itself, with no gateway and no key, on Container Apps and on AKS when
+    every pod runs as the service account the description names with
+    Microsoft Entra Workload ID's label.
+  - The Azure gateway ran against Azurite, the Azure Storage emulator
+    (`make bucket-gateway-check`). No bucket has been created in a real
+    account ([a bucket](docs/stacks/deploy.md#a-bucket)).
+- **Deletion protection for managed caches**, as the databases have. It is
+  Memorystore's own flag and a `CanNotDelete` lock on Azure Managed Redis,
+  on in the `small` and `production` profiles. `diff` says on each need's
+  line whether it is protected and by what, and when a change lifts it.
+  ElastiCache offers nothing, and `diff` says so.
+- **A cluster in a network you already have.** A target's `network` names
+  an AWS VPC and its subnets, a Google Cloud network and subnetwork (in a
+  Shared VPC host project if need be) or an Azure virtual network and its
+  subnets. `cloud apply` then creates the cluster there and no network.
+  Before creating anything, diff and apply check the network through the
+  cloud's CLI, reading only, and refuse it with the command its owner runs
+  when the cloud's own requirement is missing. Differently never changes
+  the network
+  ([guide](docs/guides/infrastructure-file.md#an-existing-network)).
+- **Install an Azure target from a browser.** `differently cloud bootstrap`
+  prints a Deploy to Azure link and one line of setup for a target.
+  Whoever approves it in the portal creates the target's state account, a
+  runner that checks the Differently release by its SHA-256 and runs
+  `differently cloud apply` inside the subscription, and the runner's
+  identity. Its rights are in the target's resource group and on the state
+  account. In the subscription it may only register the resource providers
+  a target needs, Container Apps' (`Microsoft.App`) among them, with a
+  cluster or without. The machine needs no cloud CLI, OpenTofu, kubectl or
+  Helm.
+  - A target without a cluster has its own template. The runner is a
+    Container Apps job that applies the target and then its stacks, as an
+    identity that may assign one role, Key Vault Secrets User, to service
+    principals other than itself. It carries a stack whose entry holds
+    all it needs, a version range or `updates.runner: external` included.
+  - Each release declares the runner's and the updater's rights as data
+    (`deploy/bootstrap/rights.json`). A release that needs more than was
+    approved stops before changing anything and gives the new approval
+    link. Neither ever grants itself a right.
+  - It has not been deployed in a real subscription, and no ARM validator
+    ran. AWS and Google Cloud are designed, not built
+    ([guide](docs/guides/infrastructure-file.md#install-a-target-from-a-browser),
+    [design](docs/architecture/install-from-a-browser.md)).
+- **The updater in the cluster and managed needs.** A stack whose database,
+  cache or bucket the cloud runs can be updated by the in-cluster updater.
+  `apply` gives its service account an identity on the target's cloud,
+  allowed only to read that stack's needs' state, snapshot its databases
+  and read their passwords, and `diff` shows it on `updater:` lines. The
+  updater runs no Terraform and makes no bucket key, so a version whose
+  needs would change waits for a person. A Memorystore cache is still refused
+  ([guide](docs/stacks/updates.md#a-stack-with-managed-needs)).
+- **The local console follows the stack to where it runs.**
+  - A stack opens on the choices Differently made for it, each with one
+    reason (where it runs, its services, its network, its identity), then
+    what it needs from you. Customize writes each change to the stack's
+    entry in `differently.yaml`, how long a container service keeps the
+    daily backups of a stack's files included.
+  - Where a stack can run is judged by the stack's own profile and parts,
+    as `diff` judges it. A part a container service cannot run keeps off
+    it only the stacks that turn the part on, and the card names the part
+    and the one change. A tick that would take a running stack's container
+    service away is refused before it is written.
+  - A stack its repository deploys (`ci`) says so on its card and before
+    Apply, and **Keep it up to date** is off for it. On a container
+    service that switch also writes `updates.runner: external`.
+  - The review leads with what it deploys, where, what it creates or
+    changes and what it costs, then Apply. The values, the images with
+    their digests and what `differently diff` prints wait behind details.
+    A saved plan on a container service is offered **Review
+    infrastructure** first, until that review finds nothing to change.
+  - The project page describes a stack in its platform's own words and
+    reads a deployed one on ECS, Cloud Run and Container Apps: its status,
+    deployments, timeline and health, with what the page does not read
+    named. Its Health tab says the target's health job in the sentences
+    `differently status` prints.
+  - Costs price a stack on each container service. On ECS they count
+    Fargate tasks, the load balancer and the NAT gateway. On Cloud Run they
+    count its instances all month and its load balancer. On Container Apps
+    they give a range, from every replica idle to every replica active all
+    month. Free tiers are named and not subtracted.
+  - Practice mode (`differently console --practice`) has a notes example
+    to start a project from, and deploys it to a container service through
+    the same review and apply as a normal run, on all three clouds.
+  - The page says each fact once and keeps how a part is billed under
+    details ([guide](docs/stacks/deploy.md#from-the-local-console)).
+
+### Changed
+
+- **Every managed database and cache is reached with its server's
+  certificate and name checked**, never with encryption alone. A
+  PostgreSQL URL carries `sslmode=verify-full`, a MySQL URL
+  `sslaccept=strict`, and a recipe or a description's `tlsQuery` that does
+  not check the server is refused before the stack is deployed. `apply`
+  reads each service's certificate authorities from the place its
+  documentation names and writes them into a Secret key the chart mounts.
+  This has not yet run against a real account
+  ([verified connections](docs/stacks/deploy.md#a-database-on-your-cloud)).
+- **Every `diff`, `apply` and `update` now reaches each image's registry**
+  from where it runs, cluster stacks included, to resolve digests. The
+  in-cluster updater's pod needs egress to those registries, and a
+  registry that cannot be reached blocks the stack, naming the image.
+- **A managed bucket's new access key is made before the old ones go.**
+  When the stack's Secret has lost the key or the cloud no longer accepts
+  it, `apply` makes the new key, writes it into the Secret and restarts
+  the services, and only then deletes the identity's other keys. A key
+  left over by a failed step shows in `diff`, and the next `apply` deletes
+  it.
+- **The first words a person reads say both jobs.** `differently --help`
+  opens with what Differently does for applications and for sandboxes, and
+  lists its commands in four groups. The help of `diff`, `apply` and the
+  `cloud` commands says what each does for a stack and for a target without
+  a cluster. The local console's tour and home page say what Differently
+  does, and New project says what a project holds. The home page's
+  first-project card shows until a project holds something. Each state in
+  the console says why in a sentence. Three sentences the command line and
+  the console say in the same words are reworded: no reading yet from a
+  health job, a reading gone stale, and the refusal of an updater that
+  needs a cluster. The README, the quickstart, the agents guide, the FAQ
+  and the website follow the same copy rules, with no claim changed.
+- A stack's bucket and the server's workspace storage read the same rules
+  from one place: seven days of soft delete or old versions when nobody
+  chose, and unfinished uploads removed after seven days. Workspace
+  storage behaves as before.
+- The admin app's page of the stacks registered there to be probed is
+  titled **Watched stacks**, and says a stack deployed with `differently
+  apply` is read in the local console and with `differently status`.
+- The full-stack OpenWork example pins openwork-ee 0.18.76, the first
+  release whose chart has the settings its `computers` part sets. The
+  0.18.75 walkthroughs are unchanged.
+
+### Fixed
+
+- A managed service that keeps one day of backups or old versions says
+  **1 day**, not **1 days**, in `diff`, the console and the rendered
+  Terraform's comments.
+- In the console's comparison of clouds, a long amount wraps beside its
+  label instead of running into it.
+
+## [0.1.0-rc.6] — release candidate
+
+### Added
+
+- Automatic updates of an application. A stack's `version` may be a range
+  such as `^0.18.0`, and `updates.auto` moves it to the newest version the
+  chart author's signed feed allows, inside a window, through the same steps
+  as `apply`, then watches it and rolls back when the migration can be
+  undone. The updater runs in the cluster as a CronJob, from its image
+  pinned by digest, or anywhere as `differently update --due`. A version
+  that asks for something new or failed waits for a person:
+  `differently update` takes it and `--retry` tries a held one again.
+  `differently feed` keeps and signs the feed, with two keys while rotating,
+  and the local console has a switch for it ([guide](docs/stacks/updates.md)).
+
+## [0.1.0-rc.5] — release candidate
+
+### Fixed
+
+- A managed database or cache on Google Cloud plans and applies with the `gcloud` sign-in, as clusters do. `differently diff` used to stop with **Terraform has no Google Cloud sign-in** until `gcloud auth application-default login` was run as well.
+- An apply of a managed database or cache on Google Cloud turns on the APIs it uses first (Cloud SQL Admin and Secret Manager; Memorystore, Network Connectivity and Service Consumer Management), as cluster creation does. On a project where they were off, the first create failed with **accessNotConfigured**.
+- A failed `helm` or `kubectl` step during `differently apply` says why it failed, from the command's `Error:` line. It used to show the command's first line, so a failed OpenWork migration read **Release "openwork" does not exist. Installing it now.**
+- A part added to an installed stack gets its own Secret made. `diff` and `apply` used to refuse it, reading the part's new Secret as one that was gone with a never-replace key in it, so OpenWork's runner (`HEADLESS_GRANT_KEY`) could not be added to a running OpenWork. A part's Secret the release already read and that is gone is still refused.
+- A cloud sign-in started from the local console is followed to its end. The page used to say "Finish signing in in the window that opened" until **Check again** was clicked; it now moves on by itself when `gcloud auth login` or `az login` finishes, says why when the CLI fails or times out, and offers the provider's sign-in page (`accounts.google.com`, `login.microsoftonline.com`) when the CLI printed one, for when no window opened. A second click while the window waits starts no second sign-in.
+- Summary reads a signed-out Azure or AWS CLI as **Sign-in needed**, from what the CLI said, where it said **Couldn’t verify access**.
+- Practice mode simulates the AWS sign-in too, from Summary and project setup.
+- Practice mode simulates a managed database and cache too (Cloud SQL and Memorystore, Azure Database for MySQL and Azure Managed Redis, Amazon RDS and ElastiCache), where project setup used to say they were not offered. Their review, apply, connection outputs and stored passwords are simulated, with fake values, and deploying the services fills the application's Secret from them. Reading a cluster's outputs no longer depends on the folder it was rendered in.
+
+- The project page read the Helm release `openwork-ee`, the install wizard's name, while deploying an OpenWork plan from its stacks entry installs the release `openwork`. It now reads `openwork`, so a deployed plan no longer shows as not deployed.
+- The local console recognises an OpenWork plan that deploys a published release with the `stack.yaml` the chart carries, with no `description` beside the setup file. Once `diff` or `apply` has pulled the chart, the plan's outline is read from that file.
+
+### Changed
+
+- Project setup's Configuration step names each cloud's own managed service, with its logo and why it is the one chosen: **Cloud SQL for MySQL** and **Memorystore for Valkey** on Google Cloud, **Azure Database for MySQL Flexible Server** and **Azure Managed Redis** on Azure, **Amazon RDS for MySQL** and **Amazon ElastiCache for Valkey** on AWS. The managed database is marked **Recommended for production** and the in-cluster one **For trying it out**. The breadcrumb names the project, so the separate back link is gone, and the steps use the page's width.
+
+- `differently console` opens in a window of its own, with no tabs or address bar, using the app mode of an installed Chrome, Edge, Brave or Chromium. It opens a tab in the default browser when there is none or with `--window browser`, and `--no-open` still prints the link. The window is given a code that works once, never the session's token.
+- Every screen and step of the local console has a path, such as `/projects/{id}` and `/projects/{id}/add/openwork/provider`, so it can be linked, reloaded and reached with Back and Forward. The `/#…` and `.html` addresses are gone, and an unknown address is a 404 page. The session link works on any page's address; `?wizard=` is removed.
+
+- A project starts from a template in the local console: **Self-host OpenWork**, **Android sandboxes** or **Omarchy sandboxes**, beside **Run sandboxes** and **Custom environment**. A sandbox template plans a cluster with the sandbox runtime and records the Differently template by name with what one sandbox asks for. It maps no image, because none is published for either yet, and the plan and the project page say exactly that.
+- An application is configured in its project: the project page has a **Configuration** tab with what the environment is set to, the setup file that holds it and the editor for the application's settings, with **Review** and **Apply**. The separate **Applications** page and its `/stacks` address are gone; a setup file no project owns has the same editor under **Settings**, **Installation**.
+- **View setup steps** on a provider opens its steps in place, on Summary and in project setup: a green check for a step that is done, a hollow circle for one still to do and a triangle for one that was tried and refused, each with the reason and the next action. **Check access** shows the same steps with what it found. The Installation page lists recent setup files by folder name, and each settings and inventory page opens with one sentence on what it is for.
+
+- A project's page in the local console has four tabs for one environment. **Overview** says what the project is for and groups what the plan deploys by purpose; each component says whether deploying creates it, runs it on shared infrastructure or connects to one that exists, where it runs, its observed state, what it adds to the month and what is not known. **Deployments** shows the last attempt, the running release (kept in view when a later update fails), component readiness and Helm's revisions. **Costs** shows the estimate of what is deployed, of the saved plan and the difference by component, with quantity, rate and basis, the same plan on each cloud, and a named gap where a price is missing. **Activity & logs** keeps a timeline of plan changes and deployments beside the plan and reads a component's or a revision's recent Kubernetes events and logs on request.
+- A project has one environment, the place it runs, shown as one line under its name (**Planned for …**, **Deployed to Google Cloud · us-central1 · cluster …**). The environment menu and **Add to project** are gone; a new project and its environment are created together when the plan is saved, and a second plan for the same project is refused: a second region or a staging copy is its own project. Account, region and cluster can change until something exists there, then where it runs is fixed. A project that already had several plans shows the one deployed (or the first saved) and lists the rest, each with **Make it its own project**.
+- Updating a deployed project happens on its page. Changing a setting in **Configuration** lists what the update changes, settings and parts with the monthly difference, above Helm's own review; **Apply** goes to **Deployments**, which follows it to the new revision. **Overview** says whether what is saved is what runs and, when it is not, lists the changes with one action, **Review and deploy**. Each update is a revision with what it changed, in **Deployments** and **Activity & logs**; a failed one keeps the last running release in view and links to its evidence. The page checks again every ten seconds (every two during an update) and shows when it last checked.
+
+- A project's page in the local console has a **Health** tab at `/projects/{id}/health`. It gives one verdict for what runs in the cluster (healthy, under strain or failing), names the component or node that caused it and the next thing to do, and shows each component's CPU and memory in use against its requests and limits, its restarts and out-of-memory kills of the last day, pods waiting for a node, and each node's use against what it can allocate with any pressure condition. It reads the cluster with standard `kubectl` (`top pods --containers`, `top nodes`, `get pods` and `get nodes`), stores nothing and never reads a pod's environment. A cluster with no metrics source gets no usage figures and no Healthy verdict, with how to add one. It does not measure request latency or read a managed database or cache: those stay in each cloud's own monitoring.
+- `differently cloud estimate` prints the monthly cluster compute of each target at public reference rates, offline.
+
+### Added
+
+- A description says how its application is told to use TLS: a Secret key `{need: database, tlsQuery: sslaccept=accept_invalid_certs}` gets that query added to the URL when the database requires TLS. OpenWork's description uses it, so OpenWork can reach a managed Cloud SQL for MySQL, which refused its unencrypted connection with **Access denied** in a live rehearsal on GKE.
+- A managed Memorystore for Valkey cache hands the chart its certificate authority, read with `gcloud memorystore instances get-certificate-authority`, to a Secret key `{need: cache, field: caCertificate}`. OpenWork's description mounts it through the chart's `customCa`, so OpenWork trusts the cache instead of refusing it with **self-signed certificate in certificate chain**. A need with no certificate authority of its own writes that key empty.
+
+- `differently console --practice` opens the local console in practice mode: the same pages and plan files against simulated clouds, clusters and tools, with a server and simulated capacity inside the command. Sign in, save a plan, apply its infrastructure, deploy services and start a sandbox with nothing created or billed, and turn on failures from **Practice options**. Its files stay in `~/.differently/practice`, apart from a normal run.
+
+## [0.1.0-rc.4] — release candidate
+
+### Added
+
+- Install OpenWork Den 0.18.75 from its official chart and private images on an existing Kubernetes context. The release-specific walkthrough covers MySQL, first-administrator sign-in and a repeat deployment.
+- Supply application endpoints from a Cloudflare Worker, a SQLite-backed Durable Object or a Vercel Function through the stack's normal review and apply commands.
+- Review authoritative DNS changes on Cloudflare, Vercel, AWS Route 53, Google Cloud DNS and Azure DNS. An application stack can also manage outbound Kubernetes NetworkPolicy rules for selected pods or a namespace.
+- The installation summary shows pool health, occupied slots, running allocations and estimated hourly cost. Expand the summary for usage details, price coverage and observations over time.
+
+### Fixed
+
+- Stack upgrades use the chart from the selected repository and refuse prerelease downgrades across irreversible migrations.
+- Changing a managed role from a database to another service checks for data loss. Concurrent Terraform or OpenTofu operations apply the plan each operator reviewed.
+- Ingress readiness checks the Service type and node ports. IPv6 load balancers receive AAAA record instructions.
+- Concurrent installation edits in the console report a conflict so operators can reload the current file.
+- Workspace storage offers configurable soft-delete retention on Azure and Google Cloud. AWS shows its fixed seven-day lifecycle.
+
+## [0.1.0-rc.3] — local release candidate
+
+### Added
+
+- Installing the CLI is enough to try Differently. With no server configured and none running on the machine, `differently run` and `differently console` start `differently-server --dev` on loopback for as long as they run and stop it afterwards. A URL or key from a flag, the environment or `differently login`, or `DIFFERENTLY_NO_LOCAL_SERVER`, turns this off. `install.sh` now shows `differently run` and `differently console` as the next steps.
+- The install wizard explains why it cannot list clusters (an API turned off, AKS not registered, a missing auth plugin, billing, permissions or an expired sign-in) and offers a step it runs for you: turn on the API, register AKS, install the plugin, connect kubectl, or create a GKE Standard or AKS cluster. `differently setup install prepare` gives the same steps in the terminal.
+- The wizard installs OpenSandbox 1.2.0 into a cluster that has none, from charts vendored in `deploy/opensandbox` with Docker Hub images pinned by digest, and stores the generated API key where the plan's runtime Secret expects it.
+- `differently.yaml` describes the installation: one version-controlled file, or the same resources split across a folder (`differently config split` / `join`), loaded into one resource model with one owner per pool and for the global policy. `differently fmt`, `config show`, `config generate` and `config migrate` (from the server config, Helm values, setup file and `infrastructure.yaml`) come with it, and `differently config diff` compares two versions resource by resource.
+- `differently init`, `open` and `installation` create, select and inspect an installation. Managed setup files live under `~/.differently/installations/`.
+- The `infrastructure:` section describes the clusters once, with one target per Google Cloud project, Azure subscription or AWS account. `differently cloud diff` compares it with the clouds; `differently cloud render` writes each target's deployment files (a Terraform configuration per target) into `~/.differently/cache/`, and `differently cloud apply` previews and deploys them, then connects kubectl and installs OpenSandbox. `--add-only` keeps the older behaviour that only creates what is missing.
+- AWS clusters are created with the OpenTofu or Terraform you have installed (1.11.1 or later; Differently ships neither), over the `terraform-aws-modules` VPC and EKS modules, in place of a CloudFormation template. `differently cloud diff` shows the tool's plan in plain words and `cloud apply --yes` applies exactly that plan. The state lives in a private, versioned S3 bucket per target, and one tool owns it. Not yet run against a real AWS account.
+- Google Cloud clusters are created the same way, with the installed OpenTofu or Terraform run directly in place of Infrastructure Manager, so `--service-account` is gone and `gcloud auth login` is the only sign-in needed. The cluster gets its own network and subnet and its nodes their own service account, and the state lives in a private, versioned Cloud Storage bucket per target. Not yet run against a real Google Cloud project.
+- Azure clusters are created the same way, in place of an ARM template and `az deployment sub what-if`. The cluster gets its own virtual network with a subnet for private endpoints, its own identity, and OIDC and workload identity on; the resource group is created when missing and otherwise left as it is. The state is a blob in a storage account in that group, with account keys off. `differently cloud render` writes one format, so `--format` is gone. Not yet run against a real Azure subscription.
+- An Azure target's kubectl context is the cluster and the target, such as `differently-azure`, as on AWS, so two Azure targets never share one. A target may name its Entra `tenant`, for people signed in to more than one: it reaches the provider, the state backend and `ARM_TENANT_ID`.
+- An Azure cluster comes with the private DNS zone of managed MySQL (`privatelink.mysql.database.azure.com`), linked to its network and listed in the `network` output, so more than one stack in a resource group can have a managed MySQL once stacks read it. Not yet run against a real Azure subscription.
+- A first `cloud apply` on a new Azure target no longer depends on a role assignment that takes minutes to apply: the state's container is created through the management API, the first read of the new state is tried again while the role applies, and a pipeline's service principal gets the blob role too. An Azure cluster uses the `stable` automatic upgrade channel. Not yet run against a real Azure subscription.
+- AWS joins cloud inventory, cloud secrets and workspace storage alongside Azure and Google Cloud.
+- `differently setup workspace-storage` sets soft delete on new Azure accounts and GCS buckets (`--soft-delete-days`, default 7 on both).
+- `examples/gallery` holds opt-in workload recipes for the demo gallery: a catalog that validates against `demoGallery`, with every demo disabled until an operator enables it.
+- A page that states the desired end state for deploying applications and makes the case for it ([docs/stacks/overview.md](docs/stacks/overview.md)): what an application's author ships, the whole setup file a customer writes for OpenWork, what `apply` does in order, needs, what Differently takes over per cloud, comparisons with other tools from their own documentation, the opinions behind the design, a dated status table and the open questions. Documentation only.
+- A stack's managed need joins the network its cluster recorded: on a cluster `differently cloud apply` created, `differently diff` and `apply` read the cluster's state outputs (the VPC, subnets and node security groups on AWS; the network and subnet on Google Cloud; on Azure the private endpoint subnet and the private DNS zone the cluster already linked, so several stacks in a resource group can each have a managed MySQL). A target's Entra tenant reaches a need's Terraform too. A cluster made some other way is still asked of the cloud's CLI.
+- `differently chart check DIR` reports where a Helm chart falls short of the [chart contract](docs/stacks/chart-contract.md): the six things a chart must do before Differently can deploy the application in it (secrets from an existing Secret, a bundled database that can be switched off, a migration that runs before the upgrade, a health check on every service, pinned images, and a small description file, `stack.yaml`). It renders the chart with `helm template` and installs nothing. `examples/stacks` holds a minimal conforming chart and the description OpenWork's own chart would carry.
+- `stacks` in the setup file: `differently diff` and `differently apply` deploy an application from a Helm chart that meets the chart contract ([guide](docs/stacks/deploy.md)). Apply checks the chart and that the installed version may update to it, creates the namespace, gives each need a connection (MySQL or Redis in a container in the cluster for the `evaluation` profile, or a database you already run, read from an `env:` or `file:` reference), writes one Kubernetes Secret whose generated values are made once and kept, and runs `helm upgrade --install --wait`, so the chart's migration runs before the services change. Applying the same file twice changes nothing. A migration that fails leaves the old version serving, and `diff` then says which version still runs. The chart's own bundled database is always switched off. Checked on a real cluster by `make stacks-check` and a CI job (kind, Helm 4, a test chart of public images). Removing a stack and copying a stored `secret:` reference into Kubernetes remain unsupported. The local console's Stacks page is the same code behind a form ([what it does](docs/stacks/deploy.md#from-the-local-console)): add an application by its chart's address, see the six contract items, one row per need the description declares with the planner's answer (provided, not used, blocked, missing) and its three choices, the description's questions, the Secret keys as credential references, a review that prints what `differently diff` prints for the stack, and Apply for the reviewed plan. A stack's name and keys follow the setup file's own rules. It replaces the page's earlier assumption that every application needs MySQL and Redis. OpenWork's own chart has not been deployed this way.
+- A stack's database or cache can be the cloud's own service. With the `small` or `production` profile, `differently diff` shows what the installed `tofu` or `terraform` would create for each need (Amazon RDS or Cloud SQL for MySQL, ElastiCache for Redis) and creates nothing; `differently apply` applies that plan in the cluster's own network, reads the address from the tool's outputs and the password from where the cloud keeps it, and writes the connection into the stack's Secret. Before an update to another chart version it takes a snapshot of the database and names it if the update fails. A change that would delete a database or replace it with an empty one is shown and never applied. Tested against fakes of the tool and the cloud CLI only: not yet run on a real account ([guide](docs/stacks/deploy.md#a-database-on-your-cloud)).
+- `differently diff` notices a stack's Secret value that changed where it comes from (a database password the cloud rotated, a database you moved, the variable behind a supplied key) and names the key, never the value; `apply` writes it and restarts the workloads Helm lists for the release, whatever labels the chart uses. The in-cluster MySQL starts on a cloud disk (its data is in a folder of the volume) and is refused on a cluster with no default StorageClass. A managed database on AWS lets in every security group the cluster's nodes carry, a managed need on Azure reads the AKS cluster's network, and the snapshot before an update is taken before the cloud's own changes. Tested against fakes only.
+- An application that starts sandboxes gets them from the installation that deploys it. A chart's description declares `needs.<name>: {type: sandboxes}` and maps its `url`, `key`, `organization`, `project` and `template` to chart values and Secret keys (the key to a Secret only). `differently apply` finds or creates the application's project (`applications/<stack>`, or the `organization` and `project` the entry names), makes one key for that project alone, and writes it into the application's Secret. The key is made once: the Secret records its ID, applying again makes no second key, a key that was revoked or lost is replaced with the old one revoked, and taking the need away revokes it. A stack is refused when the installation has no pool, when its address is this machine's own, or when the template it names is not there. No policy is written, so a stack never widens where work may run. Tested against an in-process control plane with a fake cluster, and on a real cluster by `make stacks-check`, where the key from the Secret started a sandbox on the development pool; not run against a production installation ([guide](docs/stacks/deploy.md#sandboxes-for-the-application)).
+- A chart may read more than one Secret. `secrets.<name>` in the description, or in a part, names the chart value that takes another Secret's name and its keys; `differently apply` writes it as `<stack>-<name>` and `differently chart check` verifies each like the main one. The check now fails a chart whose pod must read a Secret that neither the chart nor the description provides, which used to be a note. OpenWork's description gains the `runner`, `workbot` and `computers` parts, checked against its chart at `cf47f55`.
+- `differently diff` and `apply` no longer read the server for a setup file that only deploys applications: the server is asked when the file names a pool, the policy, a template or an organization, or a stack has a `sandboxes` need. A chart with an optional `sandboxes` need that the stack does not ask for now deploys; it used to be refused.
+- The [OpenWork Compose example](examples/release-projects/openwork/README.md) includes a checker for the laptop, accept, adjust and replace configurations. It illustrates an alternative deployment design. The application deployer in this candidate uses Helm.
+- The OpenWork guide names the variables the runner reads (`HEADLESS_DIFFERENTLY_*`), not `SANDBOX_GATEWAY_*`.
+- The OpenWork example's description (`examples/stacks/openwork/stack.yaml`): the `gateway` part points Den at the gateway's Service inside the cluster and turns on the two tokens it generates (it pointed Den at a public address the chart does not route, and the tokens were never read); a new `mail` part writes the six mail-server keys together, because OpenWork reads an empty `SMTP_PORT` as port 0; only the first administrator may become the organization's owner; and the examples pin `0.18.75`, the newest release, where they pinned one 2,449 commits older than the chart the description was written against. The chart creates no Ingress for the gateway's public address, which the example and its README now say.
+- A stack can sign in to a private registry: `registry: {username: env:NAME, password: env:NAME}` in its entry. `differently diff` and `apply` sign Helm in for the one chart pull (`helm registry login --password-stdin`, with a temporary registry file, never the person's own), write an image pull Secret `<stack>-pull` and give the chart its name through the value the description names in `pullSecrets.value`. `differently chart check` requires every pod of such a chart, the migration Job included, to carry the pull Secrets. `diff` shows the Secret as made or changed, never its content. Tested against a fake of Helm's sign-in only ([guide](docs/stacks/deploy.md#a-private-registry)).
+- A stack is reached the same way on every cluster. A description's `ingress: {class, annotations, tls}` names the chart values of the application's Ingress, and `differently apply` sets them to the cluster's IngressClass `differently`, the cert-manager ClusterIssuer `differently` and a certificate for every address; `stacks.<name>.ingress: {class, issuer}` names a cluster's own. `diff` refuses a cluster without the class, `apply` says which address the DNS names must point at, and `differently chart check` refuses a chart that ignores the values or exposes a Service of type LoadBalancer. Tested against fakes only ([guide](docs/stacks/deploy.md#how-the-application-is-reached)).
+- Stacks, after an independent review: a managed database whose need leaves the file (removed, renamed, or now `existing:`) is never deleted and never passed over in silence, `diff` refuses the stack and says what is still running; `apply` applies only the plan `diff` showed and stops when the tool plans something else; two targets that share a kubectl context (two Azure targets) and a stack that gives both `target` and `context` are refused; an optional `sandboxes` need is left out instead of blocking the chart.
+- Stacks, from the same review: a managed database is snapshotted before a change to the database itself (a new size), not only before a new chart version; going back to an older version is refused when the chart says its migration cannot be undone; the in-cluster Redis asks for a password like the in-cluster MySQL, and both get a NetworkPolicy that lets in the stack's namespace only; a long stack name no longer makes a MySQL user past 32 characters; a Secret key built from an address nobody gave is empty, not `https://`; and a need named `this` or `default` no longer takes another need's resources in a plan. Tested against fakes only.
+- A description's `rotate` is acted on. `differently apply` records on a stack's Secret which keys it generated. A `rotate: restart` key taken out of the Secret is made again and the services restart. A `rotate: never` key that is gone, or a Secret that is gone, while the application is installed is never made a second time: `diff` refuses the stack and says how to put the value back, since a new one would lose what the old one protects. A `never` key a newer chart version adds is made at that update ([guide](docs/stacks/deploy.md#replacing-a-generated-value)).
+- An application can declare object storage as a need. `needs.<name>: {type: objectStorage}` in a chart's `stack.yaml` is a bucket reached over the S3 protocol; it gives `endpoint`, `bucket`, `region` and `pathStyle` to chart values or Secret keys, and `accessKey` and `secretKey` to Secret keys only. A stack meets it with a bucket you already have (`existing:` as a mapping whose two keys are `env:` or `file:` references), with Versity Gateway in the cluster for the `evaluation` profile (one access key, generated once; a NetworkPolicy for the stack's namespace), or on an AWS target with a private, encrypted Amazon S3 bucket and an IAM user limited to it. That user's access key is made by `apply` and kept in the stack's Secret only, never in Terraform's state. Tested against fakes; the Terraform passes `validate` and was never applied. No recipe on Google Cloud or Azure yet ([guide](docs/stacks/deploy.md#a-bucket)).
+- The same ingress and certificates on every cluster. `runtime.ingress` in `differently.yaml` makes `differently cloud apply` install the Traefik ingress controller as IngressClass `differently`, cert-manager, and a ClusterIssuer named `differently` (Let's Encrypt over the HTTP challenge, or self-signed), so the same two names work on every cloud. `differently apply` sets them on a stack whose chart describes its `ingress` values ([guide](docs/stacks/deploy.md#how-the-application-is-reached)); on any other chart you set them yourself. What differs by cloud, the load balancer's annotations, is set by Differently. `differently cloud diff` reports the load balancer's address to point DNS at, and `differently cloud ingress --context NAME` shows or installs the same on a cluster Differently did not create (`--cloud` gives its load balancer that cloud's annotations). A release whose install stopped half way, or at an older chart version, is a step again in the next diff ([guide](docs/guides/infrastructure-file.md#ingress-and-certificates)). Run on a kind cluster with self-signed certificates (`make ingress-check`); not yet run on GKE, AKS or EKS.
+- The needs engine has recipes for PostgreSQL 17, 18 and 16 on AWS (Amazon RDS), Google Cloud (Cloud SQL, Enterprise edition) and Azure (Flexible Server), with the profiles, overrides and outputs of the MySQL recipes ([design](docs/research/need-recipes.md#postgresql)). OpenTofu and Terraform both validate the rendered files; none has been applied on a real account.
+- The needs engine has Redis recipes for Google Cloud (Memorystore for Valkey, token authentication) and Azure (Azure Managed Redis, the service Microsoft recommends now that Azure Cache for Redis is being retired), each with one endpoint and no cluster mode, private networking and TLS ([design](docs/research/need-recipes.md#redis)). The cloud generates the password, Terraform never reads it, and it is fetched with `gcloud` or `az` when the stack's Secret is written. Validated by both tools; not applied on a real account. Google Cloud needs `memorystore.googleapis.com`, `networkconnectivity.googleapis.com` and `serviceconsumermanagement.googleapis.com` enabled; Azure needs the `Microsoft.Cache` resource provider registered.
+
+### Changed
+
+- The install wizard and demo gallery share the local admin's frame, colours and light and dark modes. The ready screen leads with a test sandbox and the connection, and the gallery shows launch progress, the sandbox's facts and its expiry.
+- The console's first run explains a missing server or a refused key instead of showing a raw error, picks up a dev server started after it, says "Sign-in expired" for an expired cloud CLI sign-in, and offers Launch a sandbox in a local trial.
+- One vocabulary across the docs, the CLI, the screens and the code ([vocabulary](docs/vocabulary.md)). `differently console` opens the local console and prints `Local console:` before its address; `differently summary` is gone, and `differently console -o json` prints the installation summary. The dashboard's Organizations page replaces Tenants. A storage pool is always written in full, and a pool for sandboxes is an execution pool where the two meet. The setup file is the source of an installation, and "project" means only an organization's project: `--setup-file` and `DIFFERENTLY_SETUP_FILE` name the file, `differently installation` shows the current one and `differently installation move DIR` moves a managed one, the local console's page is Installation, and managed setup files live in `~/.differently/installations/` ([guide](docs/guides/installation.md)). `make vocabulary` checks the docs, the screens and the CLI's help.
+
+## [0.1.0-rc.2] — release candidate
+
+### Added
+
+- The local install wizard reviews Azure and Google Cloud deployments and exports the same pinned Helm plan the CLI applies. Cloudflare can host the API Worker on a selected zone and subdomain, with execution in the chosen cloud.
+- API v1 preview explains placement and considers capability preferences within operator policy. Project clients use one API and credential across pools.
+- Portable workspaces support immutable seeds, verified checkpoints, moves across compatible pools and recovery by stable workspace ID. The operator can configure S3-compatible, Azure Blob Storage or Google Cloud Storage.
+- Sandbox demos use authenticated loopback forwarding on supported pools. An explicit gateway action creates a revocable link with expiry.
+- Optional OpenWork Den setup uses loopback for the first-administrator session. Public ingress is an explicit choice.
+
+### Changed
+
+- A new Helm installation defaults to one SQLite-backed control-plane pod and one retained persistent volume. Shared PostgreSQL is an explicit choice for multiple replicas.
+- Acknowledged pool drains are honored across replicas. The hosted console uses an unprivileged Node runtime image.
+
+The [readiness record](docs/release/v0.1.0-readiness.md) lists the tested configurations and checks required for stable promotion.
+
+## [0.1.0-rc.1] — release candidate
+
+This candidate targets self-hosted installations. The [readiness report](docs/release/v0.1.0-readiness.md) records the environments exercised and the outstanding deployment and upgrade checks.
+
+### Fixed
+
+- Reconciliation cleans up duplicate sandboxes, serializes manual passes on the leader and honors queue deadlines. An operator can record the reason for completing termination when its backend is permanently unavailable.
+- TTL changes update Daytona and Freestyle deadlines. OpenSandbox rejects oversized synchronous output and file reads. Remote adapters must agree on the protocol major.
+- The local console verifies the reviewed request before applying it and serializes competing submissions. SQLite restricts permissions on restored databases and journals.
+
+### Added
+
+- Single-replica Helm installs can use a file or SQLite store on an existing volume. Offline `differently-server store-copy` copies a stopped installation across durable stores and verifies its audit chain.
+- The Python source distribution is named `differently-sdk` and still imports as `differently`. The TypeScript source package is `@differently/sdk`.
+- Local cloud inventory and cloud-secret commands use the workstation's provider credentials. Cloud mutations are outside the candidate's supported release scope.
+
+- `differently summary` opens the self-hosted deployment summary. Use
+  `-o json` for a single snapshot. The built-in dashboard and hosted console
+  also open on service health and pool capacity. The summary includes regions,
+  private and external pool counts, and configured slots when reported. The local
+  menu links directly to the management and monitoring pages the CLI key can use.
+
+### Removed
+
+- Removed the unenforced tenant quota field `poolBudgetsPerHour`. Before upgrading, remove it from API requests, server config, setup files and Helm values. Existing stored quotas remain readable. Pool-level monthly budgets continue to control placement.
+
+### Changed (documentation)
+
+- The setup-file guide and the roadmap record a run against a real stack:
+  on 2026-11-27 the released `v0.1.0-alpha.9` CLI applied a file to the
+  released Docker host stack, and a sandbox ran from the applied template in
+  the applied project. The November 30 source rehearsal also exercised PostgreSQL and `--prune`.
+  Applying to a hosted provider remains a candidate check.
+
+## [0.1.0-alpha.9] — 2026-11-27
+
+Ninth alpha, published as a GitHub pre-release. Not for production. One
+subject: an installation's setup as a file in the repository.
+`differently.yaml` holds the pools work may run on, the placement policies,
+the templates, and the organizations with their projects and quotas.
+`differently diff` says what differs between the file and the server,
+`differently apply` makes the server match, and applying again changes
+nothing. `differently console` shows the same comparison on its page, with
+a button that applies it.
+Nothing in `differently-server` changed since 0.1.0-alpha.8: the commands
+use the admin API that release already has, so the new CLI works against a
+server of that release.
+What ran for this release: the unit and in-process tests, with the file
+commands and the local admin's page run against the real control plane in
+one process; the Postgres conformance and acceptance job, the end-to-end
+suite on OpenSandbox's Docker runtime, the Compose start and the container
+image builds, in CI on each pull request (#158, #159, #160) and on this
+release's preparation. The commands were also run by hand against a
+dev-mode server, and the page in a browser against a demo-mode server.
+What has not run: `diff` and `apply` against a real provider's pool, a
+server on Postgres or a server with a secrets key; two people applying
+different files at once; the local admin on Linux or Windows; and
+everything listed as not run under 0.1.0-alpha.8, which this release does
+not change.
+Upgrading from 0.1.0-alpha.8: no migration, configuration or API change.
+
+### Added
+
+- `differently diff` and `differently apply`: an installation's setup in a
+  file in the repository ([guide](docs/guides/setup-file.md)).
+  `differently.yaml` holds the pools work may run on (the same shape as the
+  server config file's `pools`), the global placement policy and the
+  templates. `diff` prints what differs and changes nothing; `apply` makes
+  the server match through the admin API, and applying the same file again
+  changes nothing. A field the file leaves out stays as the server has it,
+  and a pool or template the file does not name is left alone unless
+  `--prune` is given. A pool's attestations, a template's images and the
+  policy are exact when the file gives them, because each decides where
+  work may run. `apply` changes nothing when the file asks for what the API
+  cannot do (an existing pool's adapter, trust, labels or config, or
+  anything the server's own config file declares). The calls are made in
+  order and are not one transaction: a refusal part-way leaves the earlier
+  ones, and applying again goes on. `diff --exit-code` and `-o json` are
+  for CI. Credentials are never in the file. Tested against the real
+  control plane in one process and by hand against a dev-mode server; not
+  against a real provider's pool or a server on Postgres.
+- The setup file also holds `organizations`, each with its `quota`, its
+  placement `policy` and its `projects`, which have the same two
+  ([guide](docs/guides/setup-file.md#organizations-and-projects)). The file
+  has no IDs: an organization is found by name and a project by name within
+  it. One that is missing is created, with its projects and policies in the
+  same apply; none is ever deleted, renamed or suspended from the file,
+  with or without `--prune`. A quota and a scoped policy are whole when the
+  file gives them and not compared when it does not. A name the server has
+  twice cannot be applied. A key the file writes in another case
+  (`maxconcurrency`) is read as the same key, as the parser and the server
+  read it. API keys, stored secrets and watched stacks are not in the file.
+- `differently console` shows the setup file: the file beside the command
+  (or `-f`) compared with the orchestrator, as `differently diff` prints it,
+  and an Apply button that does what `differently apply` does. The button
+  never deletes, applies nothing while something in the file cannot be
+  applied, and applies only the plan the page showed: if the file or the
+  server changed since, it is refused. The endpoint behind it is the first
+  of the local admin's own that changes anything, so beyond the run's
+  session it takes only a JSON body, which a form on another site cannot
+  send. Tested against the real control plane in one process and in a
+  browser against a demo-mode server.
+
+## [0.1.0-alpha.8] — 2026-11-27
+
+Eighth alpha, published as a GitHub pre-release. Not for production. Its
+subject is adoption: less to deploy before anything works.
+Differently no longer needs a database. The store is a driver; `file` and
+`sqlite` keep the records on one machine, a config that names no store gets
+`file`, and the Compose stack runs without Postgres. Postgres remains the
+store for several replicas.
+Managing no longer needs a deployed admin app: `differently console` serves
+the admin page from the CLI on your machine, and `differently discover` reads
+what your cloud tools can reach and says what could run there.
+Also here: `differently-server --demo`, the sandbox acid test, and the GKE
+work on the experimental `agent-sandbox` adapter.
+What ran for this release: the unit and in-process tests, the store
+conformance suite on every driver, the server acceptance scenarios on the
+memory, file, SQLite and Postgres stores, the end-to-end suite on
+OpenSandbox's Docker runtime, the Compose start and the container image
+builds, in CI on each pull request and on this release's preparation. The
+file and SQLite stores each kept every acknowledged write when the process
+was killed, in tests and with a real server on macOS. The Compose stack on
+the file store was started from the image built from this release's
+preparation; the published image is checked by CI once the tag exists.
+What has not run: a power cut or a full disk under the file or SQLite store,
+either store on a network filesystem or under load, `differently discover`
+against a real Kubernetes or GKE cluster, `differently console` on Linux or
+Windows or against a server over HTTPS, the GKE features of `agent-sandbox`
+on GKE, and everything listed as not run under 0.1.0-alpha.7.
+Upgrading from 0.1.0-alpha.7:
+- **A config file with no `store` section** now keeps its state in files
+  under `dataDir` and will not start if it cannot write there. Say
+  `store: {driver: memory}` to keep the old behaviour.
+- **A Compose stack from an earlier file** has its records in Postgres, and
+  the new file has none. Keep your `compose.yaml` and change only
+  `DIFFERENTLY_VERSION`, or start again with the new file
+  ([From a stack with Postgres](docs/deploy/docker.md#from-a-stack-with-postgres)).
+  No tool copies records between stores yet.
+- Installations on Postgres and Helm installs: no migration, configuration
+  or API change.
+
+### Added
+
+- A store on SQLite: `store: {driver: sqlite}` keeps Differently's records
+  in one database file, `<dataDir>/sqlite/differently.db`, with no database
+  service ([the sqlite driver](docs/adapters/stores.md#the-sqlite-driver)).
+  It is the postgres driver's queries and tables in SQLite's dialect; every
+  write is one transaction and one runs at a time, commits are synced, and a
+  second server on the same file is refused. The file can be read with
+  `sqlite3` while the server runs. It supports one replica. It is built on
+  `modernc.org/sqlite`, which is Go with no C library, and adds about 4 MB
+  to `differently-server` (14.9 to 18.6 MB stripped on macOS arm64). Tested
+  with the conformance suite, the server acceptance scenarios
+  (`make test-stores`), a process killed while writing, and a real server
+  killed and restarted on macOS. The Helm chart does not offer it yet.
+- A store that needs no database: `store: {driver: file}` keeps
+  Differently's records in files under `<dataDir>/store`
+  ([the file driver](docs/adapters/stores.md#the-file-driver)). The rules
+  are the memory store's own code; the driver records each change it makes
+  and writes it to a journal that is synced before the call returns, with
+  the audit chain in an append-only file of its own and a snapshot that the
+  journal is folded into. A server killed outright keeps everything it
+  reported as done; a write cut short is cut off at start; a damaged file is
+  refused; a failed write to disk stops the store from answering; a second
+  server on the same directory is refused. It supports one replica and holds
+  all state in memory as well. `memory` is still the default when the config
+  names no store, and the Helm chart does not offer `file` yet. Tested with
+  the conformance suite (the directory reopened and compared after every
+  test), the server acceptance scenarios (`make test-stores`, now part of
+  `make verify`), a process killed while writing, and a real server killed
+  and restarted on macOS. Not tested: a power cut or a full disk on real
+  hardware, and network filesystems.
+- `differently console`: the local admin, a page the CLI serves on this
+  machine and opens in a browser. It separates managing from orchestrating:
+  it deploys nothing, stores nothing and stops with the command. It shows
+  what `differently discover` finds and, when an orchestrator
+  (`differently-server`) is configured and answers, that orchestrator's
+  version, pools and the built-in dashboard, reached with the key the CLI
+  already uses, which the browser never holds. With no orchestrator it says
+  so, and says what is then missing: routing, placement policy, quotas and
+  the audit record. It listens on 127.0.0.1 only; the address it prints
+  carries a token for the run, and requests from other sites, under another
+  host name or without that session are refused before anything is read or
+  forwarded. Only `/v1/*` and `/version` are forwarded. The dashboard, when
+  served this way, asks for no key and links back to the local page. Tested
+  in process against a stand-in orchestrator, and run in a browser against a
+  demo-mode server: the page, the dashboard, draining a pool through it, and
+  the page with the server stopped.
+- `differently discover`: what the cloud tools on this machine can reach and
+  what Differently could run there. It looks for `gcloud`, `kubectl`, `helm`,
+  `docker`, `az` and `aws`, reports each one's version and the account,
+  project or context it points at, and lists what it finds: GKE clusters in
+  gcloud's current project, kubectl's contexts, OpenSandbox or agent-sandbox
+  on the current context, and a running Docker daemon. From that it names
+  the setups possible from here, each with the reason and the next command
+  or guide. It needs no Differently server, changes nothing, and uses each
+  tool's own sign-in, so Differently sees no cloud credential;
+  `--show-commands` lists every command it ran and `-o json` gives the
+  report to a script. A tool that is signed out or a cluster that does not
+  answer is a note on its row. Azure and AWS resources are not listed yet.
+  Tested with fake tools; run on one machine with Docker, gcloud (signed
+  out), kubectl (no context), helm and az.
+- `differently-server --demo` (`make demo`): a separate installation for
+  showing placement without any real provider. Six mock providers on the
+  fake adapter (two private, four external, with regions, list prices,
+  illustrative attestations and monthly budgets) and generated traffic run
+  through the real scheduler, policy engine, API and audit log. A presenter
+  page at `/demo/` switches between situations (normal day, quarter-end
+  peak, regulated workload, EU data residency, vendor incident), each with
+  what to point out, and the startup message says how to watch it on the
+  console's Live routing page. Prices are multiplied by 3,600 so budgets
+  fill in minutes. A test runs the demo configuration through the control
+  plane in process and checks each situation's talk track
+  ([quickstart](docs/guides/quickstart.md#watch-placement-with-pretend-providers)).
+- The sandbox acid test, levels 0–2 ([docs/acid-test.md](docs/acid-test.md)):
+  `internal/acid` checks any adapter against the contract (level 0),
+  commands (level 1) and files (level 2), each test answering pass,
+  unsupported, fail or dishonest. `differently-acid run` runs it against a
+  pool from a config file and writes a JSON result; `differently-acid
+  report` prints results side by side. `go test` runs it against devhost,
+  the fake adapter, a `remote` pool served by `adapterhttp.Handler`, and the
+  Daytona adapter's fake API. Run live against OpenSandbox's Docker runtime
+  on Colima, where it found the first fix below.
+- `agent-sandbox` adapter (experimental): `auth: google` authenticates to a
+  GKE cluster with a Google credential (the VM's service account through the
+  metadata server, a key, or workload identity federation) instead of a
+  Kubernetes token, so a control plane on Compute Engine can drive GKE pools.
+  Tokens carry the `userinfo.email` scope GKE needs for RBAC; the API server
+  must be `https://`; federation must impersonate a service account; a token
+  the API server rejects is dropped (at most every 10 seconds). The Compute Engine guide gives the
+  control node that scope. Google credentials now take several scopes.
+  Tested with fakes; not run against GKE.
+- `agent-sandbox` adapter (experimental): pause/resume on a warm pool with
+  GKE Pod Snapshots. A pool with both `warmPool` and `podSnapshotPolicy`
+  claims a running warm pod and gives it a snapshot group of its own through
+  the claim's `additionalPodMetadata`, so fast starts and checkpointing
+  pauses combine; snapshots and fork are not offered there. Claims are
+  polled every 100 ms, so a create from a warm pool took 110 ms on kind
+  (was 510 ms). Needs `differently.dev` in agent-sandbox's
+  `allowed-label-domains`. Run against agent-sandbox v1.0.12 on kind with a
+  stand-in for GKE's snapshot controller; not run on GKE.
+- `gcp-sandboxes` adapter (experimental): a live test against a real Agent
+  Platform engine (`TestLiveGCPSandboxes`, build tags
+  `live,experimental_adapters`). It covers what Differently relies on, and
+  reports whether processes survive `:pause` and a snapshot, which Google
+  does not document. It has not been run.
+
+
+- `docs/deploy/gcp-vms.md`: the verified Azure VMs layout (k3s, OpenSandbox
+  with Fast Sandbox on nested KVM, managed Postgres, a snapshot registry and a
+  secret store) translated to two Compute Engine VMs with Cloud SQL, Artifact
+  Registry and Secret Manager. Documented, not run: every `gcloud` flag was
+  checked against the SDK's help, and nothing was created on Google Cloud.
+- `docs/deploy/day-2.md`, [move an installation to another cloud](docs/deploy/day-2.md#move-an-installation-to-another-cloud):
+  what moves with the database and what does not, why two control planes
+  must never run from copies of the same data (each reconciler deletes the
+  sandboxes the other created on shared providers), draining private pools
+  first or cutting over in one window, the window's steps, and rollback.
+  Documented, not run.
+- `agent-sandbox` adapter (experimental): snapshots, fork and pause/resume on
+  GKE through [GKE Pod Snapshots](docs/providers/agent-sandbox.md#snapshots-fork-and-pauseresume-on-gke)
+  of gVisor pods, with `config.podSnapshotPolicy`. A snapshot captures the
+  pod's memory, processes and root filesystem. A pause checkpoints the
+  sandbox and deletes its pod, so a paused sandbox holds no slot. The pool is
+  unhealthy unless the PodSnapshotPolicy groups snapshots by a per-sandbox
+  label, because GKE otherwise restores any new pod with a matching spec from
+  the newest snapshot, possibly another tenant's; a fork leaves its source's
+  group once restored, and must be asked for at its source's size. A fork or
+  resume that GKE started fresh instead of restoring is detected through a
+  marker file per checkpoint, and fails rather than running on without its
+  state; three such resumes fail the sandbox. Stop/start is not offered with
+  snapshots. Tested with a fake server;
+  `TestLivePodSnapshots` is written but has not run on GKE.
+
+### Changed
+
+- **The Compose stack has no Postgres.** `deploy/compose/compose.yaml` runs
+  two containers, OpenSandbox and Differently, and Differently keeps its
+  records with the file store in a volume, `differently-data`. `.env` has
+  three secrets, not four: `POSTGRES_PASSWORD` is gone. Back up by stopping
+  the server and copying `/var/lib/differently` out of its container
+  ([guide](docs/deploy/docker.md#keep-it-running)). A stack installed from
+  an earlier file keeps its records in Postgres and is not converted: see
+  the upgrade note above. `test/compose/check.sh` now also checks that no
+  other service runs, that the server is on the file store, that the
+  installation and the audit chain are the same after the containers are
+  recreated, and that the guide's backup gives a copy of the records.
+
+- **A config file that names no store now keeps its state.** It gets the
+  `file` store, under `dataDir` (`/var/lib/differently` unless set), where it
+  used to get `memory` and lose everything at a restart. What changes for an
+  existing installation with no `store` section: the server writes to its
+  data directory, and refuses to start if it cannot, with an error that
+  names the directory and the ways out (`dataDir`, `--data-dir`, or another
+  `store.driver`). To keep the old behaviour, say `store: {driver: memory}`.
+  Unchanged: `differently-server --dev` with no config file (memory), the
+  Helm chart (it sets `store.driver`, `memory` by default) and the Compose
+  stack (Postgres). `differently-server preflight` no longer opens a store
+  that lives in the data directory, which a running server holds; it checks
+  that the directory can be written. The dev-mode welcome says where the
+  records are kept when they are kept. The server image now has
+  `/var/lib/differently`, owned by the server's user, so the default store
+  works in a container; mount a volume there to keep it when the container
+  is replaced.
+
+- The store is chosen through a registry of drivers, not a fixed pair. A
+  driver registers under a name (`store.Register`), `store.driver` names
+  one, and the server opens it without knowing what is behind it; no query
+  language is part of the contract, which is the `store.Store` interface and
+  the conformance suite `storetest.Run`
+  ([store drivers](docs/adapters/stores.md)). The default build still holds
+  `memory` and `postgres` and behaves as before, with three differences: a
+  name the build lacks is refused with the names it has (it was "must be
+  memory or postgres"), a server on a store that does not survive a restart
+  says so at start outside dev mode, and `differently-server migrate` and
+  the preflight check ask the driver what it needs instead of testing for
+  Postgres. No new driver is added here: durable state still needs Postgres.
+
+- The provider comparison at `/compare/` has 29 entries and three corrected
+  prices, read on 18 November 2026.
+  - **gke-sandboxes** is added: Energy's open-source setup for running
+    sandboxes on your own GKE cluster. It has no list price. Its authors'
+    estimate ($0.019 for each hour a sandbox is awake, a whole cluster bill
+    shared by 520 mostly idle sandboxes) is quoted beside the entry with its
+    source and kept off the price scale. Differently has no adapter for it.
+  - **Modal** is now shown as billed on use, $0.066 to $0.119 an hour: it
+    charges the larger of what a sandbox reserves and what it uses, and
+    reserves 0.125 core unless told otherwise. It was shown at $0.119 only.
+  - **Fly.io Machines** has a figure, $0.019 to $0.046 an hour, from a
+    `shared-cpu-2x` to a `performance-1x` Machine with 2 GB. It was "not
+    comparable".
+  - **Sprites** uses the CPU rate Fly states, $0.0385 an hour, not the
+    $0.03825 its worked example implies.
+
+  The console's catalog and the simulator read the same file, so they change
+  with it. The share image was redrawn for 29.
+
+### Fixed
+
+- `differently-server` takes its ports before it starts the scheduler or
+  prints that it is running. A second server on a port already in use, such
+  as a dev or demo server started while another runs, printed the full
+  welcome and only then failed with `address already in use`; it now stops
+  first, naming the address and saying to stop the other server or pass
+  `--listen` (or change `metrics.listen` for the metrics port).
+- `differently-server --dev --config FILE` accepts a file with `devhost`
+  pools without `dev: true` in it: the flag is now applied before the file
+  is validated, not after, so the validator no longer refused a devhost pool
+  the flag allowed. Without `--dev` or `dev: true` such a file is still
+  refused, by `serve`, `migrate` and `preflight` alike.
+- A drained pool looks drained, and the same, in the built-in dashboard and
+  the console. After `pool use` or `pool drain`, the dashboard's Overview
+  still called the other pools healthy and the console's Home called them
+  disabled. Both now show a State column (enabled, draining or disabled)
+  beside Health, since a drained pool can still be healthy. `GET
+  /v1/capabilities` gains `draining`, true for an enabled pool that is
+  drained; `enabled` still means new sandboxes may go there, so both false
+  means disabled. The SDK types and the OpenAPI file describe it.
+- `gcp-sandboxes`, `agentcore` and `northflank` (experimental): file reads
+  go through commands in 512 KiB pieces instead of one answer holding the
+  whole file, so a file over about 750 KB no longer exceeds the roughly 1 MB
+  a command's answer may carry on Agent Platform. A small file still takes
+  one command, and a file that changes while it is read is refused rather
+  than spliced. Tested with a local shell; not run against the backends.
+- `gcp-sandboxes`: a fork from a snapshot was refused, because snapshots
+  were taken with Google's default owner while forks are created with the
+  installation as owner; a snapshot now takes its source's owner. The
+  adapter no longer sets a Google `ttl`, which can never move: extending a
+  sandbox's TTL left Google to delete it at the original deadline, and a
+  sandbox without a TTL was deleted after 7 days. A request's missing
+  template or snapshot, and a slow create, now fail that one sandbox instead
+  of marking the pool unhealthy. Tested against the fake server only.
+- `opensandbox` adapter: a container the Docker runtime cannot start no
+  longer counts against the pool's health. A request Docker refuses (more
+  CPUs than the host has) fails the sandbox as `invalid_request`; any other
+  start failure is retried as `sandbox_failed`. Both were
+  `provider_unavailable`, which marks the whole pool unhealthy.
+- `remote` pools: a plugin that rejects the adapter token now reads as
+  `provider_unavailable`, the pool's credential problem, as for every other
+  backend. It was passed through as `unauthenticated`, which reached API
+  callers as a 401 about their own key.
+- `daytona` adapter: pausing a container-class sandbox answers
+  `unsupported_operation` (the feature is not declared for containers)
+  instead of passing Daytona's 422 on as `invalid_request`.
+- `gcp-sandboxes` adapter (experimental): deleting a sandbox that is already
+  being deleted succeeds, whether Google answers `NOT_FOUND` or
+  `FAILED_PRECONDITION`.
+
 ## [0.1.0-alpha.7] — 2026-11-19
 
 Seventh alpha, published as a GitHub pre-release. Not for production. A small
@@ -1194,7 +2698,13 @@ OpenSandbox server on its Docker runtime.
     beyond unit and in-process API tests: no live provider account, real
     cluster or multi-replica run yet.
 
-[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-alpha.7...pre-release
+[Unreleased]: https://github.com/different-ai/differently/compare/v0.1.0-rc.4...pre-release
+[0.1.0-rc.4]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.4
+[0.1.0-rc.3]: https://github.com/different-ai/differently/commit/e5bb1d6937168b64be1b0fe375c60d2a219d1e19
+[0.1.0-rc.2]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.2
+[0.1.0-rc.1]: https://github.com/different-ai/differently/releases/tag/v0.1.0-rc.1
+[0.1.0-alpha.9]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.9
+[0.1.0-alpha.8]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.8
 [0.1.0-alpha.7]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.7
 [0.1.0-alpha.6]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.6
 [0.1.0-alpha.5]: https://github.com/different-ai/differently/releases/tag/v0.1.0-alpha.5

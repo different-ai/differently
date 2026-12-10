@@ -12,9 +12,9 @@ The SDK is not on npm yet (`npm install @differently/sdk` finds nothing).
 Build it from a checkout of this repository and install that folder:
 
 ```sh
-git clone https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.10 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
-npm install ./differently/sdk/typescript
+npm install --install-links ./differently/sdk/typescript
 ```
 
 ## Quickstart
@@ -101,7 +101,7 @@ POSTs are never retried.
 
 | Namespace | Methods |
 |---|---|
-| `sandboxes` | `create`, `get`, `list`, `iterate`, `update`, `delete`, `wait` |
+| `sandboxes` | `create`, `preview`, `get`, `list`, `iterate`, `update`, `delete`, `wait` |
 | `Sandbox` handle | `exec`, `execStream`, `files.list/read/readText/write`, `stop`, `start`, `pause`, `resume`, `snapshot`, `fork`, `exposePort`, `explainPlacement`, `refresh`, `update`, `wait`, `delete` |
 | `snapshots` | `list`, `get`, `delete` |
 | `projects` | `list`, `create`, `get`, `delete` |

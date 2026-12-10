@@ -107,7 +107,7 @@ flowchart TB
 | B4 control plane → OpenSandbox | The API key is sent only to the configured server, in `OPEN-SANDBOX-API-KEY`; the API never returns it, the trust report shows only its reference, and in the live run it did not appear in the server log. Port endpoints that would need the key are refused (`ExposePort`). The adapter acts only on sandboxes whose metadata it wrote and re-checks the server's metadata filter | TLS: the chart's default `apiURL` is plain HTTP inside the cluster, so use an `https` URL or an encrypting mesh across untrusted networks. Restrict who can reach the server's port. Rotate the key on both sides | Scoped or per-tenant OpenSandbox credentials (OpenSandbox has one key per server) |
 | B5 runtime → sandbox | **Nothing in Differently.** The pool's declared `isolation` (`container` or `microvm`) is reported, not verified. With the server proxy (default), Differently relies on OpenSandbox not forwarding the API key into the sandbox; this has not been checked separately | Choose a runtime that matches the data: Docker and Kubernetes containers share the host kernel. Harden it in OpenSandbox (capabilities, `no_new_privileges`, PID limits, seccomp), patch hosts, and declare `isolation` truthfully | Fast Sandbox through Differently ([E18](../backlog.md#e18-fast-sandbox-spike)) |
 | B6 sandbox → network | **Nothing in Differently.** OpenSandbox pools do not advertise `network.egress-control` | Egress rules in OpenSandbox, NetworkPolicy in its namespace, host and VPC firewalls. Block cloud metadata endpoints, private ranges, the control plane and Postgres from sandboxes | Wiring OpenSandbox's network policy ([E19](../backlog.md#e19-opensandbox-network-policy-and-egress)) |
-| B7 control plane → provider or plugin | Fail-closed placement; explicit `externalPools` approval; classification ceilings; provider TTL backstop; HTTPS to providers. For `remote` pools, the operator's `trust` overrides the plugin's claim, and the plugin's handler checks its bearer token in constant time | Provider account security, key scoping, data processing agreements; TLS on plugin endpoints | Provider-side network policy beyond Freestyle's firewall option; adapter protocol version check (E0.25) |
+| B7 control plane → provider or plugin | Fail-closed placement; explicit `externalPools` approval; classification ceilings; provider TTL backstop; HTTPS to providers. For `remote` pools, the operator's `trust` overrides the plugin's claim, and the plugin's handler checks its bearer token in constant time. Discovery requires a compatible protocol header and info response | Provider account security, key scoping, data processing agreements; TLS on plugin endpoints | Provider-side network policy beyond Freestyle's firewall option |
 
 ## 4. Enforced in code today
 
@@ -154,7 +154,8 @@ flowchart TB
 - Differently does not isolate sandboxes. The trust report lists, per pool,
   the adapter, trust, declared isolation, endpoint and credential reference.
 - `devhost` (no isolation) and `fake` pools refuse to start outside dev mode,
-  and the config validator rejects `devhost` without `dev: true`.
+  and the config validator rejects `devhost` unless the file says `dev: true`
+  or the server was started with `--dev`.
 - The OpenSandbox adapter tags each sandbox with its Differently and
   installation IDs, and lists, adopts or deletes only sandboxes carrying them.
   It refuses exec stdin and port endpoints that need request headers.
@@ -254,7 +255,7 @@ turns them into steps.
 | Memory snapshot protection | Depends on the runtime; Differently reports the snapshot kind the pool declares | [backlog E18](../backlog.md#e18-fast-sandbox-spike) |
 | Webhooks, SSH gateway, PTY | Missing features, each with its own authentication design | Backlog E10, E7 |
 | OIDC/SSO, key lineage, maximum key lifetime | Keys are standalone; child keys outlive revoked parents; no TTL cap | [backlog E0](../backlog.md#e0-correctness-and-security-fixes-from-the-code-review) |
-| Remote plugin protocol has no tests | Its only tests were the removed node agent's | Backlog E0.34 |
+| Third-party remote plugins require verification | Protocol discovery and the reference HTTP implementation have tests. Each deployed plugin needs its own conformance run. | [Adapter conformance](../acid-test.md) |
 | The secrets key cannot be rotated | Sealed values carry no key version and there is no re-encryption; changing the key means storing every value again | [backlog E23](../backlog.md#e23-provider-credential-follow-ups) |
 | No external vault behind `secret:` | Stored credentials live in Differently's database; vault-held values reach the server only as `file:` mounts | [backlog E23](../backlog.md#e23-provider-credential-follow-ups) |
 | One credential per pool for the whole installation | Every organization's sandboxes on a pool use the same provider account | [backlog E23](../backlog.md#e23-provider-credential-follow-ups) |
@@ -276,9 +277,9 @@ Numbers are kept so earlier references stay valid.
 | 7 | Rate limiting runs after the key lookup, so unauthenticated floods still cost a database read per request, and limits are per replica. | Open (E0.8). |
 | 8 | A changed bootstrap token un-revoked the bootstrap key. | **Fixed.** A revoked bootstrap key stays revoked. |
 | 9 | Unbounded responses from the guest agent. | **Obsolete** for the guest; see issue 10 for the same class of problem with OpenSandbox. |
-| 10 | The OpenSandbox adapter collects synchronous exec output without a size limit, and cuts file downloads at 100 MiB without reporting truncation. A sandbox can make a control-plane replica buffer arbitrary output. | Open (E0.35). |
-| 11 | OpenSandbox's own `timeout` is set from the TTL only at creation; extending the TTL through the API does not extend it, so OpenSandbox can delete the sandbox first. | Open (E0.20). |
-| 12 | A pool registered as `firecracker` through the admin API before the upgrade stays in the store with no adapter; its sandboxes cannot be reached and terminating them retries forever. | Open (E0.22). |
+| 10 | Synchronous exec and file downloads could exceed memory limits or silently truncate a file. | Fixed for OpenSandbox. Combined exec output above 16 MiB and downloads above 100 MiB return an explicit error. |
+| 11 | A provider deletion timer could expire before an extended Differently TTL. | OpenSandbox, Daytona and Freestyle update their deadlines after a TTL change. See the [readiness evidence](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md#implementation-gates). |
+| 12 | A stored pool from the removed Firecracker adapter can have unreachable resources. | Operators can [complete termination after backend loss](../deploy/day-2.md#complete-termination-after-permanent-backend-loss) and must account for surviving backend resources. |
 | 13 | Pool registry changes made through the API reach only the replica that handled the call. That covers adding a pool, `use`, drain, undrain and `PATCH`. Other replicas, including the scheduler leader, keep their old view until restart, so a switch or drain may not take effect where placement happens. Credential values are re-read on every replica. Found by reading `internal/pools`; not reproduced. | **Fixed.** Every replica re-reads the pool registry on each refresh (about 5 s). |
 | 14 | `secret.put` and `secret.delete` are not among the trust report's `recentAdminActions`. `pool.update` does not record a changed `credentialRef`. The trust report's `limitations` still describes backend credentials as environment variables or files only. | **Fixed.** |
 

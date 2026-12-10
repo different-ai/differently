@@ -11,13 +11,13 @@ const roles = [
   ['headless-runner', 'Headless runner', 'http://headless-runner:8795'],
 ];
 ---
-<Console title="Stacks" active="stacks">
-  <PageHeader title="Stacks" description="The services of a deployment, such as OpenWork, and whether each one is up and ready. Differently only probes them.">
+<Console title="Watched stacks" active="stacks">
+  <PageHeader title="Watched stacks" description="Services registered here by hand, which Differently probes for health and never changes. A stack deployed with differently apply is not listed: its status is in the local console and in differently status.">
     <button class="btn primary" type="button" data-open="put"><Icon name="plus" size={15} />Watch a stack</button>
   </PageHeader>
   <div id="stacks"></div>
   <section class="section">
-    <h2 class="section-title">Sandbox pools</h2>
+    <h2 class="section-title">Pools</h2>
     <div id="pools"></div>
   </section>
 

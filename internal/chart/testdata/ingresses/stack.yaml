@@ -1,0 +1,37 @@
+# The description of the test chart: the application's Ingress takes the
+# whole tls list, and the bot part's Ingress only its certificate Secret's
+# name, the way OpenWork's chart treats Workbot's.
+release: greeter
+secret:
+  value: secret.existingSecret
+  keys:
+    SESSION_SECRET: {generate: 32-bytes, rotate: restart}
+inputs:
+  address:
+    description: The address people open the greeter at.
+    example: greeter.acme.com
+addresses:
+  web: {}
+values:
+  publicUrl: {address: web}
+  ingress.enabled: true
+  ingress.host: {address: web, field: host}
+ingress:
+  class: ingress.className
+  annotations: ingress.annotations
+  tls: ingress.tls
+parts:
+  bot:
+    description: A bot people reach at an address of its own.
+    addresses:
+      bot: {subdomain: bot}
+    values:
+      bot.enabled: true
+      bot.publicUrl: {address: bot}
+      bot.ingress.enabled: true
+    ingress:
+      class: bot.ingress.className
+      annotations: bot.ingress.annotations
+      tlsSecret: bot.ingress.tlsSecretName
+update:
+  from: ">=1.0.0"

@@ -1,0 +1,66 @@
+{{/* The worker: private, keeps files on the one volume, and calls the API
+by its long name. One replica: the volume is ReadWriteOnce. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    {{- include "platforms.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "platforms.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      {{- include "platforms.pullSecrets" . | nindent 6 }}
+      containers:
+        - name: worker
+          image: {{ include "platforms.image" . | quote }}
+          args: [worker]
+          ports:
+            - name: http
+              containerPort: 9000
+          env:
+            - name: API_URL
+              value: "http://{{ .Release.Name }}-api.{{ .Release.Namespace }}.svc.cluster.local:8080/internal"
+            {{- include "platforms.secretEnv" (list . "DATABASE_URL") | nindent 12 }}
+          volumeMounts:
+            - name: files
+              mountPath: /data
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+      volumes:
+        - name: files
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-files
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-worker
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: worker
+  ports:
+    - name: http
+      port: 9000
+      targetPort: http
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-files
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}

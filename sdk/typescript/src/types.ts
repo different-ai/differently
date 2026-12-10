@@ -30,8 +30,11 @@ export type SandboxCapability =
   | "fork"
   | "persistence.disk"
   | "ports.expose"
+  | "ports.local"
   | "ssh"
   | "pty"
+  | "lifecycle.pause-checkpoint"
+  | "workspace.restore"
   | "network.egress-control"
   | "gpu"
   | "arch.amd64"
@@ -39,6 +42,34 @@ export type SandboxCapability =
   | "isolation.microvm"
   | "isolation.container"
   | (string & {});
+
+/** Operator-configured installation demo gallery. */
+export interface DemoCatalog {
+  version: 1;
+  browserGateway: boolean;
+  verification?: Record<string, Record<string, { image: string; requirements: string[]; evidence?: string }>>;
+  demos: {
+    id: string;
+    title: string;
+    kind: "sandbox" | "integration";
+    description?: string;
+    enabled?: boolean;
+    hidden?: boolean;
+    recommended?: boolean;
+    template?: string;
+    profile?: string;
+    resources?: Resources;
+    capabilities?: string[];
+    requirements?: string[];
+    ttlSeconds?: number;
+    command?: string[];
+    actionLabel?: string;
+    unavailableReason?: string;
+    port?: { number: number; path?: string };
+    output?: { path: string; mediaType?: string };
+    handoff?: { url?: string; instructions?: string; sample?: string; required?: string[] };
+  }[];
+}
 
 export interface Resources {
   cpu: number;
@@ -58,6 +89,19 @@ export interface Placement {
    * They add to what policies and the classification already require.
    */
   requiredAttestations?: string[];
+  allowedEgress?: EgressMode[];
+}
+
+export type EgressMode = "none" | "allowlist" | "public";
+
+export interface RuntimeSelection {
+  pool: string;
+  adapter: string;
+  runtimeClass: string;
+  region?: string;
+  egress: { mode: EgressMode | "unknown"; allow?: string[] };
+  effectiveCapabilities: SandboxCapability[];
+  unmetPreferences: SandboxCapability[];
 }
 
 export interface CreateSandboxParams {
@@ -70,6 +114,7 @@ export interface CreateSandboxParams {
   profile?: string;
   resources?: Partial<Resources>;
   capabilities?: SandboxCapability[];
+  preferredCapabilities?: SandboxCapability[];
   classification?: string;
   placement?: Placement;
   ttlSeconds?: number;
@@ -85,6 +130,44 @@ export interface CreateSandboxParams {
   maxPausedSeconds?: number;
   /** false keeps the scheduler from pausing this sandbox to make room on a full pool. Default true. */
   preemptible?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+/** Body of POST /v1/sandboxes/preview: a create request, asked about `count` times. */
+export interface PreviewSandboxParams extends CreateSandboxParams {
+  workspaceId?: string;
+  /** How many identical sandboxes to ask about, 1 to 1000. Default 1. */
+  count?: number;
+}
+
+/**
+ * What creating `count` sandboxes like this would do now. Nothing is created,
+ * and the answer can change before the sandboxes are created.
+ */
+export interface SandboxPreview {
+  storageLocality?: StorageLocality;
+  count: number;
+  /** How many requests create would accept: 0 on a refusal, fewer than `count` when a queue limit is reached. */
+  accepted: number;
+  /** Estimate of how many accepted sandboxes could start at once. The rest wait in the queue. */
+  startNow: number;
+  /** The error create would return for the first request past `accepted`. */
+  refusal?: { code: string; message: string; details?: Record<string, string> };
+  /** Why accepted sandboxes beyond `startNow` would wait. */
+  waits?: string;
+  /** The request after operator defaults and the profile apply. */
+  resolved: {
+    projectId: string;
+    template?: string;
+    profile?: string;
+    resources: Resources;
+    capabilities?: string[];
+    preferredCapabilities?: SandboxCapability[];
+    classification: string;
+    ttlSeconds: number;
+  };
+  /** The placement decision for one sandbox of this request. */
+  decision: PlacementDecision;
 }
 
 export interface UpdateSandboxParams {
@@ -121,6 +204,7 @@ export interface SandboxInfo {
   profile?: string;
   resources: Resources;
   capabilities?: string[];
+  preferredCapabilities?: SandboxCapability[];
   classification: string;
   placement?: Placement;
   pool?: string;
@@ -155,9 +239,12 @@ export interface SandboxInfo {
   startedAt?: string;
   endedAt?: string;
   decision?: PlacementDecision;
+  metadata?: Record<string, unknown>;
+  workspaceId?: string;
 }
 
 export interface PlacementDecision {
+  selected?: RuntimeSelection;
   pool?: string;
   strategy: string;
   external: string;
@@ -174,8 +261,10 @@ export interface CandidateEvaluation {
   pool: string;
   trust: string;
   eligible: boolean;
+  unmetPreferences?: SandboxCapability[];
   hasCapacity: boolean;
   estimatedCostPerHour: number;
+  costCurrency?: string;
   rank?: number;
   reasons?: string[];
 }
@@ -236,13 +325,22 @@ export interface Snapshot {
   createdBy: string;
 }
 
+export interface PortOptions {
+  mode?: "native" | "gateway";
+  ttlSeconds?: number;
+}
+
 export interface PortUrl {
   port: number;
   url: string;
+  mode?: "native" | "gateway";
+  pool?: string;
+  expiresAt?: string;
 }
 
 /** Quota limits. Zero or absent means unlimited at that level. */
 export interface Quota {
+  maxStorageBytes?: number;
   maxActiveSandboxes?: number;
   maxQueued?: number;
   maxCPU?: number;
@@ -250,7 +348,6 @@ export interface Quota {
   maxDiskGiB?: number;
   maxTTLSeconds?: number;
   maxSnapshots?: number;
-  poolBudgetsPerHour?: Record<string, number>;
 }
 
 export interface QuotaUsage {
@@ -550,7 +647,14 @@ export interface PoolCapabilities {
   adapter: string;
   trust: string;
   region?: string;
+  /** Whether placement may send new sandboxes here: enabled and not draining. */
   enabled: boolean;
+  /**
+   * The pool is enabled but drained: it takes no new sandboxes and those
+   * running stay. False for a disabled pool, so `enabled` and `draining` both
+   * false means disabled. Older servers leave it out.
+   */
+  draining?: boolean;
   health: string;
   capabilities: string[] | null;
   /** Names of the attestations the pool currently holds. */
@@ -559,6 +663,9 @@ export interface PoolCapabilities {
 
 /** Scope is "global", "org:<id>" or "project:<id>". */
 export interface PlacementPolicy {
+  allowedEgress?: EgressMode[];
+  storage?: StorageRequirements;
+  storagePreferredRegion?: string;
   scope: string;
   allowedPools?: string[];
   deniedPools?: string[];
@@ -655,6 +762,14 @@ export interface AuditVerifyResult {
   headHash?: string;
 }
 
+export interface PoolUsageDetails {
+  running: number;
+  /** Requested resources of currently running sandboxes in this usage row. */
+  resources: Resources;
+  hourlyEstimate: number;
+  costModel?: CostModel;
+}
+
 export interface UsageLine {
   key: string;
   sandboxes: number;
@@ -663,6 +778,9 @@ export interface UsageLine {
   runSeconds: number;
   queueSeconds: number;
   estimatedCost: number;
+  /** Set when all records have configured rates in one currency. */
+  costCurrency?: string;
+  poolDetails?: PoolUsageDetails;
 }
 
 export interface UsageReport {
@@ -772,4 +890,236 @@ export interface VersionInfo {
 export interface Page<T> {
   items: T[];
   nextCursor?: string;
+}
+
+export interface WorkspaceManifest {
+  version: 1;
+  files: { path: string; size: number; mode: number; sha256: string }[];
+}
+
+export interface WorkspaceSeedRef { name: string; version: string }
+export interface WorkspaceSeed extends WorkspaceSeedRef { manifest: WorkspaceManifest; publishedAt?: string }
+export interface WorkspaceSeedUpload {
+  seed: WorkspaceSeed;
+  uploads?: Record<string, { url: string; headers?: Record<string, string> }>;
+}
+
+export interface WorkspaceRequirements {
+  capabilities?: SandboxCapability[];
+  preferredCapabilities?: SandboxCapability[];
+  placement?: Placement;
+}
+
+export interface WorkspaceCreateRequest {
+  requirements?: WorkspaceRequirements;
+  storageId?: string;
+  projectId?: string;
+  directory: string;
+  template: string;
+  classification?: string;
+  seed?: WorkspaceSeedRef;
+  checkpointIntervalSeconds?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface Workspace extends WorkspaceCreateRequest {
+  id: string;
+  projectId: string;
+  generation: number;
+  status: "detached" | "ready" | "restoring" | "storage-detached";
+  sandboxId?: string;
+  operationId?: string;
+  checkpoint?: { id: string; generation: number; committedAt: string; uploadedBlobs: number; reusedBlobs: number; uploadedBytes: number; reusedBytes: number };
+}
+
+export interface WorkspaceOperationRequest {
+  initializeEmpty?: boolean;
+  readCopy?: string;
+  pool?: string;
+  resources?: Partial<Resources>;
+  quiesced?: boolean;
+  sandboxMetadata?: Record<string, unknown>;
+}
+
+export interface WorkspaceOperation {
+  readCopy?: string;
+  id: string;
+  workspaceId: string;
+  kind: "attach" | "checkpoint" | "move" | "recover" | "open";
+  status: "opening" | "waking" | "capturing" | "submitting" | "restoring" | "fencing" | "activating" | "discarding" | "succeeded" | "failed";
+  generation: number;
+  sourceSandboxId?: string;
+  destinationSandboxId?: string;
+  pool?: string;
+  checkpointId?: string;
+  error?: string;
+  createdAt: string;
+  finishedAt?: string;
+  restoredBytes?: number;
+  progress?: string;
+  result?: WorkspaceOpenResult;
+}
+
+export interface WorkspaceOpenResult {
+  sandboxId: string;
+  pool: string;
+  action: "initialized" | "reused" | "resumed" | "restarted" | "restored";
+  statePreserved: "none" | "live" | "memory" | "disk" | "files";
+  processesPreserved: boolean;
+  checkpointAt?: string;
+  selection?: RuntimeSelection;
+}
+
+export interface WorkspaceUsage {
+  storageId?: string;
+  storage?: StorageUsage;
+  workspaceId: string;
+  projectId: string;
+  sandboxId?: string;
+  metadata?: Record<string, unknown>;
+  files: number;
+  logicalBytes: number;
+  retainedBytes: number;
+  uploadedBytes: number;
+  reusedBytes: number;
+  restoredBytes: number;
+  lastCheckpointAt?: string;
+}
+
+export interface StoragePool {
+  name: string;
+  provider: "azure" | "gcs" | "s3";
+  region: string;
+  residency?: string[];
+  computeRegion?: string;
+  ownership: "imported" | "managed";
+  enabled: boolean;
+}
+
+export interface StorageRequirements {
+  pool?: string;
+  providers?: string[];
+  regions?: string[];
+  residency?: string[];
+}
+
+export interface StoragePlacementRequest extends StorageRequirements {
+  projectId?: string;
+  userRegion?: string;
+  computePool?: string;
+  compute?: CreateSandboxParams;
+  coLocation?: "prefer" | "require";
+}
+
+export interface StoragePlacementCandidate {
+  pool: StoragePool;
+  eligible: boolean;
+  reasons?: string[];
+  computePool?: string;
+  computeRegion?: string;
+  crossRegion?: boolean;
+}
+
+export interface StoragePlacementResult {
+  selected?: StoragePlacementCandidate;
+  candidates: StoragePlacementCandidate[];
+}
+
+export interface StorageLocality {
+  computePool: string;
+  computeRegion: string;
+  storageRegion: string;
+  crossRegion?: boolean;
+  crossCloud?: boolean;
+  options: { mode: "keep" | "move" | "read-only-copy"; pool: StoragePool; eligible: boolean; reasons?: string[] }[];
+}
+
+export interface StorageCreateRequest extends StoragePlacementRequest {
+  maxBytes?: number;
+  ttlSeconds?: number;
+  retention?: "retain" | "purge";
+  metadata?: Record<string, unknown>;
+}
+
+export interface StorageUpdateRequest {
+  maxBytes?: number;
+  ttlSeconds?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface StorageUsage {
+  logicalBytes: number;
+  retainedBytes: number;
+  reservedBytes: number;
+  replicaBytes: number;
+  oldCopyBytes: number;
+  uploadedBytes: number;
+  downloadedBytes: number;
+  migratedBytes: number;
+}
+
+export interface StorageProjectUsage {
+  projectId: string;
+  maxBytes: number;
+  usage: StorageUsage;
+}
+
+export interface StorageCopy {
+  id: string;
+  pool: StoragePool;
+  kind: "replica" | "retired";
+  versionId?: string;
+  bytes: number;
+  verifiedAt: string;
+  deleting?: boolean;
+}
+
+export interface StorageAllocation {
+  id: string;
+  projectId: string;
+  home: StoragePool;
+  requirements: StorageRequirements;
+  status: string;
+  retention: "retain" | "purge";
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  expiresAt?: string;
+  releasedAt?: string;
+  currentVersion?: string;
+  lastVerifiedAt?: string;
+  workspaceId?: string;
+  computePool?: string;
+  computeRegion?: string;
+  coLocation?: "prefer" | "require";
+  crossRegion?: boolean;
+  usage: StorageUsage;
+  maxBytes: number;
+  operation?: StorageOperation;
+  copies?: StorageCopy[];
+}
+
+export interface StorageVersionRequest {
+  manifest: WorkspaceManifest;
+  baseVersion?: string;
+}
+
+export interface StorageVersion {
+  id: string;
+  status: string;
+  baseVersion?: string;
+  manifest?: WorkspaceManifest;
+  bytes: number;
+  expiresAt: string;
+  committedAt?: string;
+}
+
+export interface StorageOperation {
+  id: string;
+  kind: "migrate" | "replica";
+  status: string;
+  source?: string;
+  destination?: string;
+  error?: string;
+  createdAt: string;
+  finishedAt?: string;
 }

@@ -1,0 +1,840 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Differently bootstrap for one Azure target with no cluster, whose stacks run on Container Apps: its resource group and state account, a runner identity limited to the resource group that may assign only Key Vault Secrets User there, to service principals other than itself, and a Container Apps job, as that identity, that runs differently cloud apply for the target's network and state and differently apply for its stacks. See docs/architecture/install-from-a-browser.md in the Differently repository."
+  },
+  "outputs": {
+    "job": {
+      "type": "string",
+      "value": "[resourceId(variables('account'), variables('group'), 'Microsoft.App/jobs', variables('runner'))]"
+    },
+    "logs": {
+      "type": "string",
+      "value": "[resourceId(variables('account'), variables('group'), 'Microsoft.OperationalInsights/workspaces', format('{0}-logs', variables('runner')))]"
+    },
+    "rights": {
+      "type": "object",
+      "value": "[variables('rights')]"
+    },
+    "runner": {
+      "type": "object",
+      "value": "[reference(resourceId(variables('account'), variables('group'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-runner', take(variables('target').name, 35))), '2022-09-01').outputs.result.value]"
+    },
+    "state": {
+      "type": "string",
+      "value": "[format('https://{0}.blob.core.windows.net/tfstate/cluster/cluster.tfstate', variables('setup').stateAccount)]"
+    }
+  },
+  "parameters": {
+    "run": {
+      "defaultValue": "[utcNow()]",
+      "metadata": {
+        "description": "Leave as it is: it changes on every deployment, so deploying again runs the runner again."
+      },
+      "type": "string"
+    },
+    "setup": {
+      "metadata": {
+        "description": "Paste the setup that differently cloud bootstrap or the install wizard gives: the target from differently.yaml, the Differently release that runs, its SHA-256 and the state account."
+      },
+      "minLength": 2,
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "apiVersion": "2022-09-01",
+      "location": "[variables('location')]",
+      "name": "[format('differently-{0}-apps-prepare', take(variables('target').name, 35))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "group": {
+            "value": "[variables('group')]"
+          },
+          "location": {
+            "value": "[variables('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "group": {
+              "metadata": {
+                "description": "The target's resource group."
+              },
+              "type": "string"
+            },
+            "location": {
+              "metadata": {
+                "description": "The target's region."
+              },
+              "type": "string"
+            },
+            "tags": {
+              "metadata": {
+                "description": "Ownership tags."
+              },
+              "type": "object"
+            }
+          },
+          "resources": [
+            {
+              "apiVersion": "2022-09-01",
+              "location": "[parameters('location')]",
+              "name": "[parameters('group')]",
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.Resources/resourceGroups"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, 'differently-resource-providers-container-apps')]",
+              "properties": {
+                "assignableScopes": [
+                  "[subscription().id]"
+                ],
+                "description": "Registers the resource providers Differently's stacks on Container Apps and their needs use, and nothing else.",
+                "permissions": [
+                  {
+                    "actions": [
+                      "Microsoft.App/register/action",
+                      "Microsoft.Cache/register/action",
+                      "Microsoft.DBforMySQL/register/action",
+                      "Microsoft.DBforPostgreSQL/register/action",
+                      "Microsoft.Insights/register/action",
+                      "Microsoft.KeyVault/register/action",
+                      "Microsoft.ManagedIdentity/register/action",
+                      "Microsoft.Network/register/action",
+                      "Microsoft.OperationalInsights/register/action",
+                      "Microsoft.RecoveryServices/register/action",
+                      "Microsoft.Resources/subscriptions/providers/read",
+                      "Microsoft.Storage/register/action"
+                    ],
+                    "notActions": []
+                  }
+                ],
+                "roleName": "[format('Differently: register resource providers for Container Apps ({0})', subscription().subscriptionId)]",
+                "type": "CustomRole"
+              },
+              "type": "Microsoft.Authorization/roleDefinitions"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, 'differently-runner-container-apps')]",
+              "properties": {
+                "assignableScopes": [
+                  "[subscription().id]"
+                ],
+                "description": "Deploys a Differently target's stacks on Container Apps, and what their needs' recipes create, in the resource group it is assigned on. It assigns no role.",
+                "permissions": [
+                  {
+                    "actions": [
+                      "Microsoft.App/*",
+                      "Microsoft.Authorization/locks/read",
+                      "Microsoft.Authorization/locks/write",
+                      "Microsoft.Cache/*",
+                      "Microsoft.DBforMySQL/*",
+                      "Microsoft.DBforPostgreSQL/*",
+                      "Microsoft.Insights/diagnosticSettings/*",
+                      "Microsoft.KeyVault/*",
+                      "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
+                      "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
+                      "Microsoft.ManagedIdentity/userAssignedIdentities/read",
+                      "Microsoft.ManagedIdentity/userAssignedIdentities/write",
+                      "Microsoft.Network/*",
+                      "Microsoft.OperationalInsights/*",
+                      "Microsoft.RecoveryServices/*",
+                      "Microsoft.Resources/deployments/read",
+                      "Microsoft.Resources/subscriptions/resourceGroups/read",
+                      "Microsoft.Resources/subscriptions/resourceGroups/resources/read",
+                      "Microsoft.Storage/storageAccounts/fileServices/*",
+                      "Microsoft.Storage/storageAccounts/listKeys/action",
+                      "Microsoft.Storage/storageAccounts/read",
+                      "Microsoft.Storage/storageAccounts/write"
+                    ],
+                    "notActions": []
+                  }
+                ],
+                "roleName": "[format('Differently: deploy stacks on Container Apps ({0})', subscription().subscriptionId)]",
+                "type": "CustomRole"
+              },
+              "type": "Microsoft.Authorization/roleDefinitions"
+            }
+          ]
+        }
+      },
+      "subscriptionId": "[variables('account')]",
+      "type": "Microsoft.Resources/deployments"
+    },
+    {
+      "apiVersion": "2022-09-01",
+      "dependsOn": [
+        "[subscriptionResourceId(variables('account'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-prepare', take(variables('target').name, 35)))]"
+      ],
+      "name": "[format('differently-{0}-apps-state', take(variables('target').name, 35))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "identity": {
+            "value": "[variables('identity')]"
+          },
+          "location": {
+            "value": "[variables('location')]"
+          },
+          "rights": {
+            "value": "[variables('rights')]"
+          },
+          "stateAccount": {
+            "value": "[variables('setup').stateAccount]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "outputs": {
+            "clientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').clientId]"
+            },
+            "identityId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]"
+            },
+            "principalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]"
+            },
+            "rights": {
+              "type": "object",
+              "value": "[parameters('rights')]"
+            }
+          },
+          "parameters": {
+            "identity": {
+              "metadata": {
+                "description": "The runner's identity."
+              },
+              "type": "string"
+            },
+            "location": {
+              "metadata": {
+                "description": "The target's region."
+              },
+              "type": "string"
+            },
+            "rights": {
+              "metadata": {
+                "description": "The rights this template gives the runner, as its release declares them."
+              },
+              "type": "object"
+            },
+            "stateAccount": {
+              "metadata": {
+                "description": "The state account."
+              },
+              "type": "string"
+            },
+            "tags": {
+              "metadata": {
+                "description": "Ownership tags."
+              },
+              "type": "object"
+            }
+          },
+          "resources": [
+            {
+              "apiVersion": "2023-01-31",
+              "location": "[parameters('location')]",
+              "name": "[parameters('identity')]",
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+            },
+            {
+              "apiVersion": "2023-05-01",
+              "kind": "StorageV2",
+              "location": "[parameters('location')]",
+              "name": "[parameters('stateAccount')]",
+              "properties": {
+                "allowBlobPublicAccess": false,
+                "allowSharedKeyAccess": false,
+                "minimumTlsVersion": "TLS1_2",
+                "supportsHttpsTrafficOnly": true
+              },
+              "sku": {
+                "name": "Standard_LRS"
+              },
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.Storage/storageAccounts"
+            },
+            {
+              "apiVersion": "2023-05-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('stateAccount'))]"
+              ],
+              "name": "[format('{0}/default', parameters('stateAccount'))]",
+              "properties": {
+                "isVersioningEnabled": true
+              },
+              "type": "Microsoft.Storage/storageAccounts/blobServices"
+            },
+            {
+              "apiVersion": "2023-05-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('stateAccount'), 'default')]"
+              ],
+              "name": "[format('{0}/default/tfstate', parameters('stateAccount'))]",
+              "properties": {
+                "publicAccess": "None"
+              },
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]"
+              ],
+              "name": "[guid(resourceGroup().id, parameters('identity'), 'runner')]",
+              "properties": {
+                "description": "Differently's runner: creates the stacks' Container Apps, their identities, logs, file shares and backups, and what the needs' recipes create, in the target's resource group.",
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(subscription().id, 'differently-runner-container-apps'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]"
+              ],
+              "name": "[guid(resourceGroup().id, parameters('identity'), 'key-vault-secrets-officer')]",
+              "properties": {
+                "description": "Differently's runner: writes the passwords the needs' recipes generate into the Key Vaults they create there.",
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7')]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]"
+              ],
+              "name": "[guid(resourceGroup().id, parameters('identity'), 'role-based-access-control-administrator')]",
+              "properties": {
+                "condition": "[concat('((!(ActionMatches{''Microsoft.Authorization/roleAssignments/write''})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4633458b-17de-408a-b874-0445c86b69e6} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {''ServicePrincipal''} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId, '})) AND ((!(ActionMatches{''Microsoft.Authorization/roleAssignments/delete''})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {4633458b-17de-408a-b874-0445c86b69e6} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {''ServicePrincipal''} AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId, '}))')]",
+                "conditionVersion": "2.0",
+                "description": "Differently's runner may assign only Key Vault Secrets User, to service principals other than itself: it gives Key Vault Secrets User on the vaults in the target's group; the recipe assigns it to each stack's identity on its own vault.",
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168')]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments"
+            },
+            {
+              "apiVersion": "2022-04-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity'))]",
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('stateAccount'))]"
+              ],
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('stateAccount')), parameters('identity'), 'storage-blob-data-contributor')]",
+              "properties": {
+                "description": "Differently's runner: keeps cloud apply's state and the needs' state.",
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identity')), '2023-01-31').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]"
+              },
+              "scope": "[format('Microsoft.Storage/storageAccounts/{0}', parameters('stateAccount'))]",
+              "type": "Microsoft.Authorization/roleAssignments"
+            }
+          ]
+        }
+      },
+      "resourceGroup": "[variables('group')]",
+      "subscriptionId": "[variables('account')]",
+      "type": "Microsoft.Resources/deployments"
+    },
+    {
+      "apiVersion": "2022-09-01",
+      "dependsOn": [
+        "[resourceId(variables('account'), variables('group'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-state', take(variables('target').name, 35)))]"
+      ],
+      "location": "[variables('location')]",
+      "name": "[format('differently-{0}-apps-register', take(variables('target').name, 35))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "principalId": {
+            "value": "[reference(resourceId(variables('account'), variables('group'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-state', take(variables('target').name, 35))), '2022-09-01').outputs.principalId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "principalId": {
+              "metadata": {
+                "description": "The runner's identity."
+              },
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, parameters('principalId'), 'differently-resource-providers-container-apps')]",
+              "properties": {
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(subscription().id, 'differently-resource-providers-container-apps'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments"
+            }
+          ]
+        }
+      },
+      "subscriptionId": "[variables('account')]",
+      "type": "Microsoft.Resources/deployments"
+    },
+    {
+      "apiVersion": "2022-09-01",
+      "dependsOn": [
+        "[subscriptionResourceId(variables('account'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-register', take(variables('target').name, 35)))]"
+      ],
+      "name": "[format('differently-{0}-apps-runner', take(variables('target').name, 35))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "clientId": {
+            "value": "[reference(resourceId(variables('account'), variables('group'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-state', take(variables('target').name, 35))), '2022-09-01').outputs.clientId.value]"
+          },
+          "environment": {
+            "value": "[variables('runner')]"
+          },
+          "identityId": {
+            "value": "[reference(resourceId(variables('account'), variables('group'), 'Microsoft.Resources/deployments', format('differently-{0}-apps-state', take(variables('target').name, 35))), '2022-09-01').outputs.identityId.value]"
+          },
+          "job": {
+            "value": "[variables('runner')]"
+          },
+          "kind": {
+            "value": "[variables('setup').kind]"
+          },
+          "location": {
+            "value": "[variables('location')]"
+          },
+          "logs": {
+            "value": "[format('{0}-logs', variables('runner'))]"
+          },
+          "release": {
+            "value": "[variables('setup').release]"
+          },
+          "run": {
+            "value": "[parameters('run')]"
+          },
+          "script": {
+            "value": "[format('differently-{0}-apps', take(variables('target').name, 40))]"
+          },
+          "setup": {
+            "value": "[parameters('setup')]"
+          },
+          "setupVersion": {
+            "value": "[string(variables('setup').version)]"
+          },
+          "sha256": {
+            "value": "[variables('setup').sha256]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "outputs": {
+            "result": {
+              "type": "object",
+              "value": "[reference(resourceId('Microsoft.Resources/deploymentScripts', parameters('script')), '2023-08-01').outputs]"
+            }
+          },
+          "parameters": {
+            "clientId": {
+              "metadata": {
+                "description": "Its client ID."
+              },
+              "type": "string"
+            },
+            "environment": {
+              "metadata": {
+                "description": "The job's Container Apps environment."
+              },
+              "type": "string"
+            },
+            "identityId": {
+              "metadata": {
+                "description": "The runner's identity."
+              },
+              "type": "string"
+            },
+            "job": {
+              "metadata": {
+                "description": "The runner's Container Apps job."
+              },
+              "type": "string"
+            },
+            "kind": {
+              "metadata": {
+                "description": "What the runner deploys."
+              },
+              "type": "string"
+            },
+            "location": {
+              "metadata": {
+                "description": "The target's region."
+              },
+              "type": "string"
+            },
+            "logs": {
+              "metadata": {
+                "description": "The Log Analytics workspace that keeps the job's log."
+              },
+              "type": "string"
+            },
+            "release": {
+              "metadata": {
+                "description": "The Differently release."
+              },
+              "type": "string"
+            },
+            "run": {
+              "metadata": {
+                "description": "Changes on every deployment."
+              },
+              "type": "string"
+            },
+            "script": {
+              "metadata": {
+                "description": "The deployment script's name."
+              },
+              "type": "string"
+            },
+            "setup": {
+              "metadata": {
+                "description": "The setup, as it was pasted."
+              },
+              "type": "string"
+            },
+            "setupVersion": {
+              "metadata": {
+                "description": "The setup's version."
+              },
+              "type": "string"
+            },
+            "sha256": {
+              "metadata": {
+                "description": "Its SHA-256."
+              },
+              "type": "string"
+            },
+            "tags": {
+              "metadata": {
+                "description": "Ownership tags."
+              },
+              "type": "object"
+            }
+          },
+          "resources": [
+            {
+              "apiVersion": "2023-09-01",
+              "location": "[parameters('location')]",
+              "name": "[parameters('logs')]",
+              "properties": {
+                "retentionInDays": 30,
+                "sku": {
+                  "name": "PerGB2018"
+                }
+              },
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.OperationalInsights/workspaces"
+            },
+            {
+              "apiVersion": "2024-03-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('logs'))]"
+              ],
+              "location": "[parameters('location')]",
+              "name": "[parameters('environment')]",
+              "properties": {
+                "appLogsConfiguration": {
+                  "destination": "log-analytics",
+                  "logAnalyticsConfiguration": {
+                    "customerId": "[reference(resourceId('Microsoft.OperationalInsights/workspaces', parameters('logs')), '2023-09-01').customerId]",
+                    "sharedKey": "[listKeys(resourceId('Microsoft.OperationalInsights/workspaces', parameters('logs')), '2023-09-01').primarySharedKey]"
+                  }
+                }
+              },
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.App/managedEnvironments"
+            },
+            {
+              "apiVersion": "2024-03-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.App/managedEnvironments', parameters('environment'))]"
+              ],
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[parameters('identityId')]": {}
+                }
+              },
+              "location": "[parameters('location')]",
+              "name": "[parameters('job')]",
+              "properties": {
+                "configuration": {
+                  "manualTriggerConfig": {
+                    "parallelism": 1,
+                    "replicaCompletionCount": 1
+                  },
+                  "replicaRetryLimit": 0,
+                  "replicaTimeout": 7200,
+                  "triggerType": "Manual"
+                },
+                "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('environment'))]",
+                "template": {
+                  "containers": [
+                    {
+                      "args": [
+                        "#!/bin/bash\n# Differently's runner: checks where it is and what it downloads, then runs\n# the release's runner for one target, as this job's identity.\nset -euo pipefail\numask 077\nfail() { echo \"differently: $*\" >&2; exit 1; }\n\n# A job signs in as its identity itself.\naz login --identity --client-id \"$AZURE_CLIENT_ID\" --output none\n\nhere=$(az account show --query id --output tsv)\n[ \"$here\" = \"$DIFFERENTLY_SUBSCRIPTION\" ] ||\n  fail \"this runs in subscription $here, not $DIFFERENTLY_SUBSCRIPTION from the setup; nothing was downloaded or created\"\n[ \"$DIFFERENTLY_SETUP_VERSION\" = \"2\" ] ||\n  fail \"this template reads setup version 2; copy the setup again from differently cloud bootstrap\"\n[ \"$DIFFERENTLY_KIND\" = \"container-apps\" ] ||\n  fail \"this template deploys a target of kind container-apps, and the setup is for $DIFFERENTLY_KIND: open the link differently cloud bootstrap gives with it\"\ncase \"$DIFFERENTLY_RELEASE\" in\n  v[0-9]*.[0-9]*.[0-9]*) ;;\n  *) fail \"$DIFFERENTLY_RELEASE is not a release\" ;;\nesac\ncase \"$DIFFERENTLY_RELEASE$DIFFERENTLY_RELEASE_SHA256\" in\n  *[!A-Za-z0-9.-]*) fail \"the release or its SHA-256 has characters neither may have\" ;;\nesac\n\n# New role assignments take a few minutes to reach every region.\nfor _ in $(seq 1 30); do\n  az rest --method get --url \"https://management.azure.com${DIFFERENTLY_JOB}?api-version=2024-03-01\" --output none 2>/dev/null && break\n  sleep 20\ndone\n\nwork=$(mktemp -d)\nbin=\"$work/bin\"\nmkdir -p \"$bin\" \"$work/home\"\nexport PATH=\"$bin:$PATH\" HOME=\"$work/home\"\nfetch() {\n  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --output \"$3\" \"$1\"\n  got=$(sha256sum \"$3\" | cut -d ' ' -f 1)\n  [ \"$got\" = \"$2\" ] || fail \"$1 does not match its SHA-256 (expected $2, got $got); nothing was run\"\n}\n\nname=\"differently_${DIFFERENTLY_RELEASE}_linux_amd64\"\nfetch \"https://github.com/different-ai/differently/releases/download/$DIFFERENTLY_RELEASE/$name.tar.gz\" \"$DIFFERENTLY_RELEASE_SHA256\" \"$work/differently.tar.gz\"\ntar -xzf \"$work/differently.tar.gz\" -C \"$work\" \"$name/differently\"\ninstall -m 0755 \"$work/$name/differently\" \"$bin/differently\"\nfetch https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 \"$work/tofu.tar.gz\"\ntar -xzf \"$work/tofu.tar.gz\" -C \"$work\" tofu\ninstall -m 0755 \"$work/tofu\" \"$bin/tofu\"\nfetch https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6 \"$bin/kubectl\"\nchmod 0755 \"$bin/kubectl\"\nfetch https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 \"$work/helm.tar.gz\"\ntar -xzf \"$work/helm.tar.gz\" -C \"$work\" linux-amd64/helm\ninstall -m 0755 \"$work/linux-amd64/helm\" \"$bin/helm\"\n\n# The release checks its approval again, then deploys the target's network\n# and state, then its stacks.\nprintf '%s' \"$DIFFERENTLY_SETUP\" >\"$work/setup.json\"\ncd \"$work\"\ndifferently cloud bootstrap run --setup setup.json --in-job\n"
+                      ],
+                      "command": [
+                        "/bin/bash",
+                        "-c"
+                      ],
+                      "env": [
+                        {
+                          "name": "DIFFERENTLY_SETUP",
+                          "value": "[parameters('setup')]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_SETUP_VERSION",
+                          "value": "[parameters('setupVersion')]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_KIND",
+                          "value": "[parameters('kind')]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_RELEASE",
+                          "value": "[parameters('release')]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_RELEASE_SHA256",
+                          "value": "[parameters('sha256')]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_SUBSCRIPTION",
+                          "value": "[subscription().subscriptionId]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_RESOURCE_GROUP",
+                          "value": "[resourceGroup().name]"
+                        },
+                        {
+                          "name": "DIFFERENTLY_JOB",
+                          "value": "[resourceId('Microsoft.App/jobs', parameters('job'))]"
+                        },
+                        {
+                          "name": "AZURE_CLIENT_ID",
+                          "value": "[parameters('clientId')]"
+                        },
+                        {
+                          "name": "ARM_USE_CLI",
+                          "value": "true"
+                        }
+                      ],
+                      "image": "mcr.microsoft.com/azure-cli:2.92.0@sha256:a4e2660b4099b76f02001a9316a0eb0dc56e330b5f7d1d1312c932200645bf26",
+                      "name": "runner",
+                      "resources": {
+                        "cpu": 1,
+                        "memory": "2Gi"
+                      }
+                    }
+                  ]
+                }
+              },
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.App/jobs"
+            },
+            {
+              "apiVersion": "2023-08-01",
+              "dependsOn": [
+                "[resourceId('Microsoft.App/jobs', parameters('job'))]"
+              ],
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[parameters('identityId')]": {}
+                }
+              },
+              "kind": "AzureCLI",
+              "location": "[parameters('location')]",
+              "name": "[parameters('script')]",
+              "properties": {
+                "azCliVersion": "2.92.0",
+                "cleanupPreference": "OnSuccess",
+                "environmentVariables": [
+                  {
+                    "name": "DIFFERENTLY_SETUP",
+                    "value": "[parameters('setup')]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_SETUP_VERSION",
+                    "value": "[parameters('setupVersion')]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_KIND",
+                    "value": "[parameters('kind')]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_RELEASE",
+                    "value": "[parameters('release')]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_RELEASE_SHA256",
+                    "value": "[parameters('sha256')]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_SUBSCRIPTION",
+                    "value": "[subscription().subscriptionId]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_RESOURCE_GROUP",
+                    "value": "[resourceGroup().name]"
+                  },
+                  {
+                    "name": "DIFFERENTLY_JOB",
+                    "value": "[resourceId('Microsoft.App/jobs', parameters('job'))]"
+                  }
+                ],
+                "forceUpdateTag": "[parameters('run')]",
+                "retentionInterval": "PT1H",
+                "scriptContent": "#!/bin/bash\n# Differently's runner: checks where it is and what it downloads, then runs\n# the release's runner for one target, as this deployment's identity.\nset -euo pipefail\numask 077\nfail() { echo \"differently: $*\" >&2; exit 1; }\n\nhere=$(az account show --query id --output tsv)\n[ \"$here\" = \"$DIFFERENTLY_SUBSCRIPTION\" ] ||\n  fail \"this runs in subscription $here, not $DIFFERENTLY_SUBSCRIPTION from the setup; nothing was downloaded or created\"\n[ \"$DIFFERENTLY_SETUP_VERSION\" = \"2\" ] ||\n  fail \"this template reads setup version 2; copy the setup again from differently cloud bootstrap\"\n[ \"$DIFFERENTLY_KIND\" = \"container-apps\" ] ||\n  fail \"this template deploys a target of kind container-apps, and the setup is for $DIFFERENTLY_KIND: open the link differently cloud bootstrap gives with it\"\ncase \"$DIFFERENTLY_RELEASE\" in\n  v[0-9]*.[0-9]*.[0-9]*) ;;\n  *) fail \"$DIFFERENTLY_RELEASE is not a release\" ;;\nesac\ncase \"$DIFFERENTLY_RELEASE$DIFFERENTLY_RELEASE_SHA256\" in\n  *[!A-Za-z0-9.-]*) fail \"the release or its SHA-256 has characters neither may have\" ;;\nesac\n\n# New role assignments take a few minutes to reach every region.\nfor _ in $(seq 1 30); do\n  az rest --method get --url \"https://management.azure.com${DIFFERENTLY_JOB}?api-version=2024-03-01\" --output none 2>/dev/null && break\n  sleep 20\ndone\n\nwork=$(mktemp -d)\nbin=\"$work/bin\"\nmkdir -p \"$bin\" \"$work/home\"\nexport PATH=\"$bin:$PATH\" HOME=\"$work/home\"\nfetch() {\n  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --output \"$3\" \"$1\"\n  got=$(sha256sum \"$3\" | cut -d ' ' -f 1)\n  [ \"$got\" = \"$2\" ] || fail \"$1 does not match its SHA-256 (expected $2, got $got); nothing was run\"\n}\n\nname=\"differently_${DIFFERENTLY_RELEASE}_linux_amd64\"\nfetch \"https://github.com/different-ai/differently/releases/download/$DIFFERENTLY_RELEASE/$name.tar.gz\" \"$DIFFERENTLY_RELEASE_SHA256\" \"$work/differently.tar.gz\"\ntar -xzf \"$work/differently.tar.gz\" -C \"$work\" \"$name/differently\"\ninstall -m 0755 \"$work/$name/differently\" \"$bin/differently\"\nfetch https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44 \"$work/tofu.tar.gz\"\ntar -xzf \"$work/tofu.tar.gz\" -C \"$work\" tofu\ninstall -m 0755 \"$work/tofu\" \"$bin/tofu\"\nfetch https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6 \"$bin/kubectl\"\nchmod 0755 \"$bin/kubectl\"\nfetch https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 \"$work/helm.tar.gz\"\ntar -xzf \"$work/helm.tar.gz\" -C \"$work\" linux-amd64/helm\ninstall -m 0755 \"$work/linux-amd64/helm\" \"$bin/helm\"\n\n# The release decides what its runner does: it checks that the approval\n# gave it every right it needs, and stops with a new approval link if not,\n# before it changes anything; then it starts the runner's job, which\n# deploys the target and its stacks, and waits for it to end.\nprintf '%s' \"$DIFFERENTLY_SETUP\" >\"$work/setup.json\"\ncd \"$work\"\ndifferently cloud bootstrap run --setup setup.json --job \"$DIFFERENTLY_JOB\" >\"$AZ_SCRIPTS_OUTPUT_PATH\"\n",
+                "timeout": "PT2H"
+              },
+              "tags": "[parameters('tags')]",
+              "type": "Microsoft.Resources/deploymentScripts"
+            }
+          ]
+        }
+      },
+      "resourceGroup": "[variables('group')]",
+      "subscriptionId": "[variables('account')]",
+      "type": "Microsoft.Resources/deployments"
+    }
+  ],
+  "variables": {
+    "account": "[variables('target').account]",
+    "group": "[variables('target').resourceGroup]",
+    "identity": "[format('differently-{0}-runner', take(variables('target').name, 40))]",
+    "location": "[variables('target').location]",
+    "rights": {
+      "cloud": "azure",
+      "format": 1,
+      "grants": [
+        {
+          "actions": [
+            "Microsoft.App/*",
+            "Microsoft.Authorization/locks/read",
+            "Microsoft.Authorization/locks/write",
+            "Microsoft.Cache/*",
+            "Microsoft.DBforMySQL/*",
+            "Microsoft.DBforPostgreSQL/*",
+            "Microsoft.Insights/diagnosticSettings/*",
+            "Microsoft.KeyVault/*",
+            "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
+            "Microsoft.ManagedIdentity/userAssignedIdentities/delete",
+            "Microsoft.ManagedIdentity/userAssignedIdentities/read",
+            "Microsoft.ManagedIdentity/userAssignedIdentities/write",
+            "Microsoft.Network/*",
+            "Microsoft.OperationalInsights/*",
+            "Microsoft.RecoveryServices/*",
+            "Microsoft.Resources/deployments/read",
+            "Microsoft.Resources/subscriptions/resourceGroups/read",
+            "Microsoft.Resources/subscriptions/resourceGroups/resources/read",
+            "Microsoft.Storage/storageAccounts/fileServices/*",
+            "Microsoft.Storage/storageAccounts/listKeys/action",
+            "Microsoft.Storage/storageAccounts/read",
+            "Microsoft.Storage/storageAccounts/write"
+          ],
+          "scope": "resourceGroup",
+          "why": "creates the stacks' Container Apps, their identities, logs, file shares and backups, and what the needs' recipes create, in the target's resource group"
+        },
+        {
+          "role": "Key Vault Secrets Officer",
+          "scope": "resourceGroup",
+          "why": "writes the passwords the needs' recipes generate into the Key Vaults they create there"
+        },
+        {
+          "assigns": [
+            "Key Vault Secrets User"
+          ],
+          "role": "Role Based Access Control Administrator",
+          "scope": "resourceGroup",
+          "why": "gives Key Vault Secrets User on the vaults in the target's group; the recipe assigns it to each stack's identity on its own vault"
+        },
+        {
+          "role": "Storage Blob Data Contributor",
+          "scope": "stateAccount",
+          "why": "keeps cloud apply's state and the needs' state"
+        },
+        {
+          "actions": [
+            "Microsoft.App/register/action",
+            "Microsoft.Cache/register/action",
+            "Microsoft.DBforMySQL/register/action",
+            "Microsoft.DBforPostgreSQL/register/action",
+            "Microsoft.Insights/register/action",
+            "Microsoft.KeyVault/register/action",
+            "Microsoft.ManagedIdentity/register/action",
+            "Microsoft.Network/register/action",
+            "Microsoft.OperationalInsights/register/action",
+            "Microsoft.RecoveryServices/register/action",
+            "Microsoft.Resources/subscriptions/providers/read",
+            "Microsoft.Storage/register/action"
+          ],
+          "scope": "subscription",
+          "why": "registers the resource providers the stacks and their needs use"
+        }
+      ],
+      "holder": "runner"
+    },
+    "runner": "[format('dfy-{0}', uniqueString(variables('account'), variables('group'), variables('target').name))]",
+    "setup": "[json(parameters('setup'))]",
+    "tags": {
+      "differently-installation": "[variables('setup').file.installation]",
+      "managed-by": "differently"
+    },
+    "target": "[first(variables('setup').file.targets)]"
+  }
+}

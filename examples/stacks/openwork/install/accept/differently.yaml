@@ -1,0 +1,29 @@
+# Level 1, accept. The chart and its version, where it runs, a size and the
+# two answers only you have. Everything else is the chart's own description
+# (since 0.18.79 the chart carries one) and Differently's recipe: on this
+# target the `small` profile runs the database as Cloud SQL for MySQL.
+#
+# This file has not been applied as written. On 2026-12-09 (Los Angeles) a
+# stack from another file, with the same chart version, the `small` profile
+# and deletion protection off, ran on Google Cloud (`openwork-fresh` in
+# docs/stacks/verification.md). See ../../README.md.
+version: 2
+installation: acme
+
+targets:
+  gcp-prod: {cloud: gcp, account: acme-prod, location: us-central1}
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: 0.18.79
+    # The chart and its images are private: a GitHub login and a token that
+    # may read packages, each in an environment variable.
+    registry:
+      username: env:OPENWORK_REGISTRY_USERNAME
+      password: env:OPENWORK_REGISTRY_TOKEN
+    target: gcp-prod
+    profile: small
+    inputs:
+      address: openwork.acme.com
+      adminEmail: it@acme.com

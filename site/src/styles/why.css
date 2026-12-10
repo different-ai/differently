@@ -1,0 +1,48 @@
+/* The case page (why-open.astro) and the Y Combinator badge, which the landing page uses too. */
+.yc { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 20px; font: 400 0.75rem var(--sans); color: var(--muted); text-decoration: none; }
+.yc:hover { color: var(--ink); }
+.yc-mark { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 3px; font: 600 0.5625rem/1 var(--sans); }
+
+.why-two { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px; align-items: start; }
+.why-two .section-head { margin-bottom: 0; }
+@media (max-width: 800px) { .why-two { grid-template-columns: 1fr; gap: 32px; } }
+.holds { margin: 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.holds > div { padding: 18px 22px; display: grid; grid-template-columns: 96px 1fr; gap: 16px; }
+.holds > div + div { border-top: 1px solid var(--line); }
+.holds dt { font: 500 0.8125rem var(--mono); color: var(--ink); padding-top: 2px; }
+.holds dd { margin: 0; color: var(--muted); font-size: 0.9375rem; }
+
+.laws { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+.laws table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; min-width: 760px; }
+.laws th, .laws td { text-align: left; padding: 18px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.laws tbody tr:last-child > * { border-bottom: 0; }
+.laws thead th { font-size: 0.8125rem; font-weight: 500; color: var(--muted); }
+.laws tbody th { width: 18%; font-weight: 400; }
+.laws tbody th b { display: block; font-weight: 600; }
+.laws tbody th span { display: block; margin-top: 6px; font: 0.75rem/1.4 var(--mono); color: var(--muted); }
+.laws td { color: var(--muted); width: 41%; }
+.laws td:last-child { color: var(--ink); background: var(--surface); }
+
+.policy-sample { margin-top: 40px; max-width: 720px; }
+.policy-sample .eyebrow { margin-bottom: 12px; }
+.policy-sample pre { margin: 0; padding: 20px 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--code-bg); overflow-x: auto; font: 0.8125rem/1.7 var(--mono); }
+
+.split.one > div { background: none; }
+.pairs { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px 40px; }
+.pairs dt { font-weight: 600; font-size: 0.9375rem; }
+.pairs dd { margin: 4px 0 0; color: var(--muted); font-size: 0.9375rem; }
+
+/* Landing page: the case, in brief. */
+.case-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 32px; margin-bottom: 40px; }
+.case-grid h3 { margin-bottom: 8px; }
+.case-grid p { color: var(--muted); font-size: 0.9375rem; margin: 0; }
+.eu-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 32px; padding: 0; list-style: none; }
+.eu-strip li { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; font: 0.8125rem var(--mono); color: var(--muted); }
+.eu-strip li b { color: var(--ink); font-weight: 500; }
+.hero-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+.hero-badges .pill { margin-bottom: 0; }
+.yc-under { margin: 20px 0 0; }
+.yc-under .yc { margin: 0; }
+.yc-under + .lede { margin-top: 20px; }
+.case .btn { margin-top: 0; }
+.hero.why h1 { font-size: clamp(2.25rem, 5.5vw, 3.75rem); }

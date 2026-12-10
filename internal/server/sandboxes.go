@@ -23,13 +23,23 @@ import (
 // KnownFeatures are the capability names a request may ask for.
 var KnownFeatures = []string{
 	adapter.FeatureExec, adapter.FeatureExecStream, adapter.FeatureFiles, adapter.FeatureStopStart, adapter.FeaturePauseResume,
-	adapter.FeatureSnapshotDisk, adapter.FeatureSnapshotMem, adapter.FeatureFork, adapter.FeaturePersistDisk, adapter.FeaturePorts,
+	adapter.FeatureSnapshotDisk, adapter.FeatureSnapshotMem, adapter.FeatureFork, adapter.FeaturePersistDisk, adapter.FeaturePorts, adapter.FeatureLocalPorts,
 	adapter.FeatureSSH, adapter.FeaturePTY, adapter.FeatureEgressControl, adapter.FeatureGPU, adapter.FeatureArchAMD64,
-	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer,
+	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer, adapter.FeatureWorkspaceRestore, adapter.FeaturePauseCheckpoint,
+}
+
+func validateCapabilities(features []string) error {
+	for _, feature := range features {
+		if !slices.Contains(KnownFeatures, feature) {
+			return api.Errorf(api.CodeInvalidRequest, "unknown capability %q", feature)
+		}
+	}
+	return nil
 }
 
 func (s *Server) sandboxRoutes(authed func(string, handlerFunc)) {
 	authed("POST /v1/sandboxes", s.createSandbox)
+	authed("POST /v1/sandboxes/preview", s.previewSandbox)
 	authed("GET /v1/sandboxes", s.listSandboxes)
 	authed("GET /v1/sandboxes/{id}", s.getSandbox)
 	authed("PATCH /v1/sandboxes/{id}", s.updateSandbox)
@@ -47,6 +57,9 @@ func (s *Server) sandboxRoutes(authed func(string, handlerFunc)) {
 	authed("POST /v1/sandboxes/{id}/snapshots", s.createSnapshot)
 	authed("POST /v1/sandboxes/{id}/fork", s.forkSandbox)
 	authed("POST /v1/sandboxes/{id}/ports", s.exposePort)
+	authed("GET /v1/sandboxes/{id}/local-port/{port}", s.localPort)
+	authed("/v1/sandboxes/{id}/local-port/{port}/{rest...}", s.localPort)
+	authed("DELETE /v1/sandboxes/{id}/ports/{port}", s.revokePortRoute)
 	authed("POST /v1/sandboxes/{id}/keepalive", s.keepalive)
 	authed("GET /v1/snapshots", s.listSnapshots)
 	authed("GET /v1/snapshots/{id}", s.getSnapshot)
@@ -212,11 +225,15 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 	case resources.DiskGiB < 0 || resources.DiskGiB > 16384:
 		return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "resources.diskGiB must be between 0 and 16384")
 	}
-	for _, c := range caps {
-		if !slices.Contains(KnownFeatures, c) {
-			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "unknown capability %q", c)
-		}
+	if err := validateCapabilities(caps); err != nil {
+		return store.SandboxRecord{}, err
 	}
+	if err := validateCapabilities(req.PreferredCapabilities); err != nil {
+		return store.SandboxRecord{}, err
+	}
+	preferred := slices.Clone(req.PreferredCapabilities)
+	slices.Sort(preferred)
+	preferred = slices.Compact(preferred)
 	class := req.Classification
 	if class == "" {
 		class = s.Config.Defaults.Classification
@@ -230,6 +247,9 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 		}
 		if pl.External != "" && !policy.ValidExternal(pl.External) {
 			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "placement.external must be never, overflow or allowed")
+		}
+		if err := config.ValidateEgressModes(pl.AllowedEgress); err != nil {
+			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "placement.allowedEgress: %v", err)
 		}
 		if err := config.ValidateAttestationNames(pl.RequiredAttestations...); err != nil {
 			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "placement.requiredAttestations: %v", err)
@@ -260,11 +280,14 @@ func (s *Server) buildSandbox(ctx context.Context, p auth.Principal, req api.Cre
 			return store.SandboxRecord{}, api.Errorf(api.CodeInvalidRequest, "label prefix differently.dev/ is reserved")
 		}
 	}
+	if err := req.Metadata.Validate(); err != nil {
+		return store.SandboxRecord{}, err
+	}
 	now := s.now()
 	rec := store.SandboxRecord{
 		Sandbox: api.Sandbox{
 			ID: id.New("sbx"), OrgID: org.ID, ProjectID: proj.ID, Status: api.StatusQueued, Template: template, Profile: profileName,
-			Resources: resources, Capabilities: caps, Classification: class, Placement: req.Placement, Labels: req.Labels,
+			Resources: resources, Capabilities: caps, PreferredCapabilities: preferred, Classification: class, Placement: req.Placement, Labels: req.Labels, Metadata: req.Metadata,
 			Priority: req.Priority, TTLSeconds: ttl, CreatedBy: p.Actor(), CreatedAt: now, UpdatedAt: now, FromSnapshot: req.FromSnapshot,
 			IdleTimeoutSeconds: idle, LastActivityAt: &now,
 			MaxRunSeconds: maxRun, MaxPausedSeconds: maxPaused, Preemptible: req.Preemptible == nil || *req.Preemptible,
@@ -446,18 +469,33 @@ const backendExpiryGrace = 5 * time.Minute
 // moveBackendExpiry keeps a backend's TTL backstop behind Differently's
 // expiry when the TTL changes. Backends without one are left alone.
 func (s *Server) moveBackendExpiry(ctx context.Context, rec store.SandboxRecord) error {
-	a, err := s.Pools.Adapter(rec.Pool)
-	if err != nil {
-		return nil
+	for range 3 {
+		a, err := s.Pools.Adapter(rec.Pool)
+		if err != nil {
+			return api.Errorf(api.CodeProviderUnavailable, "TTL saved but pool unavailable; retry the update")
+		}
+		ex, ok := a.(adapter.Expirer)
+		if !ok {
+			return nil
+		}
+		if err := ex.SetExpiry(ctx, rec.BackendRef, rec.ExpiresAt.Add(backendExpiryGrace)); err != nil {
+			return api.Errorf(api.CodeProviderUnavailable, "the TTL changed, but the backend's own expiry could not be moved; retry the update: %v", err)
+		}
+		// Another replica can finish its provider call before this older one.
+		// Re-read the committed deadline before confirming the provider update.
+		current, err := s.Store.GetSandbox(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status.Terminal() || current.ExpiresAt == nil || current.BackendRef == "" {
+			return nil
+		}
+		if current.Pool == rec.Pool && current.BackendRef == rec.BackendRef && current.ExpiresAt.Equal(*rec.ExpiresAt) {
+			return nil
+		}
+		rec = current
 	}
-	ex, ok := a.(adapter.Expirer)
-	if !ok {
-		return nil
-	}
-	if err := ex.SetExpiry(ctx, rec.BackendRef, rec.ExpiresAt.Add(backendExpiryGrace)); err != nil {
-		return api.Errorf(api.CodeProviderUnavailable, "the TTL changed, but the backend's own expiry could not be moved; retry the update: %v", err)
-	}
-	return nil
+	return api.Errorf(api.CodeConflict, "TTL changed concurrently; retry the update")
 }
 
 func (s *Server) deleteSandbox(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
@@ -571,6 +609,9 @@ func (s *Server) running(r *http.Request, p auth.Principal, scope string) (store
 	}
 	rec, err := s.loadSandbox(r, p)
 	if err != nil {
+		return rec, nil, err
+	}
+	if err := s.workspaceAccess(r.Context(), rec); err != nil {
 		return rec, nil, err
 	}
 	if rec.IdledAt != nil && (rec.Status == api.StatusStopped || rec.Status == api.StatusPaused || rec.Status == api.StatusPausing) {
@@ -866,6 +907,9 @@ func (s *Server) lifecycle(action string) handlerFunc {
 		if err != nil {
 			return err
 		}
+		if err := s.workspaceAccess(r.Context(), rec); err != nil {
+			return err
+		}
 		if rec.Status == lifecycleSteps[action].to {
 			writeJSON(w, 200, rec.Sandbox) // idempotent
 			return nil
@@ -907,6 +951,10 @@ func (s *Server) transition(ctx context.Context, rec store.SandboxRecord, action
 	// not leave the backend paused while the record still says running.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scheduler.LifecycleTimeout)
 	defer cancel()
+	return s.transitionWithin(ctx, rec, action, true)
+}
+
+func (s *Server) transitionWithin(ctx context.Context, rec store.SandboxRecord, action string, queueResume bool) (store.SandboxRecord, error) {
 	st := lifecycleSteps[action]
 	callingOff := action == "resume" && rec.Status == api.StatusPausing
 	if callingOff {
@@ -932,7 +980,7 @@ func (s *Server) transition(ctx context.Context, rec store.SandboxRecord, action
 	if action == "resume" && rec.SlotReleased {
 		// The pause gave the slot back: take one again, or wait for one.
 		reclaimed, err := s.Scheduler.ReclaimSlot(ctx, rec)
-		if api.IsCode(err, scheduler.CodeInsufficientCapacity) {
+		if queueResume && api.IsCode(err, scheduler.CodeInsufficientCapacity) {
 			queued, qerr := s.Scheduler.QueueResume(ctx, rec.ID)
 			if qerr != nil {
 				return rec, qerr
@@ -1117,29 +1165,51 @@ func (s *Server) forkSandbox(w http.ResponseWriter, r *http.Request, p auth.Prin
 }
 
 func (s *Server) exposePort(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
-	rec, a, err := s.running(r, p, auth.ScopeSandboxesWrite)
-	if err != nil {
-		return err
-	}
-	var req struct {
-		Port int `json:"port"`
-	}
+	var req api.PortRequest
 	if err := decode(r, &req); err != nil {
 		return err
 	}
 	if req.Port < 1 || req.Port > 65535 {
 		return api.Errorf(api.CodeInvalidRequest, "port must be 1-65535")
 	}
+	if req.Mode != "" && req.Mode != "native" && req.Mode != "gateway" || req.TTLSeconds < 0 || req.TTLSeconds > 3600 {
+		return api.Errorf(api.CodeInvalidRequest, "use mode native or gateway; gateway ttlSeconds may be 1-3600")
+	}
+	rec, a, err := s.running(r, p, auth.ScopeSandboxesWrite)
+	if err != nil {
+		return err
+	}
 	pe, ok := a.(adapter.PortExposer)
 	if !ok || !s.Pools.Supports(r.Context(), rec.Pool, adapter.FeaturePorts) {
 		return unsupported(rec, adapter.FeaturePorts)
 	}
-	u, err := pe.ExposePort(r.Context(), rec.BackendRef, req.Port)
+	if req.Mode == "" {
+		req.Mode = "native"
+		if s.gatewayDomain != "" {
+			pool, err := s.Store.GetPool(r.Context(), rec.Pool)
+			if err != nil {
+				return err
+			}
+			if signedPortPool(pool) {
+				req.Mode = "gateway"
+			}
+		}
+	}
+	if req.Mode == "native" && req.TTLSeconds != 0 {
+		return api.Errorf(api.CodeInvalidRequest, "ttlSeconds applies only to gateway mode")
+	}
+	out := api.PortURL{Port: req.Port, Pool: rec.Pool, Mode: req.Mode}
+	if req.Mode == "gateway" {
+		out, err = s.grantPortRoute(r.Context(), rec, pe, req)
+	} else {
+		out.URL, err = pe.ExposePort(r.Context(), rec.BackendRef, req.Port)
+	}
 	if err != nil {
 		return err
 	}
-	s.audit(r, p, "sandbox.port_expose", rec.ID, rec.OrgID, rec.ProjectID, map[string]string{"port": fmt.Sprint(req.Port), "pool": rec.Pool})
-	writeJSON(w, 200, api.PortURL{Port: req.Port, URL: u})
+	s.audit(r, p, "sandbox.port_expose", rec.ID, rec.OrgID, rec.ProjectID, map[string]string{"port": fmt.Sprint(req.Port), "pool": rec.Pool, "mode": req.Mode})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, out)
 	return nil
 }
 

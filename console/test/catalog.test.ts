@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ATTESTATIONS, addRoute, attestationValid, budgetView, costText, entryFor, hasPrices, listCost, monthStart,
-  priceState, providers, rate, sameCost, search, stated, tags, totalsOf, usd,
+  priceState, providers, rate, sameCost, search, stated, tags, totalsOf,
 } from '../src/lib/catalog.ts';
 
 const pool = (over: Record<string, unknown>) =>
@@ -46,7 +46,7 @@ test('list prices become a cost model, and a pool knows whether it charges them'
 
   const daytona = entry('daytona');
   assert.equal(priceState(pool({ costModel: {} }), daytona), 'none');
-  assert.equal(priceState(pool({ costModel: { cpuHour: 0.0504, memoryGiBHour: 0.0162 } }), daytona), 'list');
+  assert.equal(priceState(pool({ costModel: { currency: 'USD', cpuHour: 0.0504, memoryGiBHour: 0.0162 } }), daytona), 'list');
   assert.equal(priceState(pool({ costModel: { cpuHour: 0.04, memoryGiBHour: 0.0162 } }), daytona), 'custom');
   // A pool with prices on a provider that has no list price is on its own prices.
   assert.equal(priceState(pool({ costModel: { cpuHour: 0.02 } }), entry('opensandbox')), 'custom');
@@ -57,40 +57,36 @@ test('list prices become a cost model, and a pool knows whether it charges them'
 });
 
 test('money and rates read naturally', () => {
-  assert.deepEqual([rate(0.05), rate(0.0162), rate(0.021875), rate(1), rate(0.1)], ['$0.05', '$0.0162', '$0.021875', '$1.00', '$0.10']);
-  assert.deepEqual([usd(0), usd(12.345), usd(99.994), usd(100), usd(1234.5)], ['$0.00', '$12.35', '$99.99', '$100', '$1,235']);
-  // A fraction of a cent is not shown as nothing.
-  assert.deepEqual([usd(0.004), usd(0.005), usd(0.0001)], ['<$0.01', '$0.01', '<$0.01']);
-  assert.equal(costText({ cpuHour: 0.0504, memoryGiBHour: 0.0162 }), '$0.0504 / vCPU-h + $0.0162 / GiB-h');
-  assert.equal(costText({ sandboxHour: 0.018, diskGiBHour: 0.0001 }), '$0.018 / sandbox-h + $0.0001 / GiB disk-h');
+  assert.deepEqual([rate(0.05, 'USD'), rate(0.0162, 'EUR'), rate(1, 'CHF')], ['USD 0.05', 'EUR 0.0162', 'CHF 1.00']);
+  assert.equal(costText({ currency: 'EUR', cpuHour: 0.0504, memoryGiBHour: 0.0162 }), 'EUR 0.0504 / vCPU-h + EUR 0.0162 / GiB-h');
+  assert.equal(costText({ sandboxHour: 0.018, diskGiBHour: 0.0001 }), '(currency unset) 0.018 / sandbox-h + (currency unset) 0.0001 / GiB disk-h');
   assert.equal(costText({}), '');
   assert.equal(costText(undefined), '');
 });
 
 test('a budget is none, ok, near or reached', () => {
-  const view = (over: Record<string, unknown>, usage?: number) => budgetView(pool(over), usage);
-  assert.deepEqual(view({}), { spent: 0, share: 0, state: 'none', text: 'No spend this month' });
-  // Without a budget the server reports no spend; the usage report fills it in.
-  assert.deepEqual(view({}, 4.2), { spent: 4.2, share: 0, state: 'none', text: '$4.20 this month' });
-  assert.deepEqual(view({ budget: { monthly: 100 }, spend: { month: '2026-11', estimated: 25, budgetReached: false } }), { spent: 25, limit: 100, share: 0.25, state: 'ok', text: '$25.00 of $100' });
+  const view = (over: Record<string, unknown>) => budgetView(pool({ costModel: { currency: 'EUR', sandboxHour: 1 }, ...over }));
+  assert.deepEqual(view({}), { share: 0, state: 'none', text: 'No estimate reported' });
+  assert.equal(view({ budget: { monthly: 100 } }).state, 'unknown');
+  assert.deepEqual(view({ budget: { monthly: 100 }, spend: { month: '2026-11', estimated: 25, budgetReached: false } }), { spent: 25, limit: 100, share: 0.25, state: 'ok', text: 'EUR 25.00 of EUR 100.00' });
   assert.equal(view({ budget: { monthly: 100 }, spend: { month: '2026-11', estimated: 80, budgetReached: false } }).state, 'near');
   const over = view({ budget: { monthly: 100 }, spend: { month: '2026-11', estimated: 130, budgetReached: true } });
-  assert.deepEqual([over.state, over.share, over.text], ['reached', 1, '$130 of $100']);
-  // The server's word is final, even if the figures have not caught up.
+  assert.deepEqual([over.state, over.share, over.text], ['reached', 1, 'EUR 130.00 of EUR 100.00']);
   assert.equal(view({ budget: { monthly: 100 }, spend: { month: '2026-11', estimated: 99, budgetReached: true } }).state, 'reached');
-  // The server's spend is used before the usage report's.
-  assert.equal(view({ budget: { monthly: 50 }, spend: { month: '2026-11', estimated: 10, budgetReached: false } }, 99).spent, 10);
 });
 
-test('totals count spend, budgets and the pools that need attention', () => {
+test('pool budgets combine only when all have comparable prices', () => {
   const pools = [
     pool({ name: 'osb', adapter: 'opensandbox', trust: 'private' }),
     pool({ name: 'daytona', costModel: { cpuHour: 0.05 }, budget: { monthly: 100 }, spend: { month: '2026-11', estimated: 100, budgetReached: true } }),
     pool({ name: 'freestyle', adapter: 'freestyle', costModel: { cpuHour: 0.04 } }),
     pool({ name: 'e2b', adapter: 'e2b', costModel: { cpuHour: 0.05 }, budget: { monthly: 40 }, spend: { month: '2026-11', estimated: 5, budgetReached: false } }),
   ];
-  assert.deepEqual(totalsOf(pools as never, { freestyle: 12.5 }), { spent: 117.5, budgeted: 140, withBudget: 2, reached: 1, unpriced: 1, externalOpen: 1 });
-  assert.deepEqual(totalsOf([]), { spent: 0, budgeted: 0, withBudget: 0, reached: 0, unpriced: 0, externalOpen: 0 });
+  assert.deepEqual(totalsOf(pools), { budgeted: undefined, withBudget: 2, reached: 1, unpriced: 4, externalOpen: 1 });
+  const withBudget = (currency: string) => pool({ budget: { monthly: 12 }, costModel: { sandboxHour: 1, currency } });
+  assert.equal(totalsOf([withBudget('EUR'), withBudget('EUR')]).budgeted, 'EUR 24.00');
+  assert.equal(totalsOf([withBudget('USD'), withBudget('EUR')]).budgeted, undefined);
+  assert.deepEqual(totalsOf([]), { budgeted: undefined, withBudget: 0, reached: 0, unpriced: 0, externalOpen: 0 });
 });
 
 test('the month starts at midnight UTC on the first', () => {
@@ -124,7 +120,7 @@ test('a provider is added here, through a plugin, with the CLI, or not yet', () 
 
 test('the catalog filters by kind and by what is typed', () => {
   assert.equal(search('all', '').length, providers.length);
-  assert.deepEqual(search('open', '').map((p) => p.id), ['opensandbox', 'agent-sandbox', 'cubesandbox']);
+  assert.deepEqual(search('open', '').map((p) => p.id), ['opensandbox', 'agent-sandbox', 'cubesandbox', 'gke-sandboxes']);
   assert.deepEqual(search('all', 'azure').map((p) => p.id), ['azure-sandboxes', 'azure-sessions']);
   assert.deepEqual(search('hosted', '  FIRECRACKER ').map((p) => p.id), ['e2b', 'groundbox', 'vercel', 'fly', 'cloudflare', 'codesandbox', 'tensorlake']);
   assert.deepEqual(search('cloud', 'daytona'), []);

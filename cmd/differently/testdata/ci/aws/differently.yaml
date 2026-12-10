@@ -1,0 +1,36 @@
+version: 2
+installation: acme
+targets:
+  prod:
+    cloud: aws
+    account: "123456789012"
+    location: eu-west-1
+    profile: alice
+dns:
+  # Read by the diff role: the same sign-in as the target.
+  acme:
+    provider: route53
+    profile: alice
+    zoneId: ZACME
+    zone: acme.com
+    stack: notes
+  # Read with a token: left out.
+  notes-io:
+    provider: cloudflare
+    zoneId: 023e105f4ecef8ad9ca31a8372d0c353
+    zone: notes.io
+    stack: notes
+stacks:
+  # The notes application.
+  notes:
+    target: prod
+    runsOn: ecs
+    release: oci://ghcr.io/acme/charts/notes
+    version: 1.4.2
+    needs:
+      database: {existing: 'env:NOTES_DATABASE_URL'}
+    secrets:
+      SMTP_PASSWORD: env:NOTES_SMTP_PASSWORD
+    registry: {username: 'env:GHCR_USER', password: 'env:GHCR_TOKEN'}
+    ci:
+      github: acme/infra

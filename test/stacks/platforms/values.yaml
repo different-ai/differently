@@ -1,0 +1,49 @@
+# A synthetic application of four services, written to have the shape the
+# platform translation must handle: four Deployments and their Services, two
+# Ingresses in OpenWork's shape (web, chat and api on one, the AI gateway on
+# the other), three CronJobs, a migration hook, a ConfigMap, the stack's
+# Secret, one volume, an autoscaler, and services that find each other by
+# URL. Nothing here is pulled or run: internal/chart's goldens render it with
+# helm template.
+
+image:
+  repository: registry.example.com/platforms
+  digest: sha256:9c3e1f0a2b4d6e8f0a1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5a7c9e1b3d5f
+
+imagePullSecrets: []
+
+replicas: 1
+
+# The API's autoscaler: between minReplicas and maxReplicas, keeping its
+# average CPU near cpu percent of the request.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 4
+  cpu: 70
+
+# The addresses people open, with their scheme.
+publicUrl: http://localhost:3000
+apiPublicUrl: http://localhost:8080
+
+secret:
+  # The name of a Secret that already exists, with DATABASE_URL and
+  # SESSION_SECRET. The chart never makes it.
+  existingSecret: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tls: []
+  web:
+    host: app.example.com
+  chat:
+    host: chat.example.com
+  api:
+    host: api.example.com
+  gateway:
+    host: models.example.com
+
+storage:
+  size: 5Gi

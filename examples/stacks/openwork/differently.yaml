@@ -1,0 +1,154 @@
+# OpenWork development configuration for the whole installation.
+# It deploys openwork-ee 0.18.79, the first release whose chart carries its
+# own description and signed update feed, and takes mail as one URL. The
+# computers part needs 0.18.76 or later; for the 0.18.75 release install,
+# use install/local/differently.yaml.
+#
+# OpenWork is the first application to use Differently both ways. Its Workbot
+# asks Differently for computers (sandboxes), and Differently deploys
+# OpenWork itself from OpenWork's own Helm chart. This file says both.
+#
+#   differently diff  -f differently.yaml     what would change
+#   differently apply -f differently.yaml     make it so
+#
+# What works today and what does not is marked on each section, and listed in
+# README.md beside this file.
+version: 2
+installation: acme
+
+# --- Where it runs -----------------------------------------------------------
+
+targets:
+  gcp-prod: {cloud: gcp, account: acme-prod, location: us-central1}
+
+# --- Sandboxes: where Workbot's computers may run ----------------------------
+# Works today. See docs/guides/openwork.md.
+
+pools:
+  # The private runtime, in your own cluster.
+  opensandbox:
+    adapter: opensandbox
+    trust: private
+    maxConcurrency: 20
+    config:
+      apiURL: http://opensandbox-server:8090/v1
+    credentials: env:DIFFERENTLY_OPENSANDBOX_API_KEY
+  # Outside capacity. Nothing runs here unless the policy below allows it.
+  daytona:
+    adapter: daytona
+    trust: external
+    maxConcurrency: 10
+    credentials: secret:daytona
+  freestyle:
+    adapter: freestyle
+    trust: external
+    maxConcurrency: 10
+    credentials: secret:freestyle
+
+policy:
+  # Outside pools take work only when the private pool is full.
+  external: overflow
+  externalPools: [daytona, freestyle]
+
+templates:
+  # One name for Workbot's computer, with each pool's own copy of the image.
+  workbot-computer:
+    description: Workbot's Linux computer
+    images:
+      opensandbox: registry.acme.com/workbot-computer:1.0.0
+      daytona: workbot-computer
+      freestyle: workbot-desktop-freestyle-0123456789abcdef
+
+organizations:
+  # OpenWork is one organization on this installation, and Workbot one
+  # project in it. The runner's key belongs to that project.
+  openwork:
+    quota: {maxActiveSandboxes: 50}
+    policy:
+      allowedPools: [opensandbox, daytona, freestyle]
+    projects:
+      workbot: {}
+
+# --- The application: OpenWork from its own chart ------------------------------
+# Built: the chart deployed with Helm, the Secret written by apply, the
+# migration before each update, and the database: with the `small` profile on
+# this target it is Cloud SQL for MySQL, created with Terraform, its password
+# read from Secret Manager into the Secret, and a snapshot taken before each
+# update. Run on Google Cloud with 0.18.76 on 2026-12-04 and 0.18.79 on
+# 2026-12-09, both with Memorystore as the cache (docs/stacks/verification.md);
+# an update from 0.18.78 to 0.18.79 through the signed feed ran the same day,
+# with MySQL in the cluster. No snapshot before an update has run on a real
+# account.
+# Built and tested against fakes too: the runner and Workbot parts, each with
+# a Secret of its own, and the `computers` part's `sandboxes` need: apply
+# finds the project named below, makes one key for it, and writes the key
+# into the Secret the runner reads it from. On 2026-12-04 the runner's key
+# created a sandbox from its pod. Not yet proven: Workbot obtaining a
+# sandbox from a real deployment (README.md says what that takes).
+
+stacks:
+  openwork:
+    release: oci://ghcr.io/different-ai/charts/openwork-ee
+    version: 0.18.79
+    # To keep OpenWork current from its signed update feed, which the chart's
+    # description names with its key, write a range and turn the updater on:
+    #
+    #   version: ^0.18.79
+    #   updates: {auto: true}
+    #
+    # The updater then reads the feed in its window (02:00 to 05:00 UTC
+    # unless `updates.window` says otherwise). Every OpenWork update so far
+    # needs downtime, since its migrations are not rolling, so the updater
+    # leaves each one for a person: `differently update --accept-downtime`
+    # takes it.
+    # The chart and its images are private: a GitHub login and a token that
+    # may read packages, each in an environment variable.
+    registry:
+      username: env:OPENWORK_REGISTRY_USERNAME
+      password: env:OPENWORK_REGISTRY_TOKEN
+    # The chart carries its own description since 0.18.79. This copy is
+    # the same with Workbot's Ingress added, which the workbot part below
+    # needs; without that part, leave `description` out.
+    description: ./stack.yaml
+    target: gcp-prod
+    profile: small
+    inputs:
+      address: openwork.acme.com
+      adminEmail: it@acme.com
+      # The model the runner uses: a Gateway model alias, known only once a
+      # model is connected in the gateway. Deploy without the runner first,
+      # connect a model, then add the parts and this alias.
+      runnerModel: gwm_01j0000000000000000000000a_01j0000000000000000000000b_01j0000000000000000000000c
+      runnerModelProtocol: anthropic
+      # The OpenWork organization whose Workbot gets these computers, from
+      # Den Admin: also known only once OpenWork runs.
+      openworkOrganization: org_01j00000000000000000000000
+      # The sender of sign-in and invitation email.
+      mailFrom: openwork@acme.com
+    # The mail service, the gateway, the runner, Workbot, and Workbot's
+    # computers from this installation. The chart creates no Ingress for the
+    # gateway: models.openwork.acme.com has to be sent to the Service
+    # openwork-inference, port 8791, by an Ingress or a load balancer of your
+    # own before desktop apps can reach it (stack.yaml says how).
+    parts: [mail, gateway, runner, workbot, computers]
+    # The mail service as one URL (smtp://user:password@host:587), from an
+    # environment variable whose value never enters this file.
+    secrets:
+      EMAIL_URL: env:OPENWORK_EMAIL_URL
+    needs:
+      # The runner's project and key on this installation. The project is the
+      # one `organizations` above governs, so the pools Workbot's computers
+      # may use are decided there and nowhere else. The address is the one
+      # the runner's pod reaches this installation at: it takes https only.
+      sandboxes:
+        organization: openwork
+        project: workbot
+        template: workbot-computer
+        url: https://differently.acme.com
+    # Nothing is said about the database: the profile decides, and
+    # `differently diff` shows what would be created before anything is. To
+    # use a MySQL 8.4 you already run instead, add this under `needs`, with
+    # mysql://user:password@host:3306/name in an environment variable whose
+    # value never enters this file:
+    #
+    #   database: {existing: env:OPENWORK_DATABASE_URL}

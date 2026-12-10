@@ -64,7 +64,7 @@
         "maxDiskGiB": {"$ref": "#/definitions/nonNegativeInt"},
         "maxTTLSeconds": {"$ref": "#/definitions/nonNegativeInt"},
         "maxSnapshots": {"$ref": "#/definitions/nonNegativeInt"},
-        "poolBudgetsPerHour": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}}
+        "maxStorageBytes": {"$ref": "#/definitions/nonNegativeInt"}
       }
     },
     "costModel": {
@@ -159,6 +159,32 @@
         }
       ]
     },
+    "workspaceStorage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bucket", "prefix"],
+          "allOf": [
+            {"if": {"required": ["driver"], "properties": {"driver": {"const": "azure"}}}, "then": {"required": ["endpoint"]}},
+            {"if": {"required": ["driver"], "properties": {"driver": {"const": "gcs"}}}, "then": {"required": ["signer"]}},
+            {"if": {"properties": {"driver": {"const": "s3"}}}, "then": {"allOf": [
+              {"anyOf": [{"required": ["credentialRef"]}, {"required": ["awsIdentity"]}]},
+              {"anyOf": [{"required": ["endpoint"]}, {"required": ["region"]}]}
+            ]}}
+          ],
+          "properties": {
+            "driver": {"type": "string", "enum": ["s3", "azure", "gcs"]},
+            "azureIdentity": {"type": "string", "enum": ["default", "workload"]},
+            "awsIdentity": {"type": "string", "enum": ["default"]},
+            "signer": {"type": "string", "minLength": 1},
+            "endpoint": {"type": "string", "pattern": "^https?://"},
+            "bucket": {"type": "string", "minLength": 1},
+            "prefix": {"type": "string", "minLength": 1},
+            "region": {"type": "string", "minLength": 1},
+            "credentialRef": {"type": "string", "pattern": "^(env|file|secret):.+"},
+            "relayPools": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+            "allowInsecureHTTP": {"type": "boolean"}
+          }
+        },
     "policy": {
       "type": "object",
       "additionalProperties": false,
@@ -167,11 +193,22 @@
         "allowedPools": {"type": "array", "items": {"type": "string"}},
         "deniedPools": {"type": "array", "items": {"type": "string"}},
         "allowedRegions": {"type": "array", "items": {"type": "string"}},
+        "storagePreferredRegion": {"type": "string"},
+        "storage": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "pool": {"type": "string"},
+            "providers": {"type": "array", "items": {"type": "string"}},
+            "regions": {"type": "array", "items": {"type": "string"}},
+            "residency": {"type": "array", "items": {"type": "string"}}
+          }
+        },
         "external": {"$ref": "#/definitions/externalMode"},
         "externalPools": {"type": "array", "items": {"type": "string"}},
         "strategy": {"$ref": "#/definitions/strategy"},
         "maxCostPerHour": {"type": "number", "minimum": 0},
         "maxQueueSeconds": {"$ref": "#/definitions/nonNegativeInt"},
+        "allowedEgress": {"type": "array", "items": {"enum": ["none", "allowlist", "public"]}},
         "requiredAttestations": {"$ref": "#/definitions/attestationNames"}
       }
     },
@@ -265,10 +302,44 @@
       "additionalProperties": false,
       "properties": {
         "publicURL": {"type": "string", "pattern": "^$|^https?://"},
+        "demoGallery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "demos"],
+          "properties": {
+            "version": {"const": 1},
+            "demos": {"type": "array", "maxItems": 24, "items": {"type": "object"}},
+            "verification": {"type": "object"}
+          }
+        },
+        "workspaces": {"$ref": "#/definitions/workspaceStorage"},
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["catalog", "pools"],
+          "properties": {
+            "catalog": {"type": "string", "minLength": 1},
+            "defaultBytes": {"$ref": "#/definitions/nonNegativeInt"},
+            "pools": {
+              "type": "array", "minItems": 1, "maxItems": 32,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["name", "store"],
+                "properties": {
+                  "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"},
+                  "residency": {"type": "array", "items": {"type": "string"}},
+                  "computeRegion": {"type": "string"},
+                  "ownership": {"enum": ["managed", "imported"]},
+                  "disabled": {"type": "boolean"},
+                  "store": {"$ref": "#/definitions/workspaceStorage"}
+                }
+              }
+            }
+          }
+        },
         "store": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {"driver": {"type": "string", "enum": ["memory", "postgres"]}}
+          "properties": {"driver": {"type": "string", "enum": ["memory", "file", "sqlite", "postgres"]}}
         },
         "defaults": {
           "type": "object",
@@ -444,6 +515,7 @@
           "properties": {
             "existingSecret": {"type": "string"},
             "existingSecretKey": {"type": "string", "minLength": 1},
+            "caSecret": {"type": "string"},
             "url": {"type": "string", "pattern": "^$|^postgres(ql)?://"}
           }
         }
@@ -467,6 +539,11 @@
       "additionalProperties": false,
       "properties": {
         "image": {"$ref": "#/definitions/image"},
+        "dataClaim": {"type": "string", "description": "Existing PVC for a file or SQLite store."},
+        "persistence": {"type": "object", "additionalProperties": false, "properties": {
+          "size": {"type": "string", "minLength": 1},
+          "storageClass": {"type": "string"}
+        }},
         "experimentalAdapters": {"type": "boolean", "description": "Set when server.image was built with -tags experimental_adapters; allows pools of the experimental adapter kinds."},
         "replicas": {"type": "integer", "minimum": 0},
         "containerPort": {"type": "integer", "minimum": 1, "maximum": 65535},
@@ -610,6 +687,9 @@
                 "databasePort": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "providerCIDRs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 "runtimeProviders": {"type": "boolean"},
+                "gkeWorkloadIdentity": {"type": "boolean"},
+                "eksPodIdentity": {"type": "boolean"},
+                "awsInstanceMetadata": {"type": "boolean"},
                 "opensandbox": {
                   "type": "object",
                   "additionalProperties": false,

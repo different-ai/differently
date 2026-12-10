@@ -24,7 +24,6 @@ import PageHeader from '../components/PageHeader.astro';
 
   void section('#rows', async () => {
     const c = client();
-    const [me, v] = await Promise.all([c.me(), c.version()]);
     const rows: Node[] = [];
     if (mode === 'server') {
       const s = await session();
@@ -37,9 +36,19 @@ import PageHeader from '../components/PageHeader.astro';
       rows.push(row('Server', el('span', { class: 'mono' }, serverURL()), el('a', { class: 'btn', href: `${base}connect/` }, 'Change')));
       rows.push(row('This device', 'The key is kept in this browser only.', el('button', { class: 'btn danger', type: 'button', onclick: () => { forgetConnection(); location.href = `${base}connect/`; } }, 'Disconnect')));
     }
-    rows.push(row('Key', el('span', {}, el('span', { class: 'mono' }, me.keyId), ` · ${me.operator ? 'operator' : me.scopes.join(', ')}`)));
-    rows.push(row('Differently', `${v.version} · installation ${v.installation}`));
     rows.push(row('Appearance', 'Follow the system, or pick one.', theme()));
-    return rows;
+    const metadata = el('div', {class: 'rows', id: 'connection-metadata'});
+    const details = el('details', {class: 'settings-details'}, el('summary', {}, 'Connection and access details'), metadata);
+    details.addEventListener('toggle', () => {
+      if (!details.open) return;
+      void section('#connection-metadata', async () => {
+        const [me, v] = await Promise.all([c.me(), c.version()]);
+        return [
+          row('Key', el('span', {}, el('span', {class: 'mono'}, me.keyId), ` · ${me.operator ? 'operator' : me.scopes.join(', ')}`)),
+          row('Differently', `${v.version} · installation ${v.installation}`),
+        ];
+      });
+    });
+    return [...rows, details];
   });
 </script>

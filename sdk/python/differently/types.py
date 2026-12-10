@@ -7,9 +7,62 @@ TypedDict so editors can complete them. Timestamps are RFC 3339 strings.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Generic, List, Literal, Optional, TypedDict, TypeVar
+from typing import Any, Dict, Generic, List, Literal, Optional, TypedDict, TypeVar
 
 T = TypeVar("T")
+
+
+class DemoPort(TypedDict, total=False):
+    number: int
+    path: str
+
+
+class DemoOutput(TypedDict, total=False):
+    path: str
+    mediaType: str
+
+
+class DemoHandoff(TypedDict, total=False):
+    url: str
+    instructions: str
+    sample: str
+    required: List[str]
+
+
+class DemoVerification(TypedDict, total=False):
+    image: str
+    requirements: List[str]
+    evidence: str
+
+
+class Demo(TypedDict, total=False):
+    id: str
+    title: str
+    kind: Literal["sandbox", "integration"]
+    description: str
+    enabled: bool
+    hidden: bool
+    recommended: bool
+    template: str
+    profile: str
+    resources: Resources
+    capabilities: List[str]
+    requirements: List[str]
+    ttlSeconds: int
+    command: List[str]
+    actionLabel: str
+    unavailableReason: str
+    port: DemoPort
+    output: DemoOutput
+    handoff: DemoHandoff
+
+
+class DemoCatalog(TypedDict, total=False):
+    version: Literal[1]
+    demos: List[Demo]
+    browserGateway: bool
+    verification: Dict[str, Dict[str, DemoVerification]]
+
 
 SandboxStatus = Literal[
     "queued",
@@ -23,6 +76,7 @@ SandboxStatus = Literal[
     "failed",
 ]
 ExternalMode = Literal["never", "overflow", "allowed"]
+EgressMode = Literal["none", "allowlist", "public"]
 PlacementStrategy = Literal["private-first", "cost", "spread"]
 ExecEventType = Literal["stdout", "stderr", "exit", "error"]
 
@@ -39,9 +93,25 @@ class Placement(TypedDict, total=False):
     strategy: PlacementStrategy
     allowedPools: List[str]
     regions: List[str]
+    allowedEgress: List[EgressMode]
     external: ExternalMode
     requiredAttestations: List[str]
     """Attestations a pool must hold to take this sandbox, for example ``soc2-type2``."""
+
+
+class RuntimeEgress(TypedDict, total=False):
+    mode: Literal["none", "allowlist", "public", "unknown"]
+    allow: List[str]
+
+
+class RuntimeSelection(TypedDict, total=False):
+    pool: str
+    adapter: str
+    runtimeClass: str
+    region: str
+    egress: RuntimeEgress
+    effectiveCapabilities: List[str]
+    unmetPreferences: List[str]
 
 
 class _CandidateRequired(TypedDict):
@@ -53,7 +123,9 @@ class _CandidateRequired(TypedDict):
 
 
 class CandidateEvaluation(_CandidateRequired, total=False):
+    costCurrency: str
     rank: int
+    unmetPreferences: List[str]
     reasons: List[str]
 
 
@@ -68,6 +140,7 @@ class _DecisionRequired(TypedDict):
 
 
 class PlacementDecision(_DecisionRequired, total=False):
+    selected: RuntimeSelection
     pool: str
     requiredAttestations: List[str]
 
@@ -91,12 +164,15 @@ class SandboxInfo(_SandboxRequired, total=False):
     template: str
     profile: str
     capabilities: List[str]
+    preferredCapabilities: List[str]
     placement: Placement
     pool: str
     adapter: str
     trust: str
     region: str
     labels: Dict[str, str]
+    metadata: Dict[str, Any]
+    workspaceId: str
     envKeys: List[str]
     ttlSeconds: int
     expiresAt: str
@@ -127,6 +203,38 @@ class PlacementExplanation(_PlacementExplanationRequired, total=False):
     current: PlacementDecision
 
 
+class ResolvedSandbox(TypedDict, total=False):
+    projectId: str
+    template: str
+    profile: str
+    resources: Resources
+    capabilities: List[str]
+    preferredCapabilities: List[str]
+    classification: str
+    ttlSeconds: int
+
+
+class PreviewRefusal(TypedDict, total=False):
+    code: str
+    message: str
+    details: Dict[str, str]
+
+
+class _SandboxPreviewRequired(TypedDict):
+    count: int
+    accepted: int
+    startNow: int
+    resolved: ResolvedSandbox
+    decision: PlacementDecision
+
+
+class SandboxPreview(_SandboxPreviewRequired, total=False):
+    storageLocality: StorageLocality
+    """What creating ``count`` sandboxes like this would do now; nothing is created."""
+
+    refusal: PreviewRefusal
+    waits: str
+
 class FileInfo(TypedDict):
     path: str
     name: str
@@ -152,12 +260,19 @@ class Snapshot(_SnapshotRequired, total=False):
     sizeBytes: int
 
 
-class PortUrl(TypedDict):
+class _PortUrlRequired(TypedDict):
     port: int
     url: str
 
 
+class PortUrl(_PortUrlRequired, total=False):
+    mode: Literal["native", "gateway"]
+    pool: str
+    expiresAt: str
+
+
 class Quota(TypedDict, total=False):
+    maxStorageBytes: int
     """Quota limits. Zero or absent means unlimited at that level."""
 
     maxActiveSandboxes: int
@@ -167,7 +282,6 @@ class Quota(TypedDict, total=False):
     maxDiskGiB: int
     maxTTLSeconds: int
     maxSnapshots: int
-    poolBudgetsPerHour: Dict[str, float]
 
 
 class QuotaUsage(TypedDict):
@@ -378,14 +492,25 @@ class _PoolCapabilitiesRequired(TypedDict):
 
 
 class PoolCapabilities(_PoolCapabilitiesRequired, total=False):
-    """A pool as tenants see it: no config or credentials."""
+    """A pool as tenants see it: no config or credentials.
+
+    ``enabled`` is whether placement may send new sandboxes there (enabled
+    and not draining). ``draining`` is true when the pool is enabled but
+    drained: it takes no new sandboxes and those running stay. It is false
+    for a disabled pool, so both false means disabled.
+    """
 
     region: str
+    draining: bool
     attestations: List[str]
 
 
 class PlacementPolicy(TypedDict, total=False):
     """Scope is "global", "org:<id>" or "project:<id>"."""
+
+    allowedEgress: List[EgressMode]
+    storage: StorageRequirements
+    storagePreferredRegion: str
 
     scope: str
     allowedPools: List[str]
@@ -463,7 +588,17 @@ class AuditVerifyResult(_AuditVerifyRequired, total=False):
     headHash: str
 
 
-class UsageLine(TypedDict):
+class _PoolUsageRequired(TypedDict):
+    running: int
+    resources: Resources
+    hourlyEstimate: float
+
+
+class PoolUsageDetails(_PoolUsageRequired, total=False):
+    costModel: CostModel
+
+
+class _UsageLineRequired(TypedDict):
     key: str
     sandboxes: int
     cpuSeconds: float
@@ -471,6 +606,11 @@ class UsageLine(TypedDict):
     runSeconds: float
     queueSeconds: float
     estimatedCost: float
+
+
+class UsageLine(_UsageLineRequired, total=False):
+    costCurrency: str
+    poolDetails: PoolUsageDetails
 
 
 # Functional form because "from" is a Python keyword.
@@ -541,3 +681,266 @@ class Page(Generic[T]):
 
     items: List[T] = field(default_factory=list)
     next_cursor: Optional[str] = None
+
+
+class WorkspaceFile(TypedDict):
+    path: str
+    size: int
+    mode: int
+    sha256: str
+
+
+class WorkspaceManifest(TypedDict):
+    version: Literal[1]
+    files: List[WorkspaceFile]
+
+
+class WorkspaceSeedRef(TypedDict):
+    name: str
+    version: str
+
+
+class WorkspaceSeed(WorkspaceSeedRef, total=False):
+    manifest: WorkspaceManifest
+    publishedAt: str
+
+
+class WorkspaceBlobURL(TypedDict, total=False):
+    url: str
+    headers: Dict[str, str]
+
+
+class WorkspaceSeedUpload(TypedDict, total=False):
+    seed: WorkspaceSeed
+    uploads: Dict[str, WorkspaceBlobURL]
+
+
+class WorkspaceRequirements(TypedDict, total=False):
+    capabilities: List[str]
+    preferredCapabilities: List[str]
+    placement: Placement
+
+
+class WorkspaceCreateRequest(TypedDict, total=False):
+    storageId: str
+    directory: str
+    template: str
+    projectId: str
+    classification: str
+    metadata: Dict[str, Any]
+    seed: WorkspaceSeedRef
+    checkpointIntervalSeconds: int
+    requirements: WorkspaceRequirements
+
+
+class WorkspaceCheckpoint(TypedDict):
+    id: str
+    generation: int
+    committedAt: str
+    uploadedBlobs: int
+    reusedBlobs: int
+    uploadedBytes: int
+    reusedBytes: int
+
+
+class Workspace(WorkspaceCreateRequest, total=False):
+    id: str
+    generation: int
+    status: str
+    sandboxId: str
+    operationId: str
+    checkpoint: WorkspaceCheckpoint
+
+
+class WorkspaceOperationRequest(TypedDict, total=False):
+    initializeEmpty: bool
+    readCopy: str
+    pool: str
+    resources: Resources
+    quiesced: bool
+    sandboxMetadata: Dict[str, Any]
+
+
+class WorkspaceOpenResult(TypedDict, total=False):
+    sandboxId: str
+    pool: str
+    action: Literal["initialized", "reused", "resumed", "restarted", "restored"]
+    statePreserved: Literal["none", "live", "memory", "disk", "files"]
+    processesPreserved: bool
+    checkpointAt: str
+    selection: RuntimeSelection
+
+
+class WorkspaceOperation(TypedDict, total=False):
+    readCopy: str
+    progress: str
+    result: WorkspaceOpenResult
+    id: str
+    workspaceId: str
+    kind: str
+    status: str
+    generation: int
+    pool: str
+    sourceSandboxId: str
+    destinationSandboxId: str
+    checkpointId: str
+    error: str
+    createdAt: str
+    finishedAt: str
+    restoredBytes: int
+
+
+class WorkspaceUsage(TypedDict, total=False):
+    storageId: str
+    storage: StorageUsage
+    workspaceId: str
+    projectId: str
+    sandboxId: str
+    metadata: Dict[str, Any]
+    files: int
+    logicalBytes: int
+    retainedBytes: int
+    uploadedBytes: int
+    reusedBytes: int
+    restoredBytes: int
+    lastCheckpointAt: str
+
+
+class StoragePool(TypedDict, total=False):
+    name: str
+    provider: Literal["azure", "gcs", "s3"]
+    region: str
+    residency: List[str]
+    computeRegion: str
+    ownership: Literal["imported", "managed"]
+    enabled: bool
+
+
+class StorageRequirements(TypedDict, total=False):
+    pool: str
+    providers: List[str]
+    regions: List[str]
+    residency: List[str]
+
+
+class StoragePlacementRequest(StorageRequirements, total=False):
+    projectId: str
+    userRegion: str
+    computePool: str
+    compute: Dict[str, Any]
+    coLocation: Literal["prefer", "require"]
+
+
+class StoragePlacementCandidate(TypedDict, total=False):
+    pool: StoragePool
+    eligible: bool
+    reasons: List[str]
+    computePool: str
+    computeRegion: str
+    crossRegion: bool
+
+
+class StoragePlacementResult(TypedDict, total=False):
+    selected: StoragePlacementCandidate
+    candidates: List[StoragePlacementCandidate]
+
+
+class StorageCreateRequest(StoragePlacementRequest, total=False):
+    maxBytes: int
+    ttlSeconds: int
+    retention: Literal["retain", "purge"]
+    metadata: Dict[str, Any]
+
+
+class StorageUpdateRequest(TypedDict, total=False):
+    maxBytes: int
+    ttlSeconds: int
+    metadata: Dict[str, Any]
+
+
+class StorageUsage(TypedDict):
+    logicalBytes: int
+    retainedBytes: int
+    reservedBytes: int
+    replicaBytes: int
+    oldCopyBytes: int
+    uploadedBytes: int
+    downloadedBytes: int
+    migratedBytes: int
+
+
+class StorageProjectUsage(TypedDict):
+    projectId: str
+    maxBytes: int
+    usage: StorageUsage
+
+
+class StorageOperation(TypedDict, total=False):
+    id: str
+    kind: Literal["migrate", "replica"]
+    status: str
+    source: str
+    destination: str
+    error: str
+    createdAt: str
+    finishedAt: str
+
+
+class StorageCopy(TypedDict, total=False):
+    id: str
+    pool: StoragePool
+    kind: Literal["replica", "retired"]
+    versionId: str
+    bytes: int
+    verifiedAt: str
+    deleting: bool
+
+
+class StorageAllocation(TypedDict, total=False):
+    id: str
+    projectId: str
+    home: StoragePool
+    requirements: StorageRequirements
+    status: str
+    retention: Literal["retain", "purge"]
+    metadata: Dict[str, Any]
+    createdAt: str
+    expiresAt: str
+    releasedAt: str
+    currentVersion: str
+    lastVerifiedAt: str
+    workspaceId: str
+    computePool: str
+    computeRegion: str
+    coLocation: Literal["prefer", "require"]
+    crossRegion: bool
+    usage: StorageUsage
+    maxBytes: int
+    operation: StorageOperation
+    copies: List[StorageCopy]
+
+
+class StorageVersion(TypedDict, total=False):
+    id: str
+    status: str
+    baseVersion: str
+    manifest: WorkspaceManifest
+    bytes: int
+    expiresAt: str
+    committedAt: str
+
+
+class StorageLocalityOption(TypedDict, total=False):
+    mode: Literal["keep", "move", "read-only-copy"]
+    pool: StoragePool
+    eligible: bool
+    reasons: List[str]
+
+
+class StorageLocality(TypedDict, total=False):
+    computePool: str
+    computeRegion: str
+    storageRegion: str
+    crossRegion: bool
+    crossCloud: bool
+    options: List[StorageLocalityOption]

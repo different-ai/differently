@@ -1,0 +1,369 @@
+---
+// A four-step dialog for starting sandboxes: what to run, where, a review of
+// what the server's preview says would happen, then the launch itself. Any
+// element with data-launch opens it, as does ?launch in the page address.
+// When sandboxes were requested it dispatches "sandboxes:launched" on document.
+import Icon from './Icon.astro';
+---
+<dialog class="modal wide" id="wizard" aria-labelledby="wz-title">
+  <form id="wz-form" novalidate>
+    <div class="modal-head"><h2 id="wz-title">Launch sandboxes</h2><button class="btn ghost icon-btn" type="button" data-wz-close aria-label="Close"><Icon name="x" /></button></div>
+    <ol class="wz-steps" id="wz-steps"></ol>
+
+    <section class="wz-step" data-step="what">
+      <label class="field" id="wz-project-field" hidden><span>Project</span><select name="projectId" id="wz-projects"></select><small>Operator and organization keys choose the project the sandboxes belong to.</small></label>
+      <div class="grid-2">
+        <label class="field"><span>Profile</span><select name="profile" id="wz-profiles"></select></label>
+        <label class="field"><span>Template</span><select name="template" id="wz-templates"><option value="">Profile default</option></select></label>
+      </div>
+      <label class="field"><span>Time to live</span>
+        <select name="ttl"><option value="">Server default</option><option value="900">15 minutes</option><option value="3600">1 hour</option><option value="28800">8 hours</option><option value="86400">1 day</option></select>
+      </label>
+      <div id="wz-what-note"></div>
+    </section>
+
+    <section class="wz-step" data-step="where" hidden>
+      <div class="segmented" id="wz-mode">
+        <button type="button" data-mode="auto" aria-pressed="true">Let placement choose</button>
+        <button type="button" data-mode="pinned" aria-pressed="false">Choose pools</button>
+      </div>
+      <p class="launch-intro" id="wz-where-intro"></p>
+      <div class="field" id="wz-count-field">
+        <span>How many</span>
+        <div class="stepper"><button type="button" data-by="-1" aria-label="One fewer">−</button><input id="wz-count" type="number" min="1" max="100" step="1" value="1" inputmode="numeric" aria-label="How many sandboxes" /><button type="button" data-by="1" aria-label="One more">+</button></div>
+      </div>
+      <div class="launch-rows" id="wz-pools"></div>
+    </section>
+
+    <section class="wz-step" data-step="review" hidden>
+      <div id="wz-review"></div>
+    </section>
+
+    <section class="wz-step" data-step="launch" hidden>
+      <div id="wz-result"></div>
+    </section>
+
+    <div class="modal-foot"><span class="launch-total" id="wz-total"></span><button class="btn" type="button" id="wz-back">Back</button><button class="btn primary" id="wz-next">Next</button></div>
+  </form>
+</dialog>
+
+<script>
+  import { DifferentlyError } from '@differently/sdk';
+  import type { CreateSandboxParams, SandboxPreview } from '@differently/sdk';
+  import { MAX_PER_POOL, MAX_TOTAL, STEPS, capTotals, choicesOf, clampCount, planOf, poolsOf, reviewRow, runLimited, sharedLimit, sizeOf, summarize, totalsOf, verdictOf } from '../lib/launch';
+  import type { Outcome, Plan, PoolChoice, ReviewRow, Step } from '../lib/launch';
+  import { client, entryPage } from '../lib/connection';
+  import { amount } from '../../../internal/dashboard/static/usage.js';
+  import { el, message, mount, toast } from '../lib/ui';
+
+  const c = client();
+  const dlg = document.getElementById('wizard') as HTMLDialogElement;
+  const form = document.getElementById('wz-form') as HTMLFormElement;
+  const next = document.getElementById('wz-next') as HTMLButtonElement;
+  const back = document.getElementById('wz-back') as HTMLButtonElement;
+  const total = document.getElementById('wz-total') as HTMLElement;
+  const countInput = document.getElementById('wz-count') as HTMLInputElement;
+  const profileSel = document.getElementById('wz-profiles') as HTMLSelectElement;
+
+  let step: Step = 'what';
+  let loaded = false;
+  let busy = false; // a preview or the launch is in flight
+  let launching = false;
+  let seq = 0; // answers to an older request are dropped
+  let mode: Plan['mode'] = 'auto';
+  let autoCount = 1;
+  const counts: Record<string, number> = {};
+  let choices: PoolChoice[] = [];
+  let whereRefusal = '';
+  let whereError = '';
+  let reviewOK = false;
+  let launchSize = 0;
+
+  const plural = (n: number, word = 'sandbox') => `${n} ${word}${n === 1 ? '' : word.endsWith('x') ? 'es' : 's'}`;
+  const plan = (): Plan => (mode === 'auto' ? { mode, count: autoCount } : { mode, counts });
+  const gib = (mib: number) => `${Math.round((mib / 1024) * 10) / 10} GiB`;
+  const duration = (s: number) => (s % 86400 === 0 ? plural(s / 86400, 'day') : s % 3600 === 0 ? plural(s / 3600, 'hour') : plural(Math.round(s / 60), 'minute'));
+
+  /** The create body the first step describes. */
+  function request(): CreateSandboxParams {
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(name) ?? '').trim() || undefined;
+    const ttl = text('ttl');
+    return { projectId: text('projectId'), profile: text('profile'), template: text('template'), ttlSeconds: ttl ? Number(ttl) : undefined };
+  }
+
+  function signedOut(e: unknown): boolean {
+    if (e instanceof DifferentlyError && e.code === 'unauthenticated') { location.href = entryPage(); return true; }
+    return false;
+  }
+
+  // ---- frame ----
+
+  function renderSteps(): void {
+    const at = STEPS.findIndex((s) => s.id === step);
+    mount('#wz-steps', ...STEPS.map((s, i) => el('li', { class: i < at ? 'done' : '', 'aria-current': i === at ? 'step' : undefined },
+      el('span', { class: 'wz-n' }, String(i + 1)), s.label)));
+    document.querySelectorAll<HTMLElement>('.wz-step').forEach((sec) => { sec.hidden = sec.dataset.step !== step; });
+  }
+
+  /** Footer buttons and the total line follow the step and its state. */
+  function syncFoot(): void {
+    back.hidden = step === 'what' || (step === 'launch' && launching);
+    back.textContent = step === 'launch' ? 'Launch more' : 'Back';
+    const n = sizeOf(plan());
+    switch (step) {
+      case 'what':
+        next.textContent = 'Next: where';
+        next.disabled = !loaded || busy;
+        total.textContent = '';
+        break;
+      case 'where': {
+        const pinnedShut = mode === 'pinned' && poolsOf(plan()).some(([p]) => !choices.find((ch) => ch.pool === p)?.open);
+        next.textContent = 'Next: review';
+        next.disabled = busy || !!whereRefusal || n === 0 || n > MAX_TOTAL || pinnedShut;
+        total.textContent = n > MAX_TOTAL ? `At most ${MAX_TOTAL} at once` : n === 0 ? (mode === 'pinned' ? 'Set a count on at least one pool' : '') : plural(n);
+        break;
+      }
+      case 'review':
+        next.textContent = busy ? 'Checking' : `Launch ${plural(n)}`;
+        next.disabled = busy || !reviewOK;
+        total.textContent = '';
+        break;
+      case 'launch':
+        next.textContent = 'Done';
+        next.disabled = launching;
+        break;
+    }
+  }
+
+  function go(to: Step): void {
+    step = to;
+    seq++;
+    busy = false;
+    renderSteps();
+    syncFoot();
+    if (to === 'where') void loadWhere();
+    if (to === 'review') void loadReview();
+    if (to === 'launch') void launch();
+  }
+
+  // ---- step 1: what ----
+
+  async function load(): Promise<void> {
+    if (loaded) return;
+    try {
+      const [ps, templates, me] = await Promise.all([c.profiles.list(), c.templates.list(), c.me()]);
+      profileSel.replaceChildren(...ps.map((p) => el('option', { value: p.name }, `${p.name} · ${p.resources.cpu} CPU, ${gib(p.resources.memoryMiB)}`)));
+      (document.getElementById('wz-templates') as HTMLSelectElement).append(...templates.map((t) => el('option', { value: t.name }, t.name)));
+      if (!me.projectId) {
+        const projects = await c.projects.list();
+        (document.getElementById('wz-projects') as HTMLSelectElement).replaceChildren(...projects.map((p) => el('option', { value: p.id }, `${p.name} · ${p.id}`)));
+        (document.getElementById('wz-project-field') as HTMLElement).hidden = false;
+      }
+      loaded = true;
+      mount('#wz-what-note');
+    } catch (e) {
+      if (signedOut(e)) return;
+      mount('#wz-what-note', el('div', { class: 'notice bad' }, message(e)));
+    }
+    syncFoot();
+  }
+
+  // ---- step 2: where ----
+
+  async function loadWhere(): Promise<void> {
+    const mine = seq;
+    busy = true;
+    whereRefusal = whereError = '';
+    renderWhere();
+    try {
+      const p = await c.sandboxes.preview({ ...request(), count: 1 });
+      if (mine !== seq) return;
+      choices = choicesOf(p.decision);
+      whereRefusal = p.refusal?.message ?? '';
+      for (const ch of choices) if (!ch.open) counts[ch.pool] = 0;
+    } catch (e) {
+      if (mine !== seq || signedOut(e)) return;
+      choices = [];
+      whereError = message(e);
+    }
+    busy = false;
+    renderWhere();
+  }
+
+  function setMode(m: Plan['mode']): void {
+    mode = m;
+    document.querySelectorAll<HTMLButtonElement>('#wz-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+    if (m === 'pinned' && sizeOf(plan()) === 0) {
+      const first = choices.find((ch) => ch.ready) ?? choices.find((ch) => ch.open);
+      if (first) counts[first.pool] = Math.min(autoCount, MAX_PER_POOL);
+    }
+    renderWhere();
+  }
+
+  function poolRow(ch: PoolChoice): HTMLElement {
+    const sub = ch.trust === 'private' ? 'private' : 'external';
+    const cost = el('div', { class: 'lcost mono' }, ch.currency ? `${amount(ch.hourly, ch.currency)}/h each` : '');
+    const head = el('div', {}, el('div', { class: 'ln' }, ch.pool, el('span', { class: 'ls' }, sub)), el('div', { class: 'lnote' }, ch.note));
+    if (mode === 'auto') return el('div', { class: `lrow auto ${ch.open ? '' : 'shut'}` }, head, cost);
+    const input = el('input', { type: 'number', min: 0, max: MAX_PER_POOL, step: 1, value: counts[ch.pool] ?? 0, inputmode: 'numeric', 'aria-label': `Sandboxes on ${ch.pool}`, disabled: !ch.open });
+    const set = (n: number) => { counts[ch.pool] = clampCount(n); input.value = String(counts[ch.pool]); syncFoot(); };
+    input.addEventListener('input', () => { counts[ch.pool] = clampCount(input.value); syncFoot(); });
+    input.addEventListener('blur', () => { input.value = String(counts[ch.pool] ?? 0); });
+    const stepBtn = (label: string, by: number) => el('button', { type: 'button', 'aria-label': `${by > 0 ? 'One more' : 'One fewer'} on ${ch.pool}`, disabled: !ch.open, onclick: () => set((counts[ch.pool] ?? 0) + by) }, label);
+    return el('div', { class: `lrow ${ch.open ? '' : 'shut'}` }, head, el('div', { class: 'stepper' }, stepBtn('−', -1), input, stepBtn('+', 1)), cost);
+  }
+
+  function renderWhere(): void {
+    (document.getElementById('wz-count-field') as HTMLElement).hidden = mode !== 'auto';
+    (document.getElementById('wz-where-intro') as HTMLElement).textContent = mode === 'auto'
+      ? 'Placement picks a pool for each sandbox by your policies, as it would for a request from your app. This is how it judges each pool for this request right now.'
+      : 'Each sandbox is pinned to the pool you choose. Policies, quotas and budgets still apply; pools placement would refuse are shut.';
+    if (busy) mount('#wz-pools', el('p', { class: 'muted' }, 'Asking the server where these could run…'));
+    else if (whereError) mount('#wz-pools', el('div', { class: 'notice bad' }, `Could not preview placement: ${whereError}`));
+    else mount('#wz-pools',
+      ...(whereRefusal ? [el('div', { class: 'notice bad' }, `The server would refuse this request: ${whereRefusal}. Go back and change it.`)] : []),
+      ...(choices.length ? choices.map(poolRow) : [el('p', { class: 'muted' }, 'No pools yet. Add a provider first.')]));
+    syncFoot();
+  }
+
+  // ---- step 3: review ----
+
+  async function loadReview(): Promise<void> {
+    const mine = seq;
+    busy = true;
+    reviewOK = false;
+    syncFoot();
+    mount('#wz-review', el('p', { class: 'muted' }, 'Checking what the server would do with this…'));
+    const p = plan();
+    const req = request();
+    const n = sizeOf(p);
+    try {
+      const parts: [string, number][] = p.mode === 'auto' ? [['', n]] : poolsOf(p);
+      const asks = parts.map(([pool, k]) => c.sandboxes.preview({ ...req, count: k, placement: pool ? { allowedPools: [pool] } : undefined }));
+      // A pinned plan's shared queue limit shows only in a preview of the whole batch.
+      const whole = p.mode === 'pinned' && parts.length > 1 ? c.sandboxes.preview({ ...req, count: n }) : Promise.resolve(undefined);
+      const [answers, all] = await Promise.all([Promise.all(asks), whole]);
+      if (mine !== seq) return;
+      const rows = answers.map((a, i) => reviewRow(parts[i][0], parts[i][1], a));
+      reviewOK = rows.some((r) => r.accepted > 0) && (all === undefined || all.accepted > 0);
+      renderReview(rows, answers[0], sharedLimit(all, n), all);
+    } catch (e) {
+      if (mine !== seq || signedOut(e)) return;
+      // The preview is advice: if it cannot be had, creating still enforces everything.
+      reviewOK = true;
+      mount('#wz-review', el('div', { class: 'notice bad' }, `Could not preview this launch: ${message(e)}. You can still launch; the server applies policies and quotas to each request.`));
+    }
+    busy = false;
+    syncFoot();
+  }
+
+  /** What the plan would cost, from the pools' prices. Placement's choice is priced at its first pool. */
+  function costLine(now: number, all: number, rows: ReviewRow[], currency: string): string {
+    const first = rows.find((r) => !r.pool)?.placedOn;
+    const basis = first ? ` Priced at ${first}'s rate; any that go to another pool are billed at that pool's rate.` : " Estimates from the pools' prices.";
+    const head = now > 0 ? `About ${amount(now, currency)} per hour for those that start now, ${amount(all, currency)} once every accepted sandbox runs.` : `Nothing would start now; about ${amount(all, currency)} per hour once every accepted sandbox runs.`;
+    return head + basis;
+  }
+
+  function renderReview(rows: ReviewRow[], first: SandboxPreview, shared: string, whole?: SandboxPreview): void {
+    const t = capTotals(totalsOf(rows), whole);
+    const v = verdictOf(t);
+    const r = first.resolved;
+    const spec = [
+      `${r.resources.cpu} CPU, ${gib(r.resources.memoryMiB)}${r.resources.diskGiB ? `, ${r.resources.diskGiB} GiB disk` : ''}`,
+      r.template && `template ${r.template}`,
+      r.classification && `classification ${r.classification}`,
+      r.ttlSeconds > 0 && `deleted ${duration(r.ttlSeconds)} after it starts`,
+    ].filter(Boolean).join(' · ');
+    const cell = (k: number, of: number) => el('span', { class: k < of ? 'warn' : '' }, String(k));
+    mount('#wz-review',
+      el('div', { class: `wz-verdict ${v.tone}` }, v.text),
+      el('p', { class: 'wz-spec' }, el('span', { class: 'muted' }, 'Each sandbox: '), spec),
+      ...(shared ? [el('div', { class: 'notice warn' }, shared)] : []),
+      el('table', { class: 'wz-table' },
+        el('thead', {}, el('tr', {}, ...['Pool', 'Asked', 'Accepted', 'Start now', 'Per hour', ''].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...rows.map((row) => el('tr', {},
+          el('td', { class: 'mono' }, row.pool || (row.placedOn ? `placement's choice (first: ${row.placedOn})` : "placement's choice")),
+          el('td', {}, String(row.count)),
+          el('td', {}, cell(row.accepted, row.count)),
+          el('td', {}, cell(row.startNow, row.accepted)),
+          el('td', { class: 'mono' }, row.currency ? amount(row.hourly, row.currency) : '—'),
+          el('td', { class: row.refusal ? 'bad' : 'muted' }, row.refusal || row.waits))))),
+      ...(t.currency ? [el('p', { class: 'wz-cost' }, costLine(t.hourlyNow, t.hourlyAll, rows, t.currency))] : t.accepted ? [el('p', { class: 'wz-cost' }, 'A plan estimate requires a price in the same currency for every pool in the plan.')] : []),
+      el('p', { class: 'muted wz-small' }, 'This is a preview, not a reservation. Room and quotas can change before the sandboxes are created, and each request is checked again then.'));
+  }
+
+  // ---- step 4: launch ----
+
+  async function launch(): Promise<void> {
+    const p = plan();
+    const entries = p.mode === 'auto' ? Array<string>(sizeOf(p)).fill('') : planOf(p.counts);
+    if (!entries.length || entries.length > MAX_TOTAL) return go('where');
+    const req = request();
+    launching = true;
+    launchSize = entries.length;
+    syncFoot();
+    total.textContent = `Requesting 0 of ${launchSize}`;
+    mount('#wz-result', el('p', { class: 'muted' }, `Sending ${plural(launchSize, 'request')}…`));
+    const outcomes = await runLimited<Outcome>(entries.map((pool) => async () => {
+      try {
+        const s = await c.sandboxes.create({ ...req, placement: pool ? { allowedPools: [pool] } : undefined }, { wait: false });
+        return { pool, id: s.id };
+      } catch (e) {
+        signedOut(e);
+        return { pool, error: message(e) };
+      }
+    }), 4, (done) => { total.textContent = `Requesting ${done} of ${launchSize}`; });
+    launching = false;
+    const s = summarize(outcomes);
+    const ids = outcomes.flatMap((o) => (o.id ? [o.id] : []));
+    const label = (pool: string) => pool || "placement's choice";
+    total.textContent = '';
+    mount('#wz-result',
+      el('div', { class: `wz-verdict ${s.refused ? (s.created ? 'warn' : 'bad') : 'ok'}` },
+        s.refused ? `${s.created} of ${s.requested} accepted, ${s.refused} refused` : `All ${plural(s.created)} accepted. They start as placement finds room.`),
+      el('div', { class: 'launch-result' }, ...s.pools.map((row) => el('div', { class: row.refused ? 'bad' : '' },
+        el('span', { class: 'mono' }, label(row.pool)), ` · ${row.created} accepted`,
+        row.refused ? ` · ${row.refused} refused: ${row.reasons.join('; ')}` : ''))),
+      ...(ids.length ? [el('p', { class: 'wz-ids mono' }, ids.slice(0, 12).join('  '), ids.length > 12 ? el('span', { class: 'muted' }, `  and ${ids.length - 12} more`) : '')] : []),
+      el('p', {}, el('a', { href: import.meta.env.BASE_URL + 'sandboxes/' }, 'See them on Sandboxes'), el('span', { class: 'muted' }, ' · '), el('a', { href: import.meta.env.BASE_URL + 'routing/' }, 'Watch them on Live routing')));
+    toast(s.refused ? `${s.created} accepted, ${s.refused} refused` : `${plural(s.created)} requested`, s.refused ? 'bad' : 'info');
+    for (const k of Object.keys(counts)) counts[k] = 0;
+    if (s.created) document.dispatchEvent(new CustomEvent('sandboxes:launched', { detail: s }));
+    syncFoot();
+  }
+
+  // ---- wiring ----
+
+  function open(): void {
+    if (!launching && step === 'launch') step = 'what';
+    renderSteps();
+    syncFoot();
+    if (!dlg.open) dlg.showModal();
+    void load();
+  }
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (next.disabled) return;
+    if (step === 'what') go('where');
+    else if (step === 'where') go('review');
+    else if (step === 'review') go('launch');
+    else dlg.close();
+  });
+  back.addEventListener('click', () => go(step === 'launch' ? 'what' : step === 'review' ? 'where' : 'what'));
+  document.querySelectorAll('#wz-mode button').forEach((b) => b.addEventListener('click', () => setMode((b as HTMLElement).dataset.mode as Plan['mode'])));
+  const setCount = (n: number) => { autoCount = clampCount(n, MAX_TOTAL) || 1; countInput.value = String(autoCount); syncFoot(); };
+  countInput.addEventListener('input', () => { autoCount = clampCount(countInput.value, MAX_TOTAL); syncFoot(); });
+  countInput.addEventListener('blur', () => setCount(autoCount));
+  document.querySelectorAll<HTMLButtonElement>('#wz-count-field [data-by]').forEach((b) => b.addEventListener('click', () => setCount(autoCount + Number(b.dataset.by))));
+  document.querySelectorAll('[data-wz-close]').forEach((b) => b.addEventListener('click', () => { if (!launching) dlg.close(); }));
+  dlg.addEventListener('cancel', (ev) => { if (launching) ev.preventDefault(); });
+  document.addEventListener('click', (ev) => {
+    const t = (ev.target as Element | null)?.closest?.('[data-launch]');
+    if (t) { ev.preventDefault(); open(); }
+  });
+  const q = new URLSearchParams(location.search);
+  if (q.has('launch') || q.has('create')) open();
+</script>

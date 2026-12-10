@@ -9,6 +9,8 @@ on:
       - api/openapi.yaml
       - sdk/*/README.md
       - console/README.md
+      - README.md
+      - skills/**
       - cmd/differently/**
       - install.sh
       - deploy/compose/**
@@ -25,6 +27,8 @@ on:
       - api/openapi.yaml
       - sdk/*/README.md
       - console/README.md
+      - README.md
+      - skills/**
       - cmd/differently/**
       - install.sh
       - deploy/compose/**
@@ -45,13 +49,15 @@ concurrency:
 
 jobs:
   build:
+    outputs:
+      release_available: ${{ steps.release.outputs.available }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -61,13 +67,25 @@ jobs:
       # Syncs docs/, SDK READMEs, the OpenAPI spec and CLI help, compiles the simulator to WebAssembly, builds, and validates every internal link.
       - run: npm run build
         working-directory: site
-      - uses: actions/upload-pages-artifact@v3
+      - name: Check the release named by the install guide
+        id: release
+        if: github.event_name != 'pull_request'
+        run: |
+          image=$(test/compose/check.sh --default-image)
+          tag="v${image##*:}"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          case "$status" in
+            200) echo 'available=true' >> "$GITHUB_OUTPUT" ;;
+            404) echo "::notice::Keeping the published install guide until $tag is available." ;;
+            *) echo "::error::Release lookup for $tag returned HTTP $status"; exit 1 ;;
+          esac
+      - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
           path: site/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: needs.build.outputs.release_available == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -78,4 +96,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

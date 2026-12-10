@@ -1,0 +1,62 @@
+/* The Health tab of a project's page: one verdict, then each component and
+   node with its numbers. Every bar repeats words beside it, and every state
+   is a dot with words, so nothing is said by color alone. */
+.hp-verdict { display: grid; gap: 10px; padding: 18px 20px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 12px; background: var(--card); }
+.hp-verdict[data-level=healthy] { border-left-color: var(--good, #1a9f53); }
+.hp-verdict[data-level=strain] { border-left-color: var(--warn); }
+.hp-verdict[data-level=failing] { border-left-color: var(--bad); }
+.hp-verdict-line { margin: 0; max-width: 72ch; font-size: 17px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+.hp-verdict-line .status { align-items: flex-start; color: var(--fg); }
+.hp-verdict-line .status::before { align-self: flex-start; width: 11px; height: 11px; margin-top: .4em; }
+.hp-next { margin: 0; max-width: 72ch; }
+.hp-read { color: var(--muted); font-size: 12px; }
+.hp-panel[aria-busy=true] .hp-verdict { opacity: .7; }
+
+.hp-findings { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.hp-findings li { display: grid; gap: 3px; padding: 11px 16px; }
+.hp-findings li + li { border-top: 1px solid var(--line); }
+.hp-findings .status { align-items: flex-start; color: var(--fg); }
+.hp-findings .status::before { align-self: flex-start; margin-top: .42em; }
+.hp-findings small { padding-left: 16px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+.hp-metrics { align-items: flex-start; }
+.hp-metrics p { margin: 0 0 6px; max-width: 72ch; font-weight: 400; }
+.hp-metrics p:first-child { font-weight: 550; }
+.hp-metrics > div { min-width: 0; }
+.hp-metrics code, .hp-rules code { display: block; max-width: 100%; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.hp-component-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.hp-component-head h3 { margin: 0; font-size: 16px; letter-spacing: -.01em; }
+.hp-component-head .status { color: var(--fg); font-weight: 550; }
+.hp-component .pp-fact strong { font-weight: 600; }
+
+.hp-measure { display: grid; gap: 3px; min-width: 0; }
+.hp-measure strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.hp-measure small { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.hp-bar { display: block; width: 100%; max-width: 14rem; height: 6px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--muted) 22%, transparent); }
+.hp-bar i { display: block; height: 100%; border-radius: 3px; background: var(--muted); }
+.hp-bar[data-near] i { background: var(--warn); }
+
+.hp-table td, .hp-table th { min-width: 8.5rem; }
+.hp-table tbody th span { display: block; overflow-wrap: anywhere; }
+.hp-table tbody th small { font-weight: 400; overflow-wrap: anywhere; }
+.hp-table .status { color: var(--fg); }
+.pp-more .hp-table small { max-width: 30ch; }
+.pp-more > .pp-table-wrap { margin-top: 10px; }
+
+.hp-gaps li, .hp-rules li { max-width: 78ch; }
+.hp-gaps strong { font-weight: 600; }
+.hp-rules > p { margin-top: 12px; }
+
+/* On a narrow screen a table row becomes a short list, each value under its
+   column's name, so nothing scrolls sideways. */
+@media (max-width: 640px) {
+  .hp-verdict { padding: 14px 16px; }
+  .hp-verdict-line { font-size: 16px; }
+  .hp-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hp-table, .hp-table tbody, .hp-table tr, .hp-table td, .hp-table th { display: block; min-width: 0; }
+  .hp-table tr { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .hp-table tbody tr:last-child { border-bottom: 0; }
+  .hp-table tbody td, .hp-table tbody th { padding: 4px 0; border: 0; }
+  .hp-table tbody td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
+}

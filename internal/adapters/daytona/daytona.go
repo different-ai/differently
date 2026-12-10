@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -174,19 +175,23 @@ func (a *Adapter) find(ctx context.Context, labels map[string]string) ([]sandbox
 }
 
 func (a *Adapter) Create(ctx context.Context, req adapter.CreateRequest) (adapter.Instance, error) {
-	existing, err := a.find(ctx, map[string]string{adapter.LabelSandboxID: req.ID})
+	var s sandbox
+	findOwned := func(ctx context.Context) (bool, error) {
+		matches, err := a.find(ctx, map[string]string{adapter.LabelSandboxID: req.ID})
+		if err != nil {
+			return false, err
+		}
+		for _, match := range matches {
+			if match.Labels[adapter.LabelSandboxID] == req.ID && match.Labels[adapter.LabelInstallation] == req.Installation {
+				s = match
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	found, err := findOwned(ctx)
 	if err != nil {
 		return adapter.Instance{}, err
-	}
-	var s sandbox
-	// Reuse only a sandbox that carries this ID: the label filter is the
-	// provider's, and one it ignored must not hand over someone else's.
-	found := false
-	for _, e := range existing {
-		if e.Labels[adapter.LabelSandboxID] == req.ID {
-			s, found = e, true
-			break
-		}
 	}
 	if !found {
 		snapshot := a.opts.Snapshot
@@ -213,7 +218,16 @@ func (a *Adapter) Create(ctx context.Context, req adapter.CreateRequest) (adapte
 			body["ttlMinutes"] = ttlMinutes(req.TTLSeconds)
 		}
 		if err := a.c.JSON(ctx, http.MethodPost, "/sandbox", body, &s); err != nil {
-			return adapter.Instance{}, err
+			if !api.IsCode(err, api.CodeInvalidState) {
+				return adapter.Instance{}, err
+			}
+			// An accepted creation may conflict with a replay before the new
+			// sandbox is visible through the label index.
+			if findErr := httpx.Poll(ctx, 500*time.Millisecond, 8*time.Second, func() (bool, error) {
+				return findOwned(ctx)
+			}); findErr != nil {
+				return adapter.Instance{}, adapter.SandboxFailed(err)
+			}
 		}
 	}
 	err = httpx.Poll(ctx, time.Second, a.opts.ReadyTimeout, func() (bool, error) {
@@ -417,8 +431,12 @@ func (a *Adapter) Start(ctx context.Context, ref string) error {
 
 // Pause is only meaningful for VM-class sandboxes (containers answer 422);
 // Capabilities hides it for containers so placement never routes
-// pause-requiring work here.
+// pause-requiring work here, and a direct call answers
+// unsupported_operation instead of passing the 422 on as invalid_request.
 func (a *Adapter) Pause(ctx context.Context, ref string) error {
+	if a.opts.Class != "linux-vm" {
+		return adapter.Unsupported(adapter.FeaturePauseResume)
+	}
 	return a.action(ctx, ref, "pause", "paused")
 }
 func (a *Adapter) Resume(ctx context.Context, ref string) error {
@@ -498,3 +516,10 @@ var (
 	_ adapter.Snapshotter      = (*Adapter)(nil)
 	_ adapter.PortExposer      = (*Adapter)(nil)
 )
+
+// SetExpiry moves Daytona's retirement timer, measured in minutes from this call.
+// A zero value disables retirement. Keep a positive timer for elapsed deadlines.
+func (a *Adapter) SetExpiry(ctx context.Context, ref string, at time.Time) error {
+	minutes := max(1, int64(math.Ceil(time.Until(at).Minutes())))
+	return a.c.JSON(ctx, http.MethodPost, "/sandbox/"+url.PathEscape(ref)+"/ttl/"+strconv.FormatInt(minutes, 10), nil, nil)
+}

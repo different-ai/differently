@@ -1,0 +1,4 @@
+FROM scratch
+COPY --chown=65532:65532 differently differently-server /usr/local/bin/
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/differently-server"]

@@ -10,8 +10,13 @@
 //   docs/**/index.md         every docs page as Markdown, at the page's address plus index.md
 //   llms.txt                 an index of those pages (llmstxt.org)
 //   agents.txt               docs/guides/agents.md as plain text
+//   skills/<name>/           ../skills/<name>/, the Agent Skills people add to their agents
 //   install.sh               ../install.sh
 //   compose.yaml             ../deploy/compose/compose.yaml
+//
+// The build fails when a `differently` command or flag in AGENT_PAGES is not
+// in the help of the CLI built from this tree, or when a skill's SKILL.md
+// breaks the Agent Skills specification (https://agentskills.io/specification).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,6 +32,16 @@ const ORIGIN = 'https://different-ai.github.io';
 const BASE = '/differently';
 const GITHUB = 'https://github.com/different-ai/differently';
 const BRANCH = 'pre-release';
+
+// What agents read to set Differently up for a person. Every `differently`
+// command in them is checked against the CLI's help.
+const AGENT_PAGES = [
+  'docs/guides/agents.md',
+  'docs/guides/quickstart.md',
+  'docs/explainer.md',
+  'README.md',
+  'skills/differently/SKILL.md',
+];
 
 // Repository files that have their own page on the site.
 const special = {
@@ -137,10 +152,15 @@ for (const abs of walk(hand)) {
 // 4. API reference from OpenAPI
 write('reference/api', apiPage(YAML.parse(fs.readFileSync(path.join(repo, 'api/openapi.yaml'), 'utf8'))));
 
-// 5. CLI reference from the CLI's own help output
-write('reference/cli', cliPage());
+// 5. CLI reference from the CLI's own help output. The pages agents follow
+// may name only commands and flags that help shows.
+const cli = cliHelp();
+write('reference/cli', cliPage(cli));
+checkCommands(cli, AGENT_PAGES);
 
-// 6. The same pages for programs: Markdown twins, llms.txt, agents.txt, install.sh, compose.yaml
+// 6. The same pages for programs: Markdown twins, llms.txt, agents.txt, the
+// skill, install.sh, compose.yaml
+copySkills();
 const twins = markdownTwins();
 fs.writeFileSync(path.join(pub, 'llms.txt'), llmsTxt(twins));
 fs.writeFileSync(path.join(pub, 'agents.txt'), twins.get('guides/agents/').text);
@@ -215,17 +235,26 @@ function llmsTxt(pages) {
   };
   return `# Differently
 
-> Differently is an open-source, self-hosted control plane for sandboxes. Applications and agents call one API (REST, CLI, and SDKs for TypeScript, Python and Go) to create sandboxes, run commands and move files. Differently checks keys and quotas, decides which backend each sandbox runs on, and keeps an audit trail. By default work goes to an OpenSandbox server on your own infrastructure; managed providers such as Daytona or Freestyle get work only where policy allows it. Apache-2.0, no telemetry, pre-release (alpha).
+> Differently is open-source infrastructure you control. Applications and agents use one API for sandboxes. Operators choose where sandboxes run across their own infrastructure and approved hosted providers, with shared quotas, placement policy and audit. It also deploys applications from their Helm chart into the operator's own AWS, Google Cloud or Azure account. Apache-2.0, self-hosted, pre-release.
 
-To try it: \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`, then \`differently-server --dev\`, then \`differently run -- echo hello\` in a second terminal. Dev mode runs commands on the local machine with no isolation.
+Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`. Run \`differently console\` to open the local interface. For a quick sandbox trial, \`differently run -- echo hello\` uses a local dev server when no server is configured. Dev mode runs trusted commands on this machine without isolation.
 
-An agent asked to install, call or deploy Differently should read ${ORIGIN}${BASE}/agents.txt first. Every page below is Markdown; any docs page is available as Markdown by adding \`index.md\` to its address.
+Copy into a coding agent:
+
+> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.
+
+For agents: the CLI covers everything, so do setup and management in the terminal, with \`-o json\` and \`differently wait\`. The local console is for the person, and much of Differently's care went into making their clouds and deployments plain to read there. \`differently console\` opens it in a window of its own on their machine; \`differently console show SCREEN [PROJECT] [--highlight WORDS]\` brings that window to the screen that answers their question (what is connected, what is deployed, where to change a setting). Never open the console in a browser of your own.
+
+Every page below is Markdown. Add \`index.md\` to a docs page address to read its Markdown version.
 
 ## Start here
 
-${link('explainer/', 'what it is in plain words, the five terms to know, what you need to start and what can wait')}
-${link('guides/quickstart/', 'install, start a local server, run a first sandbox, call it from code, step up to a real backend')}
-- [Instructions for agents](${ORIGIN}${BASE}/agents.txt): step-by-step tasks with checks for installing it, calling it from code and deploying it
+${link('explainer/', 'what a sandbox is, where it runs and how placement works')}
+${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
+${link('guides/quickstart/', 'install the CLI, run a first sandbox and open the local console')}
+${link('guides/local-console/', 'how differently console opens its own window, how an agent shows a screen with differently console show, the session link, and the address of every screen')}
+- [Instructions for agents](${ORIGIN}${BASE}/agents.txt): which option fits a person, then step-by-step tasks with checks: install, call it from code, run sandboxes for a team, deploy an application from its chart with or without a cluster, automatic updates, DNS for a stack's domain and GitHub Actions
+- [Agent skill](${ORIGIN}${BASE}/skills/differently/SKILL.md): the same as an Agent Skill (agentskills.io) to add to Claude Code or any agent that reads skills, so it knows Differently without being pointed at this page
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check
 ${link('faq/', 'short answers on snapshots across providers, switching, outages, trust and readiness')}
 ${link('features/', 'what the control plane does, feature by feature')}
@@ -238,9 +267,18 @@ ${link('reference/cli/', 'every differently command and flag, generated from its
 ${link('sdks/typescript/', 'install, quickstart, streaming, errors')}
 ${link('sdks/python/', 'install, quickstart, streaming, errors')}
 ${link('sdks/go/', 'the Go client the CLI is built on')}
+${link('guides/workspaces/', 'checkpoint sandbox files and reopen the workspace on a compatible pool')}
+${link('stacks/deploy/', 'configure an application from its Helm chart and review the changes before applying')}
+${link('stacks/without-a-cluster/', 'deploy an application from its Helm chart with no Kubernetes cluster, on ECS on Fargate, Cloud Run or Azure Container Apps')}
+${link('stacks/updates/', 'keep a deployed application on the newest version a range allows, from its author\'s signed update feed, inside a window')}
+${link('stacks/ci/', 'a diff on each pull request and an apply on each merge, signing in to the cloud with no stored key')}
+${link('guides/openwork/', 'follow the OpenWork Den installation verified through first sign-in on local Kubernetes')}
 ${link('guides/baselines/', 'one template name for each provider\'s own image or snapshot, and what stays on its pool')}
 ${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}
 ${link('guides/keys-and-providers/', 'storing provider keys, switching providers, rotating keys')}
+${link('guides/installation/', 'one version-controlled differently.yaml as the source for clusters and setup, with differently init, open and installation')}
+${link('guides/setup-file/', 'pools, policies, templates, organizations and quotas in a file, with differently diff and apply')}
+${link('guides/infrastructure-file/', 'the clusters and networks of AWS, Google Cloud and Azure targets in differently.yaml, with differently cloud diff and apply')}
 
 ## Deploy and operate
 
@@ -344,22 +382,130 @@ function apiPage(spec) {
   return lines.join('\n');
 }
 
-function cliPage() {
-  const bin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'differently-cli-')), 'differently');
-  execFileSync('go', ['build', '-o', bin, './cmd/differently'], { cwd: repo, stdio: 'inherit' });
-  const help = (args) => execFileSync(bin, [...args, '--help'], { encoding: 'utf8', env: { ...process.env, HOME: os.tmpdir() } });
-  const sections = [];
-  const visit = (args) => {
-    const text = help(args);
-    sections.push([args, text]);
-    const block = text.split(/^Available Commands:\n/m)[1];
-    if (!block) return;
-    for (const line of block.split(/\n\n/)[0].split('\n')) {
-      const name = line.trim().split(/\s+/)[0];
-      if (name && !['help', 'completion'].includes(name)) visit([...args, name]);
+// subcommandsOf reads the commands a help text lists. Cobra prints them after
+// "Usage:", under "Available Commands:" or under a group's title such as
+// "Deploy applications from the setup file:"; examples in the description
+// above "Usage:" are not commands.
+function subcommandsOf(text) {
+  const after = text.split(/^Usage:\n/m)[1] ?? '';
+  const names = [];
+  for (const block of after.split(/\n\n+/)) {
+    const [title, ...rows] = block.split('\n');
+    if (!/^[A-Z][^:]*:$/.test(title) || /^(Usage|Aliases|Examples|Flags|Global Flags):$/.test(title)) continue;
+    for (const row of rows) {
+      const name = row.match(/^ {2}([a-z][a-z0-9-]*)\s/)?.[1];
+      if (name && !['help', 'completion'].includes(name)) names.push(name);
     }
+  }
+  return names;
+}
+
+// cliHelp builds the CLI from this tree and returns every command's help, by
+// its path: [] is differently itself, ['cloud', 'dns'] is differently cloud dns.
+// The build is removed afterwards: at 85 MB a build, one left behind by each
+// site build fills a disk.
+function cliHelp() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'differently-cli-'));
+  try {
+    const bin = path.join(dir, 'differently');
+    execFileSync('go', ['build', '-o', bin, './cmd/differently'], { cwd: repo, stdio: 'inherit' });
+    const help = (args) => execFileSync(bin, [...args, '--help'], { encoding: 'utf8', env: { ...process.env, HOME: os.tmpdir() } });
+    const sections = [];
+    const visit = (args) => {
+      const text = help(args);
+      sections.push([args, text]);
+      for (const name of subcommandsOf(text)) visit([...args, name]);
+    };
+    visit([]);
+    return sections;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// checkCommands fails the build when a page agents follow runs a command, or
+// passes a flag, that the CLI's help does not list. It reads inline code and
+// code blocks, and each command of a line joined by &&, ||, ; or |.
+// Upper-case words (NAME, PATH) and <placeholders> are arguments.
+function checkCommands(sections, files) {
+  const helpOf = new Map(sections.map(([args, text]) => [args.join(' '), text]));
+  const flagsOf = (text) => {
+    const flags = new Set();
+    const from = text.search(/^Flags:$/m);
+    for (const m of text.slice(from < 0 ? 0 : from).matchAll(/^\s+(?:-([A-Za-z]), )?--([a-z0-9-]+)/gm)) {
+      if (m[1]) flags.add(`-${m[1]}`);
+      flags.add(`--${m[2]}`);
+    }
+    return flags;
   };
-  visit([]);
+  const problems = [];
+  for (const file of files) {
+    const md = fs.readFileSync(path.join(repo, file), 'utf8');
+    const snippets = [];
+    for (const [, body] of md.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)) snippets.push(...body.split('\n'));
+    const prose = md.replace(/^```[^\n]*\n[\s\S]*?^```/gm, '');
+    for (const [, code] of prose.matchAll(/`([^`\n]+)`/g)) snippets.push(code);
+    for (const snippet of snippets) {
+      for (let part of snippet.split(/&&|\|\||;|\||\$\(/)) {
+        part = part.trim().replace(/^\$ /, '');
+        if (!/^differently\s/.test(part)) continue;
+        const tokens = part.replace(/\s#.*$/, '').split(/\s+/).slice(1);
+        let at = [];
+        let i = 0;
+        for (; i < tokens.length && helpOf.has([...at, tokens[i]].join(' ')); i++) at = [...at, tokens[i]];
+        const text = helpOf.get(at.join(' '));
+        const command = ['differently', ...at].join(' ');
+        const next = tokens[i];
+        // A command with subcommands takes no other word unless its usage
+        // names an argument, such as [FIX] or NAME.
+        const usage = text.split(/^Usage:\n/m)[1]?.split('\n\n')[0] ?? '';
+        const takesArgs = /\s\[?[A-Z][A-Z_]*\b/.test(usage);
+        if (next && /^[a-z][a-z-]*$/.test(next) && subcommandsOf(text).length && !takesArgs) {
+          problems.push(`${file}: \`${part}\`: ${command} has no command ${next}`);
+          continue;
+        }
+        const flags = flagsOf(text);
+        const rest = tokens.slice(i);
+        const end = rest.indexOf('--');
+        for (const token of end < 0 ? rest : rest.slice(0, end)) {
+          const flag = token.match(/^(--?[A-Za-z][A-Za-z0-9-]*)/)?.[1];
+          if (flag && !flags.has(flag)) problems.push(`${file}: \`${part}\`: ${command} has no flag ${flag}`);
+        }
+      }
+    }
+  }
+  if (problems.length) throw new Error(`commands the CLI does not have:\n  ${problems.join('\n  ')}`);
+}
+
+// copySkills serves each folder of ../skills at /skills/<name>/, after
+// checking its SKILL.md against the Agent Skills specification: YAML
+// frontmatter with a name of 1 to 64 lower-case letters, digits and single
+// hyphens that matches the folder, a description of 1 to 1024 characters, and
+// a compatibility of at most 500 when given.
+function copySkills() {
+  const from = path.join(repo, 'skills');
+  const to = path.join(pub, 'skills');
+  fs.rmSync(to, { recursive: true, force: true });
+  for (const name of fs.readdirSync(from)) {
+    const dir = path.join(from, name);
+    if (!fs.statSync(dir).isDirectory()) continue;
+    const skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+    const front = skill.match(/^---\n([\s\S]*?)\n---\n/);
+    if (!front) throw new Error(`skills/${name}/SKILL.md has no YAML frontmatter`);
+    const meta = YAML.parse(front[1]);
+    const fail = (why) => {
+      throw new Error(`skills/${name}/SKILL.md: ${why} (https://agentskills.io/specification)`);
+    };
+    if (meta.name !== name) fail(`name must be the folder's name, ${name}`);
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) fail('name must be 1 to 64 lower-case letters, digits and single hyphens');
+    if (typeof meta.description !== 'string' || !meta.description.trim() || meta.description.length > 1024) fail('description must be 1 to 1024 characters');
+    if (meta.compatibility !== undefined && (typeof meta.compatibility !== 'string' || meta.compatibility.length > 500)) fail('compatibility must be at most 500 characters');
+    if (skill.split('\n').length > 500) fail('keep SKILL.md under 500 lines');
+    fs.cpSync(dir, path.join(to, name), { recursive: true });
+  }
+}
+
+function cliPage(sections) {
   const lines = [
     '---',
     'title: CLI reference',

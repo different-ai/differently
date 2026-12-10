@@ -11,7 +11,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-postgres fmt-check vet experimental sdk-test helm-lint compose-lint verify dev images clean
+.PHONY: build build-linux test test-stores test-postgres fmt-check vet vocabulary release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -37,20 +37,39 @@ vet:
 test:
 	go test -race -count=1 ./...
 
+# The server acceptance scenarios on each store driver that needs no service.
+# Their own packages run the store conformance suite as part of `test`.
+STORE_DRIVERS := file sqlite
+test-stores:
+	@for d in $(STORE_DRIVERS); do \
+		echo "acceptance scenarios on the $$d store"; \
+		DIFFERENTLY_TEST_STORE=$$d go test -race -count=1 ./internal/server/ || exit 1; \
+	done
+
 # The adapter kinds outside the default build must keep compiling and passing
-# their fake-server tests: build, vet and test everything with the tag.
+# their fake-server tests: build and vet everything with the tag, and test the
+# packages whose files the tag changes. The others are the code `test` ran.
+EXPERIMENTAL_FILES := {{.ImportPath}} {{.GoFiles}}{{.TestGoFiles}}{{.XTestGoFiles}}
 experimental:
 	go build -tags $(EXPERIMENTAL_TAG) ./...
 	go vet -tags "$(EXPERIMENTAL_TAG) e2e live" ./...
-	go test -race -count=1 -tags $(EXPERIMENTAL_TAG) ./...
+	@pkgs=$$( { go list -f '$(EXPERIMENTAL_FILES)' ./...; go list -tags $(EXPERIMENTAL_TAG) -f '$(EXPERIMENTAL_FILES)' ./...; } | \
+		sort | uniq -u | cut -d' ' -f1 | sort -u ); \
+	[ -n "$$pkgs" ] || { echo "no package changes with -tags $(EXPERIMENTAL_TAG)"; exit 1; }; \
+	echo go test -race -count=1 -tags $(EXPERIMENTAL_TAG) $$pkgs; \
+	go test -race -count=1 -tags $(EXPERIMENTAL_TAG) $$pkgs
 
 # Runs the store conformance suite and the server acceptance scenarios against
 # Postgres. With DIFFERENTLY_TEST_POSTGRES_URL set it uses that database (each
 # test gets its own schema); otherwise it starts a disposable container.
 # The packages run one after another (-p 1): scheduler leadership is a single
 # advisory lock per database. A missing database fails the run, never skips it.
-PG_TEST := DIFFERENTLY_TEST_POSTGRES_REQUIRED=1 go test -race -count=1 -p 1 ./internal/store/postgres/ ./internal/server/
+# -p 1 also builds one package at a time, so the test binaries are built first,
+# in parallel, with `true` standing in for running them.
+PG_PKGS := ./internal/store/postgres/ ./internal/server/
+PG_TEST := DIFFERENTLY_TEST_POSTGRES_REQUIRED=1 go test -race -count=1 -p 1 $(PG_PKGS)
 test-postgres:
+	go test -race -count=1 -exec true $(PG_PKGS)
 ifdef DIFFERENTLY_TEST_POSTGRES_URL
 	$(PG_TEST)
 else
@@ -71,16 +90,48 @@ helm-lint:
 		echo "helm template with $$f"; \
 		helm template differently deploy/helm/differently -f $$f >/dev/null || exit 1; \
 	done
+	sh test/helm/default-storage.sh
+	helm lint examples/stacks/notes
+	go run ./cmd/differently chart check examples/stacks/notes
+	helm lint test/stacks/hello
+	go run ./cmd/differently chart check test/stacks/hello
 
-verify: fmt-check vet test experimental sdk-test helm-lint compose-lint
+verify: fmt-check vet vocabulary release-versions test test-stores experimental sdk-test helm-lint compose-lint
+
+# The Terraform files `differently cloud render` writes for the example files
+# (its own networks, and existing ones), and the recipes of the stack charts
+# on ECS, Cloud Run and Container Apps (the goldens of internal/platform/ecs,
+# cloudrun and containerapps; for Container Apps also a target's
+# environment), and each target's health job (internal/platform/healthjob):
+# tofu fmt style, then init (no backend, no cloud) and validate
+# against the pinned providers. Needs OpenTofu; not part of verify. The Go
+# tests already check that the committed files match what the example renders.
+INFRA_MODULES = $(sort $(dir $(wildcard examples/infrastructure/infra*/*/main.tf examples/infrastructure/*/infra/*/main.tf internal/platform/ecs/testdata/*/main.tf internal/platform/cloudrun/testdata/*/main.tf internal/platform/containerapps/testdata/*/main.tf internal/platform/healthjob/testdata/*/main.tf)))
+# TF_TOOL=terraform runs the same check with Terraform.
+TF_TOOL ?= tofu
+infra-validate:
+	tofu fmt -check -recursive examples/infrastructure internal/platform/ecs/testdata internal/platform/cloudrun/testdata internal/platform/containerapps/testdata internal/platform/healthjob/testdata
+	for dir in $(INFRA_MODULES); do \
+		$(TF_TOOL) -chdir=$$dir init -backend=false -input=false -no-color >/dev/null && \
+		$(TF_TOOL) -chdir=$$dir validate -no-color || exit 1; \
+	done
 
 dev: build
 	./bin/differently-server --dev
+
+# Mock providers and generated traffic: open the printed presenter page, and
+# the console's Live routing page (it prints how) for the audience.
+demo: build
+	./bin/differently-server --demo
 
 images:
 	docker build -f build/server.Dockerfile --build-arg GO_TAGS=$(GO_TAGS) -t ghcr.io/different-ai/differently-server:$(VERSION) .
 	docker build -f build/cli.Dockerfile -t ghcr.io/different-ai/differently-cli:$(VERSION) .
 	docker build -f build/console.Dockerfile -t ghcr.io/different-ai/differently-console:$(VERSION) .
+	docker build -f build/updater.Dockerfile -t ghcr.io/different-ai/differently-updater:$(VERSION) .
+	for cloud in aws gcp azure; do \
+		docker build -f build/updater.Dockerfile --target $$cloud -t ghcr.io/different-ai/differently-updater:$(VERSION)-$$cloud . || exit 1; \
+	done
 
 clean:
 	rm -rf bin dist
@@ -113,13 +164,44 @@ e2e-down:
 #   make compose-lint          the part that needs no Docker (in `make verify`)
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
-.PHONY: compose-check compose-check-built
+.PHONY: compose-check compose-check-built ingress-check
+
+# Stacks on a real cluster: test/stacks/check.sh creates a kind cluster,
+# deploys the chart in test/stacks/hello with `differently apply`, changes
+# it, updates it, fails a migration and deletes the cluster.
+#   make stacks-check                       on a kind cluster of its own
+#   KUBE_CONTEXT=name make stacks-check     on a cluster you already have
+.PHONY: stacks-check
+stacks-check:
+	test/stacks/check.sh
+
+# The S3 gateway of a managed bucket on Azure, against Azurite, the Azure
+# Storage emulator: Versity Gateway as Differently runs it, in front of a
+# container, through S3 and the Blob API (test/buckets). Needs Docker.
+.PHONY: bucket-gateway-check
+bucket-gateway-check:
+	test/buckets/azure-gateway.sh
+
+# The docs and the screens use the words in docs/vocabulary.md.
+vocabulary:
+	test/vocabulary/check.sh
+
+# The files that name the current release (scripts/release-prep.sh --files)
+# all name the chart's appVersion, and the changelog and the readiness page
+# have its sections. scripts/release-prep.sh vX.Y.Z-rc.N makes those edits.
+release-versions:
+	scripts/release-prep.sh --check
 
 compose-lint:
 	test/compose/check.sh --static
 
 compose-check:
 	test/compose/check.sh
+
+# The ingress Differently installs, on a local kind cluster it creates and
+# deletes: needs docker, kind, helm and kubectl.
+ingress-check:
+	test/ingress/check.sh
 
 compose-check-built:
 	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null

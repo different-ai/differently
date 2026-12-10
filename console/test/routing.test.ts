@@ -37,18 +37,18 @@ test('the gate is closed unless the global policy opens it', () => {
 
 test('a pool view shows load, reachability, budget and current attestations', () => {
   const gate = gateOf([{ scope: 'global', external: 'overflow', externalPools: ['daytona'], updatedAt: '' }]);
-  const base = { adapter: 'daytona', trust: 'external', region: 'eu', enabled: true, draining: false, costModel: {}, source: 'api', health: { status: 'healthy' } };
+  const base = { adapter: 'daytona', trust: 'external', region: 'eu', enabled: true, draining: false, costModel: {currency: 'EUR', sandboxHour: 1}, source: 'api', health: { status: 'healthy' } };
   const now = Date.parse('2026-11-16T12:00:00Z');
   const v = poolView({ ...base, name: 'daytona', active: 9, maxConcurrency: 8, budget: { monthly: 500 }, spend: { month: '2026-11', estimated: 500.4, budgetReached: true },
     attestations: { 'soc2-type2': { validUntil: '2027-01-01T00:00:00Z' }, 'hipaa-baa': { validUntil: '2026-01-01T00:00:00Z' }, iso27001: {} } } as never, gate, now);
   assert.deepEqual([v.reachable, v.state, v.stateLabel, v.slots, v.filled, v.more, v.load], [true, 'warn', 'budget reached', 8, 8, 1, '9 / 8 slots']);
   assert.deepEqual(v.attestations, ['iso27001', 'soc2-type2']); // the expired one is not held
-  assert.deepEqual(v.budget, { spent: 500.4, limit: 500, reached: true });
+  assert.deepEqual(v.budget, { spent: 500.4, limit: 500, reached: true, currency: 'EUR' });
   // An external pool the policy does not name is not reachable, whatever the gate says.
   assert.equal(poolView({ ...base, name: 'freestyle', active: 0 } as never, gate, now).reachable, false);
   // Many sandboxes without a cap: a fixed row of slots plus a count.
   const big = poolView({ ...base, name: 'osb', trust: 'private', active: 40 } as never, gate, now);
-  assert.deepEqual([big.slots, big.filled, big.more, big.load, big.reachable], [12, 12, 28, '40 running', true]);
+  assert.deepEqual([big.slots, big.filled, big.more, big.load, big.reachable], [12, 12, 28, '40 occupied slots', true]);
   assert.equal(poolView({ ...base, name: 'off', enabled: false, active: 0 } as never, gate, now).state, 'off');
 });
 

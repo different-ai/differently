@@ -1,0 +1,31 @@
+version: 2
+installation: acme
+targets:
+  data:
+    cloud: gcp
+    account: acme-data
+    location: us-central1
+    identity: alice@acme.com
+dns:
+  data:
+    provider: google
+    project: acme-data
+    managedZone: acme
+    zone: acme.com
+    stack: wiki
+  shared:
+    provider: google
+    project: acme-dns
+    managedZone: acme-io
+    zone: acme.io
+    stack: wiki
+stacks:
+  wiki:
+    target: data
+    runsOn: cloud-run
+    release: oci://ghcr.io/acme/charts/wiki
+    version: 2.0.0
+    secrets:
+      OAUTH_CLIENT_SECRET: env:WIKI_OAUTH_SECRET
+    ci:
+      github: acme/infra

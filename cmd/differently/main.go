@@ -34,6 +34,12 @@ type settings struct {
 	// to tie it to. It is not the URL: saving a project must not change which
 	// server the CLI talks to.
 	ProjectURL string `json:"projectUrl,omitempty"`
+	// Terraform is the Terraform tool to run when the person chose one:
+	// "tofu" or "terraform". Empty takes whichever is installed, tofu first.
+	Terraform string `json:"terraform,omitempty"`
+	// devKey says APIKey was read from a local dev server's token file,
+	// which a restarted dev server replaces. It is never saved.
+	devKey bool
 }
 
 // defaultURL is where the CLI looks when nothing names a server.
@@ -60,6 +66,10 @@ var (
 )
 
 func configPath() string {
+	if practiceRun != nil {
+		// Practice mode keeps its own settings and never reads a normal run's.
+		return filepath.Join(practiceRun.home, "config.json")
+	}
 	dir, _ := os.UserConfigDir()
 	return filepath.Join(dir, "differently", "config.json")
 }
@@ -154,17 +164,34 @@ func load() settings {
 		s.Project = f.Project
 	}
 	override(&s.Project, "DIFFERENTLY_PROJECT", flagProject)
-	// Local dev servers write an operator token; use it for this machine only.
-	if s.APIKey == "" && isLoopbackURL(s.URL) {
-		home, _ := os.UserHomeDir()
-		if b, err := os.ReadFile(filepath.Join(home, ".differently", "dev", "token")); err == nil {
-			s.APIKey = strings.TrimSpace(string(b))
-			if s.Project == "" {
-				s.Project = "prj_default"
-			}
+	return s.withDevToken()
+}
+
+// withDevToken fills in a local dev server's operator token when nothing
+// else gave a key. The token is used for this machine only.
+func (s settings) withDevToken() settings {
+	if s.APIKey != "" || !isLoopbackURL(s.URL) {
+		return s
+	}
+	home, _ := os.UserHomeDir()
+	if b, err := os.ReadFile(filepath.Join(home, ".differently", "dev", "token")); err == nil {
+		s.APIKey, s.devKey = strings.TrimSpace(string(b)), true
+		if s.Project == "" {
+			s.Project = "prj_default"
 		}
 	}
 	return s
+}
+
+// current is s as it stands now, for a long-running command such as the
+// console. A dev server started or restarted after the command began has
+// written a new token; a key from anywhere else is kept as it is.
+func (s settings) current() settings {
+	if s.APIKey != "" && !s.devKey {
+		return s
+	}
+	s.APIKey, s.devKey = "", false
+	return s.withDevToken()
 }
 
 // isLoopbackURL reports whether raw points at this machine: localhost, a
@@ -252,16 +279,65 @@ func raw(method, path string, body any) error {
 
 // newRoot builds the command tree. Building it also resets the global flags.
 func newRoot() *cobra.Command {
-	root := &cobra.Command{Use: "differently", Short: "Differently: your infrastructure, your rules, one API", SilenceUsage: true, SilenceErrors: true, Version: version.Version}
+	root := &cobra.Command{
+		Use:   "differently",
+		Short: "Deploy applications and place agents' sandboxes on infrastructure you control",
+		Long: `Differently deploys your applications and places your agents' sandboxes on
+infrastructure you control. One setup file, differently.yaml, names the pools
+sandboxes run on, the policy that places them and the applications to deploy.
+differently diff shows what would change, and differently apply changes it.
+
+Start here:
+  differently run -- echo hello  Run one command in a new sandbox, then delete the sandbox
+  differently console --start    Open the local console at its tour
+  differently sandbox launch     Choose a pool and see where the sandbox is placed
+  differently discover           List what your signed-in cloud tools can reach
+  differently diff               Show what apply would change, and change nothing
+
+End-to-end instructions for you or your agent:
+https://different-ai.github.io/differently/agents.txt`,
+		SilenceUsage: true, SilenceErrors: true, Version: version.Version,
+	}
 	root.PersistentFlags().StringVar(&flagURL, "url", "", "API URL (env DIFFERENTLY_URL)")
 	root.PersistentFlags().StringVar(&flagKey, "api-key", "", "API key (env DIFFERENTLY_API_KEY)")
 	root.PersistentFlags().StringVar(&flagProject, "project", "", "project ID for org/operator keys (env DIFFERENTLY_PROJECT; default: the one login or admin org create saved for this server)")
+	root.PersistentFlags().StringVar(&flagSetupFile, "setup-file", "", "the installation's differently.yaml, or its folder (env "+setupFileEnv+"; default: the nearest differently.yaml above, else the last one used)")
+	flagInstallTools = false
+	root.PersistentFlags().BoolVar(&flagInstallTools, "install-tools", false, "install a missing tofu, terraform or helm with the official command without asking (without a terminal, nothing is installed unless this is set)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(),
+	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), removeCmd(), waitCmd(), renderCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), statusCmd(), healthCmd(), feedCmd(), versionCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
-		capabilitiesCmd(), templatesCmd(),
+		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(), toolsCmd(),
 	)
+	groupCommands(root)
 	return root
+}
+
+// commandGroups is how differently --help lists the commands: by what a
+// person came to do, so the commands that deploy an application are found
+// without reading every line. A command named in no group is listed under
+// cobra's "Additional Commands".
+var commandGroups = []struct {
+	id, title string
+	commands  []string
+}{
+	{"sandboxes", "Use sandboxes:", []string{"run", "sandbox", "templates", "capabilities", "workspace", "storage", "demos", "gateway"}},
+	{"stacks", "Deploy applications from the setup file:", []string{"diff", "apply", "update", "status", "wait", "remove", "render", "chart", "feed"}},
+	{"installation", "Set up an installation and its clouds:", []string{"console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor", "version"}},
+	{"access", "Keys, projects and operators:", []string{"login", "whoami", "key", "project", "usage", "admin"}},
+}
+
+func groupCommands(root *cobra.Command) {
+	in := map[string]string{}
+	for _, g := range commandGroups {
+		root.AddGroup(&cobra.Group{ID: g.id, Title: g.title})
+		for _, name := range g.commands {
+			in[name] = g.id
+		}
+	}
+	for _, c := range root.Commands() {
+		c.GroupID = in[c.Name()]
+	}
 }
 
 func main() {
@@ -272,7 +348,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, hint)
 			}
 		}
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
 }
 
@@ -294,7 +370,8 @@ func startHint(err error, url string) string {
 	if !errors.Is(err, syscall.ECONNREFUSED) || !isLoopbackURL(url) {
 		return ""
 	}
-	return "nothing is listening at " + url + ". Start a local server with: differently-server --dev"
+	return "nothing is listening at " + url + ". Start a local server with: differently console\n" +
+		"It stops when you close the console. Or run one yourself: differently-server --dev"
 }
 
 // reportError prints a failed command's error. API errors show their code and
@@ -424,20 +501,24 @@ func loginProject(c context.Context, cl *client.Client, me whoami, named, rememb
 func sandboxCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "sandbox", Aliases: []string{"sb", "sandboxes"}, Short: "Create, use and delete sandboxes"}
 	var (
-		profile, template, class, strategy, external, fromSnapshot string
-		cpu, mem, disk, ttl, idle                                  int
-		wait                                                       bool
-		envs, labels, caps, pools, attests                         []string
+		profile, template, class, strategy, external, fromSnapshot, metadataFile string
+		cpu, mem, disk, ttl, idle                                                int
+		wait                                                                     bool
+		envs, labels, caps, prefers, pools, attests, egress                      []string
 	)
 	create := &cobra.Command{
 		Use: "create", Short: "Create a sandbox",
 		RunE: func(*cobra.Command, []string) error {
-			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot, Classification: class, TTLSeconds: ttl, Capabilities: caps, IdleTimeoutSeconds: idle}
+			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot, Classification: class, TTLSeconds: ttl, Capabilities: caps, PreferredCapabilities: prefers, IdleTimeoutSeconds: idle}
+			var err error
+			if req.Metadata, err = readMetadata(metadataFile); err != nil {
+				return err
+			}
 			if cpu > 0 || mem > 0 || disk > 0 {
 				req.Resources = &api.Resources{CPU: cpu, MemoryMiB: mem, DiskGiB: disk}
 			}
-			if strategy != "" || external != "" || len(pools) > 0 || len(attests) > 0 {
-				req.Placement = &api.Placement{Strategy: strategy, External: external, AllowedPools: pools, RequiredAttestations: attests}
+			if strategy != "" || external != "" || len(pools) > 0 || len(attests) > 0 || len(egress) > 0 {
+				req.Placement = &api.Placement{Strategy: strategy, External: external, AllowedPools: pools, RequiredAttestations: attests, AllowedEgress: egress}
 			}
 			req.Env, req.Labels = kv(envs), kv(labels)
 			sb, err := cli().CreateSandbox(ctx(), req, wait)
@@ -456,6 +537,7 @@ func sandboxCmd() *cobra.Command {
 	f := create.Flags()
 	f.StringVar(&profile, "profile", "", "resource profile (see GET /v1/profiles)")
 	f.StringVar(&template, "template", "", "template to boot (see: differently templates)")
+	f.StringVar(&metadataFile, "metadata", "", "JSON object file for caller metadata")
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "start from this snapshot (snp_...), on the pool that holds it")
 	f.StringVar(&class, "classification", "", "data classification, e.g. private-only")
 	f.IntVar(&cpu, "cpu", 0, "vCPUs")
@@ -468,6 +550,8 @@ func sandboxCmd() *cobra.Command {
 	f.StringSliceVar(&pools, "pool", nil, "restrict to these pools")
 	f.StringSliceVar(&attests, "require-attestation", nil, "only pools that hold these attestations, e.g. soc2-type2,hipaa-baa")
 	f.StringSliceVar(&caps, "capability", nil, "required capabilities, e.g. snapshots.disk")
+	f.StringSliceVar(&prefers, "prefer", nil, "preferred capabilities, e.g. lifecycle.pause-resume")
+	f.StringSliceVar(&egress, "allow-egress", nil, "allowed effective egress modes: none, allowlist, public")
 	f.StringArrayVarP(&envs, "env", "e", nil, "environment KEY=VALUE")
 	f.StringArrayVarP(&labels, "label", "l", nil, "label KEY=VALUE")
 	f.BoolVar(&wait, "wait", false, "wait until running")
@@ -567,7 +651,7 @@ func sandboxCmd() *cobra.Command {
 			return os.WriteFile(a[2], b, 0o644)
 		}},
 	)
-	cmd.AddCommand(create, list, get, del, waitCmd, exec, files, runCmd())
+	cmd.AddCommand(create, sandboxLaunchCmd(), sandboxOpenCmd(), list, get, del, waitCmd, exec, files, runCmd())
 	for _, action := range []string{"stop", "start", "pause", "resume"} {
 		cmd.AddCommand(&cobra.Command{Use: action + " ID", Args: cobra.ExactArgs(1), Short: strings.ToUpper(action[:1]) + action[1:] + " a sandbox", RunE: func(_ *cobra.Command, a []string) error {
 			sb, err := cli().Action(ctx(), a[0], action)
@@ -597,16 +681,7 @@ func sandboxCmd() *cobra.Command {
 		&cobra.Command{Use: "placement ID", Args: cobra.ExactArgs(1), Short: "Explain where a sandbox runs and why", RunE: func(_ *cobra.Command, a []string) error {
 			return raw("GET", "/v1/sandboxes/"+a[0]+"/placement", nil)
 		}},
-		&cobra.Command{Use: "port ID PORT", Args: cobra.ExactArgs(2), Short: "Expose a service port", RunE: func(_ *cobra.Command, a []string) error {
-			var port int
-			fmt.Sscan(a[1], &port)
-			out, err := cli().ExposePort(ctx(), a[0], port)
-			if err != nil {
-				return err
-			}
-			fmt.Println(out.URL)
-			return nil
-		}},
+		sandboxPortCmd(),
 		&cobra.Command{Use: "snapshots", Short: "List snapshots", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/snapshots", nil) }},
 	)
 	return cmd
@@ -653,8 +728,20 @@ With --keep the sandbox stays, and its ID is printed for later commands.`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
+			run := ctx()
+			// A sandbox kept with --keep would outlive a server started for
+			// this command, so --keep needs a server of its own.
+			var local *localServer
+			if !keep {
+				var err error
+				if local, err = ensureLocalServer(run, cmd.ErrOrStderr()); err != nil {
+					return err
+				}
+			}
 			req := api.CreateSandboxRequest{ProjectID: load().Project, Profile: profile, Template: template, FromSnapshot: fromSnapshot}
-			code, err := runOnce(ctx(), cli(), req, execRequest(a, cwd, envs), keep, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			code, err := runOnce(run, cli(), req, execRequest(a, cwd, envs), keep, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			// Stopped here, not deferred: os.Exit below skips deferred calls.
+			local.Stop()
 			if err != nil {
 				return err
 			}
@@ -1077,7 +1164,7 @@ func usageCmd() *cobra.Command {
 }
 
 func adminCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "admin", Short: "Operator commands (admin key)"}
+	cmd := &cobra.Command{Use: "admin", Short: "Run operator commands, which need an admin key"}
 	org := &cobra.Command{Use: "org", Short: "Organizations"}
 	var defaultProject string
 	createOrg := &cobra.Command{
@@ -1108,7 +1195,7 @@ replaced, and the saved project is not used with any other server.`,
 		}},
 	)
 	pool := &cobra.Command{Use: "pool", Short: "Execution pools"}
-	pool.AddCommand(poolAddCmd(), poolUseCmd(),
+	pool.AddCommand(poolAddCmd(), poolUseCmd(), providerConnectCmd(),
 		&cobra.Command{Use: "budget NAME AMOUNT", Args: cobra.ExactArgs(2), Short: "Set a pool's monthly budget (0 removes it); new sandboxes stop once estimated spend reaches it", RunE: func(_ *cobra.Command, a []string) error {
 			amount, err := strconv.ParseFloat(a[1], 64)
 			if err != nil || amount < 0 {
@@ -1191,30 +1278,41 @@ func orgCreate(c context.Context, cl *client.Client, name, firstProject string, 
 }
 
 func doctorCmd() *cobra.Command {
-	return &cobra.Command{Use: "doctor", Short: "Check connectivity and credentials", RunE: func(*cobra.Command, []string) error {
+	doctor := &cobra.Command{Use: "doctor", Short: "Check connectivity, credentials and the tools installed beside the CLI", RunE: func(cmd *cobra.Command, _ []string) error {
+		out := cmd.OutOrStdout()
+		// The tools first: they are on this machine, whatever the server says.
+		tools := toolsReport(cmd.Context())
+		// Then the sign-ins the setup file's stacks deploy with.
+		var signIns []signInCheck
+		if file, err := setupFilePath(cmd, "file"); err == nil {
+			signIns = signInChecks(cmd.Context(), file)
+		}
+		if flagOutput != "json" {
+			printToolChecks(out, tools)
+			printSignIns(out, signIns)
+		}
 		s := load()
-		c := client.New(s.URL, s.APIKey)
-		var v api.VersionInfo
-		if err := c.Do(ctx(), "GET", "/version", nil, &v); err != nil {
-			return fmt.Errorf("cannot reach %s: %w", s.URL, err)
-		}
-		fmt.Printf("[ok  ] server %s reachable (version %s, installation %s)\n", s.URL, v.Version, v.Installation)
-		var me map[string]any
-		if err := c.Do(ctx(), "GET", "/v1/me", nil, &me); err != nil {
-			fmt.Printf("[FAIL] API key rejected: %v\n", err)
-			return err
-		}
-		fmt.Printf("[ok  ] authenticated as %v (scopes %v)\n", me["keyId"], me["scopes"])
-		var caps struct {
-			Items []struct {
-				Pool, Trust, Health string
-			} `json:"items"`
-		}
-		if err := c.Do(ctx(), "GET", "/v1/capabilities", nil, &caps); err == nil {
-			for _, p := range caps.Items {
-				fmt.Printf("[%s] pool %s (%s): %s\n", map[bool]string{true: "ok  ", false: "warn"}[p.Health == "healthy"], p.Pool, p.Trust, p.Health)
+		a := runDoctor(ctx(), s, tools, signIns)
+		if flagOutput == "json" {
+			if err := writeJSON(out, a); err != nil {
+				return err
 			}
+			return a.err()
+		}
+		if a.serverErr != nil {
+			return a.err()
+		}
+		fmt.Fprintf(out, "[ok  ] server %s reachable (version %s, installation %s)\n", s.URL, a.Server.Version, a.Server.Installation)
+		if a.keyErr != nil {
+			fmt.Fprintf(out, "[FAIL] API key rejected: %v\n", a.keyErr)
+			return a.err()
+		}
+		fmt.Fprintf(out, "[ok  ] authenticated as %v (scopes %v)\n", a.Key.ID, a.Key.Scopes)
+		for _, p := range a.Pools {
+			fmt.Fprintf(out, "[%s] pool %s (%s): %s\n", map[bool]string{true: "ok  ", false: "warn"}[p.Health == "healthy"], p.Pool, p.Trust, p.Health)
 		}
 		return nil
 	}}
+	doctor.Flags().StringP("file", "f", defaultApplyFile, "the setup file whose stacks' sign-ins are checked (default: the installation's differently.yaml)")
+	return doctor
 }

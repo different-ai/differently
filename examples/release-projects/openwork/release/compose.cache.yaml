@@ -1,0 +1,16 @@
+# Adds Redis. Den needs it before it can run more than one copy.
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  den:
+    depends_on:
+      redis: {condition: service_healthy, required: false}
+    environment:
+      DATABASE_REDIS_URL: ${OPENWORK_REDIS_URL:-redis://redis:6379}

@@ -16,6 +16,7 @@ package adapter
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"time"
 
@@ -37,21 +38,23 @@ const (
 	// out of the host and frees its share of the pool, as Fast Sandbox and
 	// Freestyle do. A paused sandbox on such a pool holds no slot; resuming
 	// takes one again, waiting in the queue if the pool is full.
-	FeaturePauseCheckpoint = "lifecycle.pause-checkpoint"
-	FeatureSnapshotDisk    = "snapshots.disk"
-	FeatureSnapshotMem     = "snapshots.memory"
-	FeatureFork            = "fork"
-	FeaturePersistDisk     = "persistence.disk"
-	FeaturePorts           = "ports.expose"
-	FeatureSSH             = "ssh"
-	FeaturePTY             = "pty"
-	FeatureEgressControl   = "network.egress-control"
-	FeatureGPU             = "gpu"
-	FeatureArchAMD64       = "arch.amd64"
-	FeatureArchARM64       = "arch.arm64"
-	FeatureMicroVM         = "isolation.microvm"
-	FeatureContainer       = "isolation.container"
-	FeatureNoIsolation     = "isolation.none"
+	FeaturePauseCheckpoint  = "lifecycle.pause-checkpoint"
+	FeatureSnapshotDisk     = "snapshots.disk"
+	FeatureSnapshotMem      = "snapshots.memory"
+	FeatureFork             = "fork"
+	FeaturePersistDisk      = "persistence.disk"
+	FeaturePorts            = "ports.expose"
+	FeatureLocalPorts       = "ports.local"
+	FeatureSSH              = "ssh"
+	FeaturePTY              = "pty"
+	FeatureEgressControl    = "network.egress-control"
+	FeatureWorkspaceRestore = "workspace.restore"
+	FeatureGPU              = "gpu"
+	FeatureArchAMD64        = "arch.amd64"
+	FeatureArchARM64        = "arch.arm64"
+	FeatureMicroVM          = "isolation.microvm"
+	FeatureContainer        = "isolation.container"
+	FeatureNoIsolation      = "isolation.none"
 )
 
 // Well-known labels adapters attach to backend resources so the reconciler can
@@ -212,6 +215,17 @@ type ExecutionAdapter interface {
 	Exec(ctx context.Context, ref string, req api.ExecRequest) (api.ExecResult, error)
 }
 
+// VerifyEgress checks a runtime that can report how a particular sandbox's
+// policy was applied. Other adapters keep their existing creation contract.
+func VerifyEgress(ctx context.Context, a ExecutionAdapter, ref string) error {
+	if verifier, ok := a.(interface {
+		VerifyEgress(context.Context, string) error
+	}); ok {
+		return verifier.VerifyEgress(ctx, ref)
+	}
+	return nil
+}
+
 // Streamer streams command output as it is produced.
 type Streamer interface {
 	ExecStream(ctx context.Context, ref string, req api.ExecRequest, emit func(api.ExecEvent) error) (exitCode int, err error)
@@ -270,6 +284,12 @@ type PortExposer interface {
 	ExposePort(ctx context.Context, ref string, port int) (string, error)
 }
 
+// LocalPortProxy serves a sandbox port through the backend's authenticated
+// private connection. Implementations must never create a public URL.
+type LocalPortProxy interface {
+	LocalPort(ctx context.Context, ref string, port int) (http.Handler, error)
+}
+
 // EffectiveFeatures returns declared features that the adapter actually
 // implements. Declaring "files" without implementing FileSystem drops it.
 func EffectiveFeatures(a ExecutionAdapter, declared []string) []string {
@@ -289,6 +309,9 @@ func EffectiveFeatures(a ExecutionAdapter, declared []string) []string {
 			return ok
 		case FeatureSnapshotDisk, FeatureSnapshotMem, FeatureFork:
 			_, ok := a.(Snapshotter)
+			return ok
+		case FeatureLocalPorts:
+			_, ok := a.(LocalPortProxy)
 			return ok
 		case FeaturePorts:
 			_, ok := a.(PortExposer)

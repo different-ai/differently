@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ $# -lt 1 || $# -gt 2 || ! -d "$1" ]]; then
+  echo 'Usage: build PRIVATE_SESSION_DIR [project-client]' >&2
+  exit 2
+fi
+session=$(cd "$1" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+commit=c872150230d1b139c31f5bb3d2cc66e87522f2e9
+version=0.1.0-demo.c872150
+image_tag=c872150
+if [[ $# -eq 2 ]]; then
+  if [[ "$2" != project-client ]]; then echo 'Unknown demo build profile.' >&2; exit 2; fi
+  commit=958cdbeac02439292da88dcaacb9d198e0a4acac
+  version=0.1.0-client.958cdbe
+  image_tag=$version
+fi
+upstream=62a64f0b48cdd6b410f36e53c74dc7559c87719a
+mkdir "$session/source" "$session/upstream" "$session/linux" "$session/bin"
+git -C "$repo" archive "$commit" | tar -xf - -C "$session/source"
+curl -fLsS --retry 3 "https://codeload.github.com/opensandbox-group/OpenSandbox/tar.gz/$upstream" |
+  tar -xz --strip-components=1 -C "$session/upstream"
+cp "$here/Dockerfile.demo" "$session/linux/Dockerfile"
+path=github.com/different-ai/differently/internal/version
+ldflags="-s -w -X $path.Version=$version -X $path.Commit=$commit"
+cd "$session/source"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "$session/linux/" ./cmd/differently ./cmd/differently-server
+CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$session/bin/" ./cmd/differently ./cmd/differently-server
+helm package deploy/helm/differently --version "$version" --app-version "$version" -d "$session"
+docker buildx build --platform linux/amd64 -t "differently-demo:$image_tag" \
+  --output "type=docker,dest=$session/trial-image.tar" "$session/linux"
+printf '%s\n' "$session/differently-$version.tgz" > "$session/chart-path"
+printf 'server:\n  image:\n    tag: %s\n' "$image_tag" > "$session/image-values.yaml"

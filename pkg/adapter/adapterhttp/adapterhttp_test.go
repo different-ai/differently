@@ -3,9 +3,12 @@ package adapterhttp_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/different-ai/differently/internal/adapters/fake"
@@ -100,8 +103,11 @@ func TestRoundTrip(t *testing.T) {
 func TestRejectsWrongToken(t *testing.T) {
 	srv := httptest.NewServer(adapterhttp.Handler(fake.New(fake.Options{}), "right"))
 	t.Cleanup(srv.Close)
-	if _, err := adapterhttp.NewClient(srv.URL, "wrong").Discover(context.Background()); !api.IsCode(err, api.CodeUnauthenticated) {
-		t.Fatalf("want unauthenticated, got %v", err)
+	// The plugin answers 401 unauthenticated; the client reports it as the
+	// pool's credential problem, never echoing the token.
+	_, err := adapterhttp.NewClient(srv.URL, "wrong").Discover(context.Background())
+	if !api.IsCode(err, api.CodeProviderUnavailable) || strings.Contains(err.Error(), "wrong") {
+		t.Fatalf("want provider_unavailable without the token, got %v", err)
 	}
 }
 
@@ -131,5 +137,32 @@ func TestSandboxFailedSurvivesTheProtocol(t *testing.T) {
 	c := serve(t, backend, "")
 	if _, err := c.Create(context.Background(), adapter.CreateRequest{ID: "sbx_1", Installation: "inst"}); !api.IsCode(err, adapter.CodeSandboxFailed) {
 		t.Fatalf("want sandbox_failed, got %v", err)
+	}
+}
+
+func TestCapabilitiesRejectsIncompatibleDiscovery(t *testing.T) {
+	for _, tc := range []struct{ name, header, body string }{
+		{"future version", "2", "2"},
+		{"mismatched header", "2", "1"},
+		{"mismatched info", "1", "2"},
+		{"missing header", "", "1"},
+		{"missing info version", "1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.header != "" {
+					w.Header().Set(adapterhttp.ProtocolHeader, tc.header)
+				}
+				json.NewEncoder(w).Encode(adapterhttp.InfoResponse{Info: adapter.Info{Kind: "remote", Protocol: tc.body}})
+			}))
+			defer srv.Close()
+			c := adapterhttp.NewClient(srv.URL, "")
+			if _, err := c.Capabilities(context.Background()); !api.IsCode(err, api.CodeProviderUnavailable) {
+				t.Fatalf("capability probe error = %v", err)
+			}
+			if c.Info().Kind != "" {
+				t.Fatal("cached incompatible info")
+			}
+		})
 	}
 }
