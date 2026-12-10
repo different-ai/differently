@@ -68,6 +68,9 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// rolledBack is the description of the revision a rollback went back
+	// to, and attempted the version it rolled back from; "" before one.
+	rolledBack, attempted string
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
@@ -112,12 +115,22 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return fmt.Sprintf(`[{"name":"notes","chart":"notes-%s","status":"deployed"}]`, f.version), nil
 	case name == "helm" && args[0] == "history":
 		// What Helm keeps after an update fails: the revision before it
-		// stays deployed.
+		// stays deployed. A rollback makes a revision that names the one it
+		// went back to, and --max 1 is the latest revision alone.
 		var revisions []string
-		if f.version != "" {
-			revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"deployed","description":%q}`, f.version, f.description))
+		deployed := 1
+		if f.rolledBack != "" {
+			revisions = append(revisions, fmt.Sprintf(`{"revision":1,"chart":"notes-%s","status":"superseded","description":%q}`, f.version, f.rolledBack),
+				fmt.Sprintf(`{"revision":2,"chart":"notes-%s","status":"superseded","description":"Upgrade complete"}`, f.attempted))
+			deployed = 3
 		}
-		revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"failed"}`, f.failed))
+		if f.version != "" {
+			revisions = append(revisions, fmt.Sprintf(`{"revision":%d,"chart":"notes-%s","status":"deployed","description":%q}`, deployed, f.version, f.description))
+		}
+		revisions = append(revisions, fmt.Sprintf(`{"revision":%d,"chart":"notes-%s","status":"failed"}`, deployed+1, f.failed))
+		if flag(args, "--max") == "1" && f.failed == "" && f.version != "" {
+			revisions = revisions[len(revisions)-2 : len(revisions)-1]
+		}
 		return "[" + strings.Join(revisions, ",") + "]", nil
 	case name == "helm" && args[0] == "get" && args[1] == "manifest":
 		return f.manifest, nil
@@ -297,7 +310,8 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		return os.WriteFile(filepath.Join(flag(args, "--destination"), "notes-"+v+".tgz"), archive, 0o644)
 	case name == "helm" && args[0] == "rollback":
 		f.rollbacks++
-		f.version = f.previous
+		f.rolledBack, f.attempted = f.description, f.version
+		f.version, f.description = f.previous, "Rollback to 1"
 		return nil
 	case name == "kubectl" && strings.Contains(command, " delete ") && strings.Contains(args[len(args)-1], "/"):
 		// Objects named as kind/name.

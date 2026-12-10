@@ -2,7 +2,7 @@
 # to the recipes and one chart value. Only `target` changed to move to AWS:
 # the `production` profile now means Amazon RDS for MySQL and ElastiCache.
 #
-# Built, apart from the stored credential (`secret:`) for SMTP_PASS, which
+# Built, apart from the stored credential (`secret:`) for EMAIL_URL, which
 # `differently apply` cannot read yet: use `env:` or `file:` today. Not yet
 # run on a real account. See ../../README.md.
 version: 2
@@ -22,7 +22,7 @@ targets:
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.75
+    version: 0.18.79
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:
@@ -30,16 +30,13 @@ stacks:
       password: env:OPENWORK_REGISTRY_TOKEN
     target: aws-prod
     profile: production
-    # The model gateway and the mail server. The chart creates no Ingress
+    # The model gateway and the mail service. The chart creates no Ingress
     # for the gateway: send models.openwork.acme.com to the Service
     # openwork-inference, port 8791, yourself.
     parts: [gateway, mail]
     inputs:
       address: openwork.acme.com
       adminEmail: it@acme.com
-      mailHost: smtp.acme.com
-      mailPort: "587"
-      mailUser: openwork
       mailFrom: openwork@acme.com
     needs:
       database:
@@ -50,6 +47,7 @@ stacks:
     values:
       config.tenancy.singleOrgName: Acme
     # The Secret keys the description leaves to you, each a credential
-    # reference, never the value.
+    # reference, never the value: here the mail service as one URL,
+    # smtp://user:password@host:587.
     secrets:
-      SMTP_PASS: secret:openwork-smtp-password
+      EMAIL_URL: secret:openwork-email-url

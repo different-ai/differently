@@ -1,7 +1,8 @@
 # OpenWork development configuration for the whole installation.
-# It deploys openwork-ee 0.18.76, the first release whose chart has the
-# computers part's settings; 0.18.75's chart rejects them. For the 0.18.75
-# release install, use install/local/differently.yaml.
+# It deploys openwork-ee 0.18.79, the first release whose chart carries its
+# own description and signed update feed, and takes mail as one URL. The
+# computers part needs 0.18.76 or later; for the 0.18.75 release install,
+# use install/local/differently.yaml.
 #
 # OpenWork is the first application to use Differently both ways. Its Workbot
 # asks Differently for computers (sandboxes), and Differently deploys
@@ -73,24 +74,41 @@ organizations:
 # migration before each update, and the database: with the `small` profile on
 # this target it is Cloud SQL for MySQL, created with Terraform, its password
 # read from Secret Manager into the Secret, and a snapshot taken before each
-# update. Tested against fakes of the tool and the cloud; not yet run on a
-# real account.
+# update. Run on Google Cloud with 0.18.76 on 2026-12-04 and 0.18.79 on
+# 2026-12-10, both with Memorystore as the cache (docs/stacks/verification.md);
+# an update from 0.18.78 to 0.18.79 through the signed feed ran the same day,
+# with MySQL in the cluster. No snapshot before an update has run on a real
+# account.
 # Built and tested against fakes too: the runner and Workbot parts, each with
 # a Secret of its own, and the `computers` part's `sandboxes` need: apply
 # finds the project named below, makes one key for it, and writes the key
-# into the Secret the runner reads it from. Not yet proven: Workbot obtaining a sandbox from a real
-# deployment (README.md says what that takes).
+# into the Secret the runner reads it from. On 2026-12-04 the runner's key
+# created a sandbox from its pod. Not yet proven: Workbot obtaining a
+# sandbox from a real deployment (README.md says what that takes).
 
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.76
+    version: 0.18.79
+    # To keep OpenWork current from its signed update feed, which the chart's
+    # description names with its key, write a range and turn the updater on:
+    #
+    #   version: ^0.18.79
+    #   updates: {auto: true}
+    #
+    # The updater then reads the feed in its window (02:00 to 05:00 UTC
+    # unless `updates.window` says otherwise). Every OpenWork update so far
+    # needs downtime, since its migrations are not rolling, so the updater
+    # leaves each one for a person: `differently update --accept-downtime`
+    # takes it.
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:
       username: env:OPENWORK_REGISTRY_USERNAME
       password: env:OPENWORK_REGISTRY_TOKEN
-    # The published chart carries no description yet; this one stands in.
+    # The chart carries its own description since 0.18.79. This copy is
+    # the same with Workbot's Ingress added, which the workbot part below
+    # needs; without that part, leave `description` out.
     description: ./stack.yaml
     target: gcp-prod
     profile: small
@@ -105,21 +123,18 @@ stacks:
       # The OpenWork organization whose Workbot gets these computers, from
       # Den Admin: also known only once OpenWork runs.
       openworkOrganization: org_01j00000000000000000000000
-      # The mail server that sends sign-in and invitation email.
-      mailHost: smtp.acme.com
-      mailPort: "587"
-      mailUser: openwork
+      # The sender of sign-in and invitation email.
       mailFrom: openwork@acme.com
-    # The mail server, the gateway, the runner, Workbot, and Workbot's
+    # The mail service, the gateway, the runner, Workbot, and Workbot's
     # computers from this installation. The chart creates no Ingress for the
     # gateway: models.openwork.acme.com has to be sent to the Service
     # openwork-inference, port 8791, by an Ingress or a load balancer of your
     # own before desktop apps can reach it (stack.yaml says how).
     parts: [mail, gateway, runner, workbot, computers]
-    # The mail server's password, from an environment variable whose value
-    # never enters this file.
+    # The mail service as one URL (smtp://user:password@host:587), from an
+    # environment variable whose value never enters this file.
     secrets:
-      SMTP_PASS: env:OPENWORK_SMTP_PASSWORD
+      EMAIL_URL: env:OPENWORK_EMAIL_URL
     needs:
       # The runner's project and key on this installation. The project is the
       # one `organizations` above governs, so the pools Workbot's computers
