@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 
 # Helm and kubectl from their publishers, each checked against the sha256
 # its publisher gives beside it.
-FROM --platform=$BUILDPLATFORM alpine:3.24 AS tools
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS tools
 ARG TARGETOS TARGETARCH HELM_VERSION=v4.2.3 KUBECTL_VERSION=v1.37.0
 RUN apk add --no-cache curl
 WORKDIR /tools
@@ -24,7 +24,7 @@ RUN set -eu; \
     echo "$(curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/${TARGETOS}/${TARGETARCH}/kubectl.sha256")  kubectl" | sha256sum -c -; \
     chmod 0755 helm kubectl
 
-FROM alpine:3.24 AS updater
+FROM alpine:3.25 AS updater
 RUN apk add --no-cache ca-certificates && adduser -D -u 65532 -g 65532 nonroot
 COPY --from=build /out/differently /usr/local/bin/differently
 COPY --from=tools /tools/helm /tools/kubectl /usr/local/bin/
@@ -45,7 +45,7 @@ USER 65532:65532
 
 # Google Cloud: Google's own gcloud image, which takes Workload Identity
 # Federation for GKE from the GKE metadata server.
-FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-alpine AS gcp
+FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:595.0.0-alpine AS gcp
 COPY --from=build /out/differently /usr/local/bin/differently
 COPY --from=tools /tools/helm /tools/kubectl /usr/local/bin/
 USER 65532:65532
@@ -53,7 +53,7 @@ ENTRYPOINT ["/usr/local/bin/differently"]
 
 # Azure: Microsoft's own Azure CLI image. The updater signs it in with the
 # token Microsoft Entra Workload ID projects into the pod.
-FROM mcr.microsoft.com/azure-cli:2.94.0 AS azure
+FROM mcr.microsoft.com/azure-cli:2.94.1 AS azure
 COPY --from=build /out/differently /usr/local/bin/differently
 COPY --from=tools /tools/helm /tools/kubectl /usr/local/bin/
 USER 65532:65532
