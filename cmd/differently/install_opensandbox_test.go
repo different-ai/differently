@@ -217,3 +217,86 @@ func TestLiveInstallOpenSandbox(t *testing.T) {
 		t.Fatalf("service: %v %s", err, out)
 	}
 }
+
+func TestCloudOpenSandboxInstallsOnAContextAndCopiesTheKey(t *testing.T) {
+	clouds := newFakeClouds(t)
+	change := runInstallCommand
+	var key string
+	copied := map[string]string{}
+	var lines []string
+	runInstallCommand = func(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+		line := name + " " + strings.Join(args, " ")
+		lines = append(lines, line)
+		var secret struct {
+			Kind     string
+			Metadata struct{ Namespace string }
+			Data     map[string]string
+		}
+		if json.Unmarshal(input, &secret) == nil && secret.Kind == "Secret" {
+			raw, _ := base64.StdEncoding.DecodeString(secret.Data["api-key"])
+			if secret.Metadata.Namespace == openSandboxSystem {
+				key = string(raw)
+			} else {
+				copied[secret.Metadata.Namespace] = string(raw)
+			}
+			return nil, nil
+		}
+		if strings.Contains(line, "get secret "+openSandboxKeySecret) {
+			namespace := flag(args, "-n")
+			switch {
+			case strings.Contains(line, "jsonpath") && key != "":
+				return []byte(base64.StdEncoding.EncodeToString([]byte(key))), nil
+			case !strings.Contains(line, "jsonpath") && copied[namespace] != "":
+				return []byte("secret/" + openSandboxKeySecret), nil
+			}
+			return nil, nil
+		}
+		return change(ctx, input, name, args...)
+	}
+
+	// A review installs nothing and exits 3.
+	out, _, err := runCLI(t, "", "cloud", "opensandbox", "--context", "kind-dev", "--key-namespace", "differently")
+	if exitCodeOf(err) != exitNotApplied || !strings.Contains(out, "+ Install OpenSandbox") || !strings.Contains(out, "+ Copy its API key") || clouds.runtimes["kind-dev"] {
+		t.Fatalf("review: %v\n%s", err, out)
+	}
+	out, _, err = runCLI(t, "", "cloud", "opensandbox", "--context", "kind-dev", "--key-namespace", "differently", "--yes")
+	if err != nil || !clouds.runtimes["kind-dev"] || len(key) < 32 || copied["differently"] != key {
+		t.Fatalf("install: %v, installed=%v, copied=%v\n%s", err, clouds.runtimes["kind-dev"], copied["differently"] == key, out)
+	}
+	if !strings.Contains(out, "opensandbox.existingSecret="+openSandboxKeySecret) || !strings.Contains(out, "lineEndings=kept") {
+		t.Fatalf("what comes next: %s", out)
+	}
+	for _, line := range append(lines, out) {
+		if strings.Contains(line, key) {
+			t.Fatalf("the API key appeared in a command line or the output: %s", line)
+		}
+	}
+
+	// Again: the runtime is there, and the namespace's Secret is left alone.
+	lines = nil
+	_, errOut, err := runCLI(t, "", "cloud", "opensandbox", "--context", "kind-dev", "--key-namespace", "differently", "--yes")
+	if err != nil || !strings.Contains(errOut, "left as it is") {
+		t.Fatalf("second run: %v\n%s", err, errOut)
+	}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "helm ") || strings.Contains(line, " create ") {
+			t.Fatalf("a second run changed something: %s", line)
+		}
+	}
+
+	// A runtime someone else installed has no Secret to copy from.
+	clouds.runtimes["theirs"] = true
+	key = ""
+	if _, _, err = runCLI(t, "", "cloud", "opensandbox", "--context", "theirs", "--key-namespace", "differently", "--yes"); err == nil || !strings.Contains(err.Error(), "was not installed by Differently") {
+		t.Fatalf("a foreign runtime: %v", err)
+	}
+	for args, want := range map[string]string{
+		"": "--context",
+		"--context c --key-namespace opensandbox-system": "--key-namespace",
+		"--context c --key-namespace Bad_Name":           "--key-namespace",
+	} {
+		if _, _, err := runCLI(t, "", append([]string{"cloud", "opensandbox"}, strings.Fields(args)...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}

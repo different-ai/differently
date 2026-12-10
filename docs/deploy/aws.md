@@ -138,8 +138,15 @@ kubectl -n differently create secret generic differently-database \
 
 ## 3. Install OpenSandbox
 
-Install OpenSandbox with its own chart or manifests, following its
-documentation and [kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime):
+For the Kubernetes runtime (containers), `differently cloud apply` installs
+OpenSandbox on a cluster it created when the file has `runtime.opensandbox`,
+and `differently cloud opensandbox --context CONTEXT --key-namespace differently --yes`
+does the same on any cluster and stores the API key for Differently
+([kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime)).
+Neither has run on EKS.
+
+Otherwise install OpenSandbox with its own chart or manifests, following its
+documentation and kubernetes.md, step 2:
 choose the runtime, set the server API key, pin versions. For Fast Sandbox,
 schedule its node components on the `kvm` group. Then store the API key for
 Differently:
