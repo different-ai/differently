@@ -149,4 +149,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: gh workflow run site.yml --repo "$REPO" --ref pre-release
+        run: |
+          gh workflow run site.yml --repo "$REPO" --ref pre-release
+          echo "::notice::Started site.yml on pre-release to publish the pages that name $GITHUB_REF_NAME: $GITHUB_SERVER_URL/$REPO/actions/workflows/site.yml"

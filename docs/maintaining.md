@@ -34,7 +34,7 @@ control plane does with it.
 | The admin console | `console/` ([README](../console/README.md)); `src/lib/providers.ts` follows the dashboard's `kinds` | `npm run typecheck`, `npm run build` and `npm run build:server` (CI's `console` job); its pages against dev mode |
 | A newcomer's first minutes | `install.sh`; `differently run` and the dev-mode welcome in `cmd/`; the SDKs' `devserver` modules; [quickstart](guides/quickstart.md), [explainer](explainer.md) and [agents guide](guides/agents.md), which the site also serves as `/agents.txt` and lists in `/llms.txt`, and the [agent skill](../skills/differently/SKILL.md), served as `/skills/differently/SKILL.md` (`site/scripts/sync-docs.mjs`) | `test/install` (the script against a release served locally); the `run` tests in `cmd/differently`; the SDKs' `devserver` tests; `npm run build` in `site/`, which fails when one of these pages names a `differently` command or flag the CLI's help does not list, or the skill breaks the [Agent Skills specification](https://agentskills.io/specification). Then by hand: the three commands with an empty home directory. Keep those commands identical in the README, the quickstart, the agents guide, the skill and the landing page |
 | The website | `site/src/pages/index.astro` (landing page), `site/pages-src/features.md`, the sidebar in `site/astro.config.mjs`; every other page syncs from `docs/**` and the READMEs | `npm run build` in `site/` validates every link |
-| A page that names the current release | The list of files in `scripts/release-prep.sh`, which [release prep](#releasing) edits and `make release-versions` checks | `test/release` (the script in a repository it writes to a temporary folder); `make release-versions` (in `make verify`, and CI's `release versions` job on every PR) |
+| A page that names the current release | The table of spots in `scripts/release-prep.sh`, which [release prep](#releasing) edits and `make release-versions` checks; rewording a spot's line means changing its pattern | `test/release` (the script in a repository it writes to a temporary folder); `make release-versions` (in `make verify`, and CI's `release versions` job on every PR) |
 
 Docs that must stay truthful with the code: [feature-parity.md](feature-parity.md),
 [roadmap.md](roadmap.md), [acceptance-scenarios.md](acceptance-scenarios.md),
@@ -254,24 +254,26 @@ What the releases so far have shown:
   fetched, run `scripts/release-prep.sh vX.Y.Z-rc.N`. It refuses on a
   working tree that is not clean and on a version that is not the one after
   the current release, then:
-  - replaces the current version in the 14 files that name it
-    (`scripts/release-prep.sh --files`): the chart's `appVersion` (the image
-    tag a checkout install pulls), the image in `deploy/compose/compose.yaml`,
-    the install guides, `install.sh`'s examples, the SDK READMEs, the agents
-    guide and the website's pages. Test fixtures and example messages in
-    `cmd/` and `internal/` keep the version they name;
+  - replaces the current version at each spot its table names in the 14
+    files that name it (`scripts/release-prep.sh --files`): the chart's
+    `appVersion` (the image tag a checkout install pulls), the image in
+    `deploy/compose/compose.yaml`, the install guides, `install.sh`'s
+    examples, the SDK READMEs, the agents guide and the website's pages.
+    Nothing else changes, so a line about a past release keeps it, and test
+    fixtures and example messages in `cmd/` and `internal/` keep theirs;
   - adds the release's heading under Unreleased in `CHANGELOG.md`;
   - adds an intro line and a `## vX.Y.Z-rc.N preparation` section to the
     readiness page, listing the commits merged since the previous tag, with
     `TODO(release-prep)` where you write what the candidate is for, what was
     verified and what was not.
 
-  Read the diff: a line that names the previous release as history, not as
-  the current one, has to be put back. `make release-versions`, and CI's
-  `release versions` job on every PR, fail while a listed file does not name
-  the chart's `appVersion` or still names the candidate before it, and while
-  the readiness page still says `TODO(release-prep)`. CI's published-image
-  job skips itself, with a notice, until the tag is pushed.
+  It lists the lines of those files that still name the previous release:
+  right for a past release, but a line that should name the current one
+  needs a spot in the table. `make release-versions`, and CI's `release
+  versions` job on every PR, fail while a spot names another version than
+  the chart's `appVersion` or matches no line (a page was reworded), and
+  while the readiness page still says `TODO(release-prep)`. CI's
+  published-image job skips itself, with a notice, until the tag is pushed.
 - Pages keeps the previous install guide while the release the files name
   is unpublished, and the site run that merging the prep PR starts finishes
   before the tag's release is out. The release workflow's last job, `site`,

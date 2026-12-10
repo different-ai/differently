@@ -7,9 +7,10 @@
 #   scripts/release-prep.sh --files       list the files that name it
 #
 # The prep edits, run on a clean branch from origin/pre-release:
-#   - each file in the list below names vX.Y.Z-rc.N where it named the
-#     release before it. Test fixtures and example messages in cmd/ and
-#     internal/ are not in the list and keep the version they name;
+#   - at each spot in the table below, the files name vX.Y.Z-rc.N instead of
+#     the release before it. Nothing else in them changes, so a line naming a
+#     past release keeps it, and test fixtures and example messages in cmd/
+#     and internal/ are not in the table at all;
 #   - CHANGELOG.md gets "## [X.Y.Z-rc.N] — release candidate" under the
 #     Unreleased heading, so the entries listed there become this release's;
 #   - docs/release/vX.Y.Z-readiness.md gets an intro line and a
@@ -21,12 +22,10 @@
 # not in this branch's history. It commits, tags and pushes nothing.
 #
 # --check (`make release-versions`, CI's "release versions" job) fails when a
-# listed file does not name the release in the chart's appVersion or still
-# names the candidate before it, when CHANGELOG.md has no heading for that
-# release, or when the readiness page has no intro line or section for it or
-# still says TODO(release-prep). A note about a past release that has to stay
-# in a listed file names it in a way the next prep would not replace: these
-# files name the current release only.
+# spot in the table names another version than the chart's appVersion or
+# matches no line, when CHANGELOG.md has no heading for that release, or when
+# the readiness page has no intro line or section for it or still says
+# TODO(release-prep).
 set -eu
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -35,24 +34,52 @@ repo=different-ai/differently
 chart=deploy/helm/differently/Chart.yaml
 changelog=CHANGELOG.md
 marker='TODO(release-prep)'
-files="README.md
-deploy/compose/compose.yaml
-$chart
-docs/deploy/air-gapped.md
-docs/deploy/day-2.md
-docs/deploy/docker.md
-docs/deploy/kubernetes.md
-docs/deploy/single-vm.md
-docs/guides/agents.md
-install.sh
-sdk/python/README.md
-sdk/typescript/README.md
-site/src/pages/index.astro
-site/src/pages/why-open.astro"
+tab=$(printf '\t')
+
+# Where the files name the current release: a file, a tab, and an extended
+# regular expression in which @V@ stands for the version, without its leading
+# v. Every match must name the chart's appVersion, and every line must match
+# at least once. When a page starts naming the current release, add it here.
+spots=$(
+	cat <<'EOF'
+README.md	Pre-release \(\[`v@V@`\]
+deploy/compose/compose.yaml	differently-server:@V@
+deploy/compose/compose.yaml	DIFFERENTLY_VERSION:-@V@\}
+deploy/helm/differently/Chart.yaml	^appVersion: "@V@"
+docs/deploy/air-gapped.md	differently-(server|cli|console):@V@
+docs/deploy/air-gapped.md	/\$img:@V@
+docs/deploy/day-2.md	differently-server:@V@
+docs/deploy/docker.md	differently-server:@V@
+docs/deploy/docker.md	`DIFFERENTLY_VERSION` \| `@V@`
+docs/deploy/docker.md	DIFFERENTLY_VERSION=@V@
+docs/deploy/kubernetes.md	differently-@V@\.tgz
+docs/deploy/single-vm.md	^VERSION=@V@
+docs/deploy/single-vm.md	DIFFERENTLY_VERSION=v@V@
+docs/guides/agents.md	--branch v@V@
+docs/guides/agents.md	differently\.git@v@V@#
+install.sh	e\.g\. v@V@
+install.sh	DIFFERENTLY_VERSION=v@V@
+install.sh	such as v@V@
+sdk/python/README.md	release `v@V@`
+sdk/python/README.md	differently\.git@v@V@#
+sdk/typescript/README.md	--branch v@V@
+site/src/pages/index.astro	const version = 'v@V@'
+site/src/pages/why-open.astro	const version = 'v@V@'
+EOF
+)
+files=$(printf '%s\n' "$spots" | cut -f1 | uniq)
+# A version where a spot names one, whatever it is.
+any_version='[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?'
 
 die() {
 	printf 'release-prep: %s\n' "$*" >&2
 	exit 1
+}
+
+failed=0
+fail() {
+	printf 'release-versions: %s\n' "$*" >&2
+	failed=1
 }
 
 # X.Y.Z or X.Y.Z-rc.N, without the tag's leading v.
@@ -81,10 +108,11 @@ following() {
 	fi
 }
 
-# An extended regular expression that finds version $1 and not a longer one
-# (0.1.0-rc.1 is not in 0.1.0-rc.10, nor 0.1.0 in 10.1.0).
-version_re() {
-	printf '(^|[^0-9.])%s([^0-9]|$)\n' "$(printf '%s' "$1" | sed 's/\./\\./g')"
+# An extended regular expression that finds a mention of version $1 and not
+# of a longer one: 0.1.0-rc.1 is not in 0.1.0-rc.10 or 10.1.0-rc.1, and 0.1.0
+# is not in v0.1.0-rc.1 or v0.1.0-readiness.md.
+mention_re() {
+	printf '(^|[^0-9.])%s([^0-9A-Za-z-]|-[^0-9A-Za-z]|$)\n' "$(printf '%s' "$1" | sed 's/\./\\./g')"
 }
 
 chart_version() {
@@ -93,34 +121,41 @@ chart_version() {
 
 readiness() { printf 'docs/release/v%s-readiness.md\n' "$(core "$1")"; }
 
+# Fails for every listed file that is missing and every spot that does not
+# name version $1.
+spots_check() {
+	for f in $files; do
+		[ -f "$f" ] || fail "$f is missing"
+	done
+	while IFS=$tab read -r f pattern; do
+		[ -f "$f" ] || continue
+		found=$(grep -noE -e "${pattern%%@V@*}$any_version${pattern#*@V@}" "$f" || true)
+		if [ -z "$found" ]; then
+			fail "$f: no line matches /$pattern/; if the page changed, change its spot in scripts/release-prep.sh"
+			continue
+		fi
+		wrong=$(printf '%s\n' "$found" | while IFS=: read -r line match; do
+			v=$(printf '%s\n' "$match" | grep -oE "$any_version" | head -n 1)
+			[ "$v" = "$1" ] || printf 'release-versions: %s:%s names %s, not %s\n' "$f" "$line" "$v" "$1"
+		done)
+		if [ -n "$wrong" ]; then
+			printf '%s\n' "$wrong" >&2
+			failed=1
+		fi
+	done <<EOF
+$spots
+EOF
+}
+
 check() {
 	version=$(chart_version)
 	[ -n "$version" ] || die "$chart has no appVersion"
 	valid "$version" || die "$chart names appVersion \"$version\", which is not a version such as 0.1.0-rc.1"
 	failed=0
-	fail() {
-		printf 'release-versions: %s\n' "$*" >&2
-		failed=1
-	}
-	re=$(version_re "$version")
-	n=$(rc "$version")
-	before=
-	[ -z "$n" ] || [ "$n" -le 1 ] || before=$(core "$version")-rc.$((n - 1))
-	count=0
-	for f in $files; do
-		count=$((count + 1))
-		if [ ! -f "$f" ]; then
-			fail "$f is missing"
-			continue
-		fi
-		grep -Eq "$re" "$f" || fail "$f does not name $version, the release in the chart's appVersion"
-		if [ -n "$before" ]; then
-			lines=$(grep -En "$(version_re "$before")" "$f" | cut -d: -f1 | paste -sd, -)
-			[ -z "$lines" ] || fail "$f still names $before, the candidate before $version (line $lines)"
-		fi
-	done
+	spots_check "$version"
 	grep -Eq '^## \[Unreleased\]' "$changelog" || fail "$changelog has no \"## [Unreleased]\" heading"
 	grep -Fq "## [$version]" "$changelog" || fail "$changelog has no \"## [$version]\" heading"
+	n=$(rc "$version")
 	if [ -n "$n" ]; then
 		page=$(readiness "$version")
 		if [ ! -f "$page" ]; then
@@ -133,7 +168,7 @@ check() {
 		fi
 	fi
 	[ "$failed" = 0 ] || return 1
-	printf 'release-versions: the %s files name %s\n' "$count" "$version"
+	printf 'release-versions: the %s files name %s\n' "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" "$version"
 }
 
 prep() {
@@ -171,10 +206,16 @@ $dirty"
 		grep -Eq '^## ' "$page" || die "$page has no section to put the new one above"
 	fi
 
-	# The version strings.
-	for f in $files; do
-		OLD=$prev NEW=$new perl -pi -e 's/(?<![0-9.])\Q$ENV{OLD}\E(?![0-9])/$ENV{NEW}/g' "$f"
-	done
+	# The version, at each spot and nowhere else.
+	while IFS=$tab read -r f pattern; do
+		PRE=${pattern%%@V@*} POST=${pattern#*@V@} OLD=$prev NEW=$new perl -pi -e \
+			's/(?:$ENV{PRE})\K\Q$ENV{OLD}\E(?![0-9A-Za-z]|-[0-9A-Za-z])(?=$ENV{POST})/$ENV{NEW}/g' "$f"
+	done <<EOF
+$spots
+EOF
+	failed=0
+	spots_check "$new"
+	[ "$failed" = 0 ] || die "after the edits a spot above does not name $new; git checkout -- . undoes this run"
 
 	# The changelog: what is under Unreleased becomes this release's.
 	HEADING="## [$new] — release candidate" \
@@ -212,15 +253,23 @@ Not verified in this candidate: $marker.
 
 	git --no-pager diff --stat
 	git ls-files --others --exclude-standard
+	left=$(for f in $files; do grep -nE "$(mention_re "$prev")" "$f" | sed "s|^|$f:|"; done)
 	notes=$(git grep -n 'Remove this note in the release that ships' -- ':!scripts/release-prep.sh' ':!docs/maintaining.md' || true)
 	cat <<EOF
 
 Prepared $tag from v$prev. Next:
   - Finish $page: replace each $marker.
     \`make release-versions\` fails until none is left.
-  - Read the diff. A line that names v$prev as a past release, not as the
-    current one, now says $tag: put it back.
+  - Read the diff.
 EOF
+	if [ -n "$left" ]; then
+		cat <<EOF
+  - These lines still name v$prev. That is right for a past release; a
+    line that should name the current one needs a spot in
+    scripts/release-prep.sh (then run it again on a clean tree):
+$(printf '%s\n' "$left" | cut -c1-160 | sed 's/^/      /')
+EOF
+	fi
 	if [ -n "$notes" ]; then
 		cat <<EOF
   - Remove these version notes: $tag ships the commands they are about.

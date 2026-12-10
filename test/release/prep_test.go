@@ -1,13 +1,15 @@
 // Package release checks scripts/release-prep.sh, which makes the edits of a
 // release candidate's prep pull request and checks that the files naming the
 // current release agree on it. Each test runs the script in a throwaway git
-// repository holding the files it lists, written here.
+// repository holding a copy of the files it lists, renamed to a made-up
+// release, and a changelog and readiness page written here.
 package release
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -16,8 +18,6 @@ const (
 	chart  = "deploy/helm/differently/Chart.yaml"
 	page   = "docs/release/v2.3.4-readiness.md"
 	marker = "TODO(release-prep)"
-	// A version a listed file names as history, which no prep changes.
-	older = "2.3.4-rc.1"
 	// A file outside the list naming the current release, as test fixtures
 	// in cmd/ and internal/ do.
 	fixture = "cmd/differently/fixture_test.go"
@@ -37,16 +37,31 @@ func listed(t *testing.T) []string {
 	return files
 }
 
-// listedFile is a listed file naming release v, where trap is a longer or
-// different version the edits must not touch.
-func listedFile(v, trap string) string {
-	return "image: ghcr.io/different-ai/differently-server:" + v + "\n" +
-		"install v" + v + ", or differently-" + v + ".tgz\n" +
-		"First verified with v" + older + ". Other versions: 1" + trap + ", " + trap + "0.\n"
+var appVersion = regexp.MustCompile(`(?m)^appVersion: "(.*)"$`)
+
+// listedFile is the repository's own copy of a listed file, naming release v
+// where it names the current release, with a history line at the end.
+func listedFile(t *testing.T, name, v string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", chart))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := appVersion.FindSubmatch(b)
+	if m == nil {
+		t.Fatalf("%s has no appVersion", chart)
+	}
+	body, err := os.ReadFile(filepath.Join("..", "..", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(body), string(m[1]), v) + history(v)
 }
 
-func chartFile(v string) string {
-	return "apiVersion: v2\nname: differently\nversion: 0.3.0\nappVersion: \"" + v + "\"\n"
+// history is a line naming release v as a past one, which a prep leaves as
+// it is: it is at no spot, and some of its versions hold v in a longer one.
+func history(v string) string {
+	return "# History: v" + v + " was verified; see v" + v + "-rc.1, v" + v + "-readiness.md, v1" + v + " and v" + v + "0.\n"
 }
 
 const changelog = "# Changelog\n\n## [Unreleased] — on `pre-release`\n\n### Fixed\n\n- Something.\n\n"
@@ -87,9 +102,8 @@ func newRepo(t *testing.T, cur string) *repo {
 	}
 	r.write("scripts/release-prep.sh", string(script))
 	for _, f := range listed(t) {
-		r.write(f, listedFile(cur, cur))
+		r.write(f, listedFile(t, f, cur))
 	}
-	r.write(chart, chartFile(cur))
 	heading := "## [" + cur + "] — release candidate\n\n- Older.\n"
 	if !strings.Contains(cur, "-rc.") {
 		heading = "## [" + cur + "] — 2027-01-04\n\n- Older.\n"
@@ -178,13 +192,22 @@ func TestPrepare(t *testing.T) {
 	}
 
 	for _, f := range listed(t) {
-		want := listedFile("2.3.4-rc.10", "2.3.4-rc.9")
-		if f == chart {
-			want = chartFile("2.3.4-rc.10")
+		orig, got := listedFile(t, f, "2.3.4-rc.9"), r.read(f)
+		if !strings.Contains(got, "2.3.4-rc.10") {
+			t.Errorf("%s does not name 2.3.4-rc.10", f)
 		}
-		if got := r.read(f); got != want {
-			t.Errorf("%s:\n%s\nwant:\n%s", f, got, want)
+		if back := strings.ReplaceAll(got, "2.3.4-rc.10", "2.3.4-rc.9"); back != orig {
+			t.Errorf("%s changed more than its version", f)
 		}
+		if !strings.HasSuffix(got, history("2.3.4-rc.9")) {
+			t.Errorf("%s: the history line changed:\n%s", f, got[strings.LastIndex(got[:len(got)-1], "\n")+1:])
+		}
+	}
+	if !strings.Contains(r.read(chart), "\nappVersion: \"2.3.4-rc.10\"\n") {
+		t.Errorf("%s does not name 2.3.4-rc.10 as its appVersion", chart)
+	}
+	if !strings.Contains(out, "These lines still name v2.3.4-rc.9") || !strings.Contains(out, "install.sh:") {
+		t.Errorf("output does not list the lines that still name v2.3.4-rc.9:\n%s", out)
 	}
 	if got := r.read(fixture); !strings.Contains(got, `"v2.3.4-rc.9"`) {
 		t.Errorf("%s, outside the list, changed:\n%s", fixture, got)
@@ -267,12 +290,12 @@ func TestPrepareRefuses(t *testing.T) {
 			want: []string{"v2.3.4-rc.9 is not in this branch's history"}},
 		{name: "a file missed by the last prep", version: "v2.3.4-rc.10",
 			setup: func(r *repo) {
-				r.write("docs/deploy/day-2.md", listedFile("2.3.4-rc.8", "2.3.4-rc.8"))
+				r.write("docs/deploy/day-2.md", listedFile(t, "docs/deploy/day-2.md", "2.3.4-rc.8"))
 				r.commit("docs: an old version")
 			},
 			want: []string{
-				"docs/deploy/day-2.md does not name 2.3.4-rc.9",
-				"docs/deploy/day-2.md still names 2.3.4-rc.8, the candidate before 2.3.4-rc.9 (line 1,2)",
+				"docs/deploy/day-2.md:",
+				" names 2.3.4-rc.8, not 2.3.4-rc.9",
 				"fix the files above before preparing v2.3.4-rc.10",
 			}},
 	} {
@@ -307,12 +330,21 @@ func TestCheck(t *testing.T) {
 		want  string
 	}{
 		{name: "one release", want: "release-versions: the 14 files name 2.3.4-rc.9"},
-		{name: "a line naming the candidate before",
-			setup: func(r *repo) { r.write("install.sh", listedFile("2.3.4-rc.9", "2.3.4-rc.9")+"e.g. v2.3.4-rc.8\n") },
-			want:  "install.sh still names 2.3.4-rc.8, the candidate before 2.3.4-rc.9 (line 4)"},
+		{name: "one spot left at the candidate before",
+			setup: func(r *repo) {
+				r.write("install.sh", strings.Replace(listedFile(t, "install.sh", "2.3.4-rc.9"), "v2.3.4-rc.9", "v2.3.4-rc.8", 1))
+			},
+			want: " names 2.3.4-rc.8, not 2.3.4-rc.9"},
 		{name: "a file naming another release",
-			setup: func(r *repo) { r.write("site/src/pages/index.astro", "const version = 'v2.3.4-rc.90';\n") },
-			want:  "site/src/pages/index.astro does not name 2.3.4-rc.9"},
+			setup: func(r *repo) {
+				r.write("site/src/pages/index.astro", listedFile(t, "site/src/pages/index.astro", "2.3.4-rc.90"))
+			},
+			want: "site/src/pages/index.astro:"},
+		{name: "a reworded page",
+			setup: func(r *repo) {
+				r.write("README.md", strings.Replace(listedFile(t, "README.md", "2.3.4-rc.9"), "Pre-release (", "Prerelease (", 1))
+			},
+			want: "README.md: no line matches"},
 		{name: "a missing file",
 			setup: func(r *repo) { os.Remove(filepath.Join(r.dir, "sdk/python/README.md")) },
 			want:  "sdk/python/README.md is missing"},
@@ -378,8 +410,11 @@ func TestFirstCandidateAfterARelease(t *testing.T) {
 			if !strings.HasPrefix(got, wantStart) || !strings.HasSuffix(got, "Not verified in this candidate: "+marker+".\n") {
 				t.Errorf("new readiness page:\n%s\nwant it to start with:\n%s", got, wantStart)
 			}
-			if got := r.read(chart); got != chartFile(v) {
-				t.Errorf("%s:\n%s", chart, got)
+			if !strings.Contains(r.read(chart), "\nappVersion: \""+v+"\"\n") {
+				t.Errorf("%s does not name %s as its appVersion", chart, v)
+			}
+			if got := r.read("README.md"); !strings.HasSuffix(got, history("2.3.4")) {
+				t.Errorf("README.md: the history line naming v2.3.4-rc.1 and v2.3.4-readiness.md changed")
 			}
 		})
 	}
