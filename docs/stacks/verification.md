@@ -536,6 +536,12 @@ it, with the user's OK:
   ended as complete, and `status` said healthy. `diff` showed "updater: +
   google_service_account_iam_member" and one change to apply, without
   naming the binding. `apply` put it back, and the next run updated.
+  [#438](https://github.com/different-ai/differently/pull/438) turns such
+  a version into a refused hold that `status`, `status -o json` and the
+  console show. For an updater in the cluster it adds that the updater's
+  identity may lack a right or its binding, and that `differently apply
+  --stack STACK` gives it again. The Job still exits 0, because a version
+  that cannot be read may be the chart's fault.
 - With the HMAC key deactivated, the run said "Cloud Storage refuses the
   HMAC key in Secret updwi, and the updater in the cluster makes no new
   one. Run `differently apply` to replace it. 1.1.3 is held", and the Job
