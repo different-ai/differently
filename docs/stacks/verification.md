@@ -466,9 +466,9 @@ narrow access:
 - A held version's reason was cut to its first line. A missing input was described by the input's own description, not by the problem.
 - A Secret key given in the setup file was still asked for.
 - The local console said the window "next opens" on Friday while it was open, and it shows no installed version or held versions.
-- A person with `view` cannot run `status`, because Helm keeps releases in Secrets and `view` excludes them. No refusal names the role to ask for.
-- A chart that renders a ClusterRole is refused by Helm for a person with `edit`, after the stack's Secrets were written. `diff` does not warn.
-- `differently cloud ingress` for a person with `edit` cut the refusal at 100 characters.
+- A person with `view` cannot run `status`, because Helm keeps releases in Secrets and `view` excludes them. No refusal named the role to ask for. [#433](https://github.com/different-ai/differently/pull/433) prints the binding a cluster admin makes.
+- A chart that renders a ClusterRole is refused by Helm for a person with `edit`, after the stack's Secrets were written. `diff` did not warn. With #433, `diff` asks the cluster about each such object first.
+- `differently cloud ingress` for a person with `edit` cut the refusal at 100 characters. #433 keeps it whole.
 - Helm 4 needs `--plain-http` for a registry on `localhost`, which Differently treats as plain HTTP but does not pass. The run used a wrapper.
 
 The same cases on GKE, on December 9, 2026. The cluster was `dly-e2e`,

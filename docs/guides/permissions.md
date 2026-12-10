@@ -37,9 +37,11 @@ covers them:
   not read ingress classes, which belong to no namespace". It also names
   the `kubectl get ingress` or `kubectl get pvc` that shows the result.
 - **Objects a chart renders outside the namespace**, such as a ClusterRole,
-  a CustomResourceDefinition or a webhook. Helm refuses them at install,
-  after `apply` has already written the stack's Secrets. `diff` does not
-  check for them yet. A cluster admin applies such a stack.
+  a CustomResourceDefinition or a webhook. `diff` renders the chart and
+  asks the cluster (`kubectl auth can-i create`, and `patch` once it is
+  installed) whether the context may make each one. When it may not, the
+  stack is refused before `apply` writes anything. A cluster admin applies
+  such a stack.
 
 Give a person one namespace:
 
@@ -59,20 +61,38 @@ kubectl auth can-i --list --namespace notes --as alice@example.com
 
 ### When the cluster refuses
 
-`apply` and `update` print the cluster's own words: the user, the verb and
-the object. They print it even when the request carried a Secret, because a
-refusal never quotes an object's contents. Two examples from the run:
+`diff`, `apply`, `update` and `status` say which Kubernetes user may not do
+what ("Kubernetes user X may not VERB RESOURCE in namespace N."), then "To
+fix it, a cluster admin runs:" and the commands:
 
-- An `edit` user's apply into a namespace where they have no role, here one
-  that was not there: `helm could not read the cluster: Error: list: failed
-  to list: secrets is forbidden: User "alice" cannot list resource
-  "secrets" in API group "" in the namespace "team-z"`. Nothing was
-  changed. The message does not say whether the namespace exists: ask a
-  cluster admin to create it and bind your role there.
-- A `view` user's diff: `helm could not read the cluster: Error: list:
-  failed to list: secrets is forbidden: User "bob" cannot list resource
-  "secrets" in API group "" in the namespace "team-c"`. Nothing was changed.
-  Ask for `edit` in that namespace.
+- For `diff`, `apply` and `update`, an `edit` binding in the namespace:
+
+  ```bash
+  kubectl create rolebinding differently-alice-edit --clusterrole=edit --user=alice@example.com --namespace=notes
+  ```
+
+- For `status`, a Role that may get and list Secrets there, and its
+  binding. The message notes that this reads every Secret in the
+  namespace.
+- For a service account, the binding names it with
+  `--serviceaccount=NAMESPACE:NAME` instead of `--user`.
+
+The namespace is then read with the same kubectl context:
+
+- When it is missing, the message adds "Namespace N does not exist, and
+  making one is a cluster admin's step.", and the first command is
+  `kubectl create namespace N`.
+- A person whose role is in another namespace usually cannot read it, since
+  the API server refuses `get namespace` whether it exists or not. The
+  message then adds "Whether namespace N exists cannot be read from kubectl
+  context C either.", and the first command is
+  `kubectl get namespace N >/dev/null 2>&1 || kubectl create namespace N`.
+
+A refusal of something that belongs to no namespace says no role in a
+namespace allows it, so it is a cluster admin's step. `apply` prints the
+cluster's own words when it installs the updater, even though that request
+carries a Secret, because a refusal names the user, the verb and the object,
+never an object's contents.
 
 ### The updater
 
