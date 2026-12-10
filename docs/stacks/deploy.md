@@ -976,7 +976,11 @@ a domain you control and point it with a [DNS entry](../guides/dns.md).
 
 On AWS the load balancer has a host name rather than an address; `diff`
 resolves it and takes its lowest IPv4 address. A Network Load Balancer keeps
-one address in each zone for its whole life.
+one address in each zone for its whole life. Its cross-zone load balancing
+is off unless turned on, so the trial address reaches only the targets in
+that address's own zone: the cluster's nodes there. With no healthy node in
+that zone, the trial address does not answer, though the load balancer
+does. A load balancer with an IPv4 and an IPv6 address gives the IPv4 one.
 
 `diff` refuses the stack, saying why, when:
 
@@ -986,6 +990,7 @@ one address in each zone for its whole life.
 | Its load balancer has no address yet | Run `diff` again in a minute. |
 | A local cluster whose controller listens on node ports | There is no address of its own. |
 | The stack names its own `ingress.class` | Differently reads only its own controller's address. |
+| `profile: production` | A trial address is for a trial: its names change with the load balancer's address and resolve through a third party's DNS. Choose `evaluation` or `small` for the trial. |
 | `updates.auto` with the updater in the cluster | The updater reads the address again at each update, and its rights in the cluster do not reach the ingress controller. `runner: external` works. |
 | Amazon ECS | Its certificate comes from ACM, which waits for a validation record that a name under sslip.io cannot carry. |
 | Cloud Run | The load balancer whose address the name would carry is made by the stack's own `apply`, after the chart's values name the address. The services' own `run.app` addresses take traffic only through that load balancer, so they cannot stand in. |
@@ -1015,12 +1020,28 @@ secretsmanager` and `jq` on ECS, `gcloud secrets` on Cloud Run, `az
 keyvault` on Container Apps. Differently never reads the value, and never
 prints it.
 
-An address that does not answer yet says why: a certificate this machine
-does not trust yet (cert-manager may still be getting it), or no answer.
-`differently status` tries again, and `differently status -o json` gives
-the same in each stack's `open` field (`addresses`, each with `state` and
-`first`, and `steps`, each with `url` or `command`). It never makes status
-fail.
+Each address says how it answered:
+
+| `state` | Means |
+|---|---|
+| `answers` | It answered over HTTPS with a certificate this machine trusts, whatever the HTTP status, 404 included. |
+| `self-signed` | It answered with a certificate from a ClusterIssuer that signs its own (`runtime.ingress.certificates: self-signed`). A browser warns before it opens the address, and it stays that way. It can be the one marked to open. |
+| `untrusted` | It answered with a certificate this machine does not trust yet. cert-manager may still be getting it: the text gives `kubectl --context … --namespace … get certificate -o wide`, which shows why an order is stuck. |
+| `not-ready` | It answered 5xx: the ingress controller has no ready application behind it yet. |
+| `no-answer` | Nothing answered in five seconds. |
+| `not-tried` | Practice mode reaches no address. |
+
+`differently status` tries again, and says what is deployed: on a cluster,
+the hosts the release's Ingresses answer on, not the ones the setup file
+gives now. `differently status -o json` gives the same in each stack's
+`open` field. It never makes status fail.
+
+| Field | Holds |
+|---|---|
+| `addresses[]` | `name` (the description's address; empty for a host the setup file no longer gives the stack), `url`, `state`, `text` (what the address answered, or why not) and `first` (the one to open). |
+| `steps[]` | `text`, and `url` for a step that opens an address, or `secret` and `key` for one that reads a key. `command` is the person's own command that reads it; a key step has none when the platform could not be located. |
+| `trial` | The addresses are trial addresses under sslip.io. |
+| `problem` | Why what next is not the whole story: what is deployed differs from the setup file (an address not deployed, a host it no longer gives, a trial address whose load balancer has moved), the plan's own problems, or what could not be read. |
 
 ## On Azure Container Apps
 

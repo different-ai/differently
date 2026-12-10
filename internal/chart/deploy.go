@@ -478,7 +478,7 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 			// alone, as a page that previews the stack does, it stands for
 			// the address it will be: a name no cluster accepts as a host.
 			p.Trial = true
-			base = name + "." + trialPending + "." + TrialDomain
+			base = name + "." + TrialPending + "." + TrialDomain
 			if why := TrialRefusal(on, s); why != "" {
 				bad("inputs.%s: %s", AddressInput, why)
 			}
@@ -888,9 +888,9 @@ const (
 	TrialAddress = "trial"
 	// TrialDomain is the public DNS service the names are under.
 	TrialDomain = "sslip.io"
-	// trialPending stands for the ingress controller's address in a plan
+	// TrialPending stands for the ingress controller's address in a plan
 	// made before it was read. Upper case: no cluster takes it as a host.
-	trialPending = "INGRESS-ADDRESS"
+	TrialPending = "INGRESS-ADDRESS"
 )
 
 // AsksTrial reports whether the stack asks for a trial address.
@@ -967,6 +967,9 @@ func TrialRefusal(on platform.Name, s Stack) string {
 	}
 	if s.Ingress != nil && s.Ingress.Class != "" && s.Ingress.Class != DefaultIngressClass {
 		return fmt.Sprintf("a trial address is the address of the ingress controller differently cloud apply installs (IngressClass %s), and this stack names its own class, %s, whose address Differently does not read. Take ingress.class out, or give the address of a domain you control", DefaultIngressClass, s.Ingress.Class)
+	}
+	if s.Profile == "production" {
+		return "a trial address is for a trial, and this stack asks for profile production: its names change with the load balancer's address and resolve through a public DNS service run by a third party. Give the address of a domain you control and a DNS entry that names the stack, or choose profile evaluation or small for the trial"
 	}
 	if u := s.Updates; u != nil && u.Auto && u.Runner != RunnerExternal {
 		return "a trial address is read from the cluster's ingress controller at each update, and the updater in the cluster may not read it. Take updates.auto out for the trial, give updates.runner: external, or give the address of a domain you control"

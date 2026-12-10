@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,7 @@ type fakeCluster struct {
 	notes       map[string]map[string]string // namespace/name → the Secret's annotations
 	applied     []string                     // Kind namespace/name, in order
 	release     map[string]any               // nil until helm installs
+	releaseName string
 	version     string
 	description string // description of the last successful Helm revision
 	upgrades    int
@@ -88,6 +90,31 @@ func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 		return nil, f.change(input, name, args)
 	}
 	return f
+}
+
+// valueHosts is every host a release's values name, under a key host or
+// hosts, as its Ingress would answer on them.
+func valueHosts(values map[string]any) []string {
+	seen := map[string]bool{}
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				walk(k, x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(key, x)
+			}
+		case string:
+			if key == "host" || key == "hosts" {
+				seen[v] = true
+			}
+		}
+	}
+	walk("", values)
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func (f *fakeCluster) read(name string, args []string) (string, error) {
@@ -148,7 +175,18 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		if f.nodePorts {
 			return "", errors.New("apply waited for an address a node-port cluster never gives")
 		}
-		return `{"items":[{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}]}`, nil
+		// The release's Ingress answers on the hosts its values name.
+		in := map[string]any{"status": map[string]any{"loadBalancer": map[string]any{"ingress": []any{map[string]any{"ip": "203.0.113.7"}}}}}
+		if f.release != nil {
+			var rules []any
+			for _, h := range valueHosts(f.release) {
+				rules = append(rules, map[string]any{"host": h})
+			}
+			in["metadata"] = map[string]any{"name": f.releaseName, "annotations": map[string]any{"meta.helm.sh/release-name": f.releaseName}}
+			in["spec"] = map[string]any{"rules": rules}
+		}
+		b, _ := json.Marshal(map[string]any{"items": []any{in}})
+		return string(b), nil
 	case name == "kubectl" && strings.Contains(command, " get storageclass "):
 		if f.noStorageClass {
 			return `{"items":[{"metadata":{"name":"slow"}}]}`, nil
@@ -349,7 +387,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			return err
 		}
 		_ = yaml.Unmarshal(b, &meta)
-		f.release = values
+		f.release, f.releaseName = values, args[2]
 		if f.helmFail != "" {
 			// Helm records the attempt and leaves the old pods alone.
 			f.failed = meta.Version

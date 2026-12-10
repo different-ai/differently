@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -119,6 +123,187 @@ func TestATrialAddressNeedsNoDNS(t *testing.T) {
 	f.balancer = "203.0.113.9"
 	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "notes.203.0.113.9.sslip.io") {
 		t.Errorf("diff after the load balancer moved:\n%s", out)
+	}
+	// Status says what is deployed, the old name, and that it moved.
+	open := func() *stackNext {
+		t.Helper()
+		out, _, _ := runCLI(t, "", "status", "-f", file, "-o", "json")
+		var statuses []stackStatus
+		if err := json.Unmarshal([]byte(out), &statuses); err != nil || len(statuses) != 1 || statuses[0].Open == nil {
+			t.Fatalf("status -o json: %v\n%s", err, out)
+		}
+		return statuses[0].Open
+	}
+	next = open()
+	if len(next.Addresses) != 1 || next.Addresses[0].Name != "web" || next.Addresses[0].URL != "https://notes.203.0.113.7.sslip.io" ||
+		next.Steps[0].URL != "https://notes.203.0.113.7.sslip.io/login" ||
+		!strings.Contains(next.Problem, "the cluster's ingress controller has a new address since the stack was deployed, and its trial addresses name the old one: differently apply names them after the new one") {
+		t.Errorf("status after the load balancer moved: %+v", next)
+	}
+	// With no address to read, status still says what is deployed, and why
+	// it cannot say more.
+	f.balancer = ""
+	next = open()
+	if len(next.Addresses) != 1 || next.Addresses[0].URL != "https://notes.203.0.113.7.sslip.io" || !next.Addresses[0].First ||
+		next.Steps[0].URL != "https://notes.203.0.113.7.sslip.io/login" || !strings.Contains(next.Problem, "its load balancer has no address yet") {
+		t.Errorf("status with no load balancer address: %+v", next)
+	}
+}
+
+// Status reads the hosts the release's Ingresses answer on, not the ones
+// the setup file gives now, and says what differs, with any problem of the
+// plan.
+func TestStatusOpensWhatIsDeployed(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesWithSteps(t), "    profile: evaluation\n    inputs: {address: notes.acme.com}\n"))
+	mustCLI(t, "apply", "-f", file)
+	open := func(file string) *stackNext {
+		t.Helper()
+		out, _, _ := runCLI(t, "", "status", "-f", file, "-o", "json")
+		var statuses []stackStatus
+		if err := json.Unmarshal([]byte(out), &statuses); err != nil || len(statuses) != 1 || statuses[0].Open == nil {
+			t.Fatalf("status -o json: %v\n%s", err, out)
+		}
+		return statuses[0].Open
+	}
+	if next := open(file); len(next.Addresses) != 1 || next.Addresses[0].URL != "https://notes.acme.com" || next.Problem != "" {
+		t.Errorf("as deployed: %+v", next)
+	}
+	// The setup file moves the stack to another name, not applied yet.
+	moved := setup(t, stackFile(notesWithSteps(t), "    profile: evaluation\n    inputs: {address: wiki.acme.com}\n"))
+	next := open(moved)
+	if len(next.Addresses) != 1 || next.Addresses[0] != (nextAddress{URL: "https://notes.acme.com", State: addressNoAnswer, Text: "no answer yet: no test reaches a real address"}) ||
+		!strings.Contains(next.Problem, "address web, wiki.acme.com, not deployed: differently diff shows the change and differently apply makes it") ||
+		!strings.Contains(next.Problem, "the stack answers on notes.acme.com, which the setup file does not give it now") {
+		t.Errorf("moved in the file: %+v", next)
+	}
+	// What the plan cannot do is said too.
+	broken := setup(t, stackFile(notesWithSteps(t), "    profile: huge\n    inputs: {address: notes.acme.com}\n"))
+	if next := open(broken); !strings.Contains(next.Problem, "profile") {
+		t.Errorf("a plan's problem: %+v", next)
+	}
+	// Ingresses kubectl cannot read leave the setup file's addresses, said.
+	reads := toolRun
+	t.Cleanup(func() { toolRun = reads })
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "kubectl" && strings.Contains(strings.Join(args, " "), "get ingress") {
+			return "", errors.New("Unable to connect to the server")
+		}
+		return reads(ctx, name, args...)
+	}
+	if next := open(file); len(next.Addresses) != 1 || next.Addresses[0].URL != "https://notes.acme.com" || !strings.Contains(next.Problem, "could not read the Ingresses of stack notes") {
+		t.Errorf("unreadable Ingresses: %+v", next)
+	}
+	_ = f
+}
+
+// An address that answers with a certificate this machine does not trust
+// says why. A self-signed issuer is how it stays: the address is the one
+// to open, with the browser's warning. Otherwise cert-manager may still be
+// getting it, and the person's own command shows why it is not there.
+func TestAnUntrustedCertificateSaysWhy(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	issuers := map[string]string{
+		"differently": `{"metadata":{"name":"differently"},"spec":{"selfSigned":{}}}`,
+		"corp-ca":     `{"metadata":{"name":"corp-ca"},"spec":{"selfSigned":{}}}`,
+		"acme":        `{"metadata":{"name":"acme"},"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory"}}}`,
+	}
+	var reads int
+	toolRun = func(_ context.Context, name string, args ...string) (string, error) {
+		line := strings.Join(args, " ")
+		issuer, ok := strings.CutPrefix(line, "--context lab get --raw /apis/cert-manager.io/v1/clusterissuers/")
+		if name != "kubectl" || !ok {
+			return "", errors.New("unexpected read: " + line)
+		}
+		reads++
+		if b, ok := issuers[issuer]; ok {
+			return b, nil
+		}
+		if issuer == "broken" {
+			return "", errors.New("Unable to connect to the server")
+		}
+		return "", errors.New("Error from server (NotFound): clusterissuers " + issuer)
+	}
+	at := stackPlace{Stack: "notes", Platform: platform.Cluster, Kube: "lab", Namespace: "notes"}
+	explain := func(issuer *string, at stackPlace) []nextAddress {
+		t.Helper()
+		m := &manifest.Manifest{Stacks: map[string]chart.Stack{"notes": {}}}
+		if issuer != nil {
+			m.Stacks["notes"] = chart.Stack{Ingress: &chart.StackIngress{Issuer: issuer}}
+		}
+		addresses := []nextAddress{{Name: "web", State: addressUntrusted}, {Name: "api", State: addressNoAnswer, Text: "no answer yet"}}
+		explainUntrusted(t.Context(), m, at, addresses)
+		markFirst(addresses)
+		return addresses
+	}
+	name := func(s string) *string { return &s }
+
+	got := explain(nil, at)
+	if got[0].State != addressSelfSigned || !got[0].First || got[1].First ||
+		got[0].Text != "it answers with a certificate this machine does not trust: ClusterIssuer differently signs its own certificates (runtime.ingress.certificates: self-signed), so a browser warns before it opens the address. For one a browser trusts, give runtime.ingress.certificates: letsencrypt" {
+		t.Errorf("self-signed: %+v", got)
+	}
+	if got := explain(name("corp-ca"), at); got[0].State != addressSelfSigned || strings.Contains(got[0].Text, "runtime.ingress") {
+		t.Errorf("a self-signed issuer of the stack's own: %+v", got)
+	}
+	for _, issuer := range []string{"acme", "missing", "broken"} {
+		got := explain(name(issuer), at)
+		if got[0].State != addressUntrusted || got[0].First ||
+			got[0].Text != "it answers with a certificate this machine does not trust: cert-manager may still be getting it from ClusterIssuer "+issuer+". See why with: kubectl --context lab --namespace notes get certificate -o wide" {
+			t.Errorf("%s: %+v", issuer, got)
+		}
+	}
+	if got := explain(name(""), at); got[0].State != addressUntrusted || !strings.Contains(got[0].Text, "asks for no certificate") {
+		t.Errorf("no issuer: %+v", got)
+	}
+	reads = 0
+	ecs := stackPlace{Stack: "notes", Platform: platform.ECS}
+	if got := explain(nil, ecs); got[0].State != addressUntrusted || got[0].Text != "it answers with a certificate this machine does not trust: the platform may still be issuing it. differently status tries again" || reads != 0 {
+		t.Errorf("ECS, %d reads: %+v", reads, got)
+	}
+	// Nothing untrusted reads nothing.
+	addresses := []nextAddress{{Name: "web", State: addressAnswers}}
+	explainUntrusted(t.Context(), &manifest.Manifest{}, at, addresses)
+	if reads != 0 {
+		t.Errorf("%d reads with nothing untrusted", reads)
+	}
+}
+
+// An address is asked once: a 5xx is not ready, any other answer answers,
+// a redirect is not followed, and a certificate this machine does not
+// trust is said as such.
+func TestAnAddressIsAskedOnce(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/gateway":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/missing":
+			http.NotFound(w, r)
+		case "/moved":
+			http.Redirect(w, r, "/down", http.StatusFound)
+		}
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the untrusted handshake below
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	for path, want := range map[string]string{
+		"/":        addressAnswers + " HTTP 200",
+		"/missing": addressAnswers + " HTTP 404",
+		"/moved":   addressAnswers + " HTTP 302",
+		"/down":    addressNotReady + " HTTP 503: what answers behind it is not ready yet. differently status tries again",
+		"/gateway": addressNotReady + " HTTP 502: what answers behind it is not ready yet. differently status tries again",
+	} {
+		if state, text := probeWith(t.Context(), srv.Client(), srv.URL+path); state+" "+text != want {
+			t.Errorf("%s: %s %s, want %s", path, state, text, want)
+		}
+	}
+	if state, text := probeWith(t.Context(), &http.Client{}, srv.URL); state != addressUntrusted || text != "it answers with a certificate this machine does not trust" {
+		t.Errorf("untrusted: %s %s", state, text)
 	}
 }
 

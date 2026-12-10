@@ -17,16 +17,21 @@ All notable changes are recorded here. The format follows
   opt-in and for trials only: `diff` says sslip.io is a public DNS service
   run by a third party. A cluster with no controller of Differently's, one
   whose load balancer has no address yet, a local cluster on node ports, a
-  stack with its own ingress class or the updater in the cluster, and ECS,
-  Cloud Run and Container Apps are refused, with the reason
+  stack with its own ingress class, `profile: production` or the updater in
+  the cluster, and ECS, Cloud Run and Container Apps are refused, with the
+  reason
   ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
   In both GKE runs, on 2026-12-04 and 2026-12-10, the person looked up the
   load balancer's IP, typed sslip.io names into the setup file and applied
   again.
 - **`apply` says what to do next.** Once it deploys a stack, `apply` lists
   its addresses, each tried once over HTTPS with the first that answers
-  marked, and the chart's first-run steps. `differently status -o json`
-  gives the same in each stack's `open` field. A chart's description can
+  marked, and the chart's first-run steps. An address with a certificate
+  from a self-signed issuer is marked too, with the browser's warning
+  said; one whose certificate is not there yet gives the `kubectl … get
+  certificate` that shows why, and a 5xx is not ready. `differently status
+  -o json` gives the same in each stack's `open` field, from the hosts the
+  release's Ingresses answer on, with what differs from the setup file. A chart's description can
   name the steps under the new optional `firstRun`: a line of text, and an
   address to open or a Secret key to read
   ([first-run steps](docs/stacks/chart-contract.md#first-run-steps)). A
@@ -38,7 +43,7 @@ All notable changes are recorded here. The format follows
 - **`cloud apply` waits for the load balancer's address.** Installing
   the ingress on a cloud now waits, at most five minutes and saying so
   every 30 seconds, for the cloud to give the controller's load balancer
-  its address, and names it. Having none by then is not a failure: the next
+  its address, and names it: its IPv4 address when it has one of each. Having none by then is not a failure: the next
   diff shows it ([the infrastructure file](docs/guides/infrastructure-file.md)).
   The first apply on GKE on 2026-12-10 ran 13.6 minutes and ended with
   "the load balancer has no address yet; run diff again in a minute".

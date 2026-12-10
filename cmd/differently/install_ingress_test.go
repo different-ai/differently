@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,7 +149,7 @@ func TestIngressReviewsServiceType(t *testing.T) {
 		{"switch to node ports", "LoadBalancer|", "+ Install ingress", true},
 		{"switch to load balancer", "NodePort||30080|30443", "+ Install ingress", false},
 		{"load balancer awaiting IP", "LoadBalancer|||", "no address yet", false},
-		{"dual stack load balancer", "LoadBalancer| 2001:db8::10  203.0.113.20 ||", "2001:db8::10 with an AAAA record", false},
+		{"dual stack load balancer", "LoadBalancer| 2001:db8::10  203.0.113.20 ||", "203.0.113.20 with an A record", false},
 		{"node ports ready", "NodePort||30080|30443", "on every node's ports", true},
 		{"allocated ports differ", "NodePort||31735|32002", "+ Install ingress", true},
 		{"HTTPS port missing", "NodePort||30080|", "+ Install ingress", true},
@@ -434,5 +435,30 @@ func TestIngressInstallWaitsForTheLoadBalancersAddress(t *testing.T) {
 	}
 	if last := late[len(late)-1]; !strings.Contains(last, "Could not read the load balancer's address") || !strings.Contains(last, "context canceled") {
 		t.Fatalf("canceled: %q", late)
+	}
+}
+
+// A dual-stack load balancer lists an IPv6 address too, first or not: the
+// IPv4 address is the one every network reaches, and the one a trial
+// address carries.
+func TestTheLoadBalancersIPv4AddressComesFirst(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	for answer, want := range map[string]string{
+		"LoadBalancer|2001:db8::a  203.0.113.7  ||":  "203.0.113.7",
+		"LoadBalancer|203.0.113.7  2001:db8::a  ||":  "203.0.113.7",
+		"LoadBalancer|2001:db8::a  ||":               "2001:db8::a",
+		"LoadBalancer| a1b2.elb.amazonaws.com ||":    "a1b2.elb.amazonaws.com",
+		"LoadBalancer|2001:db8::a  198.51.100.2  ||": "198.51.100.2",
+	} {
+		toolRun = func(context.Context, string, ...string) (string, error) { return answer, nil }
+		var s ingressState
+		if err := s.readService(t.Context(), "gke-test"); err != nil || s.Address != want {
+			t.Errorf("%q: address %q (%v), want %q", answer, s.Address, err, want)
+		}
+		trial, err := readTrialAddress(t.Context(), "notes", "gke-test")
+		if ip, perr := netip.ParseAddr(want); perr == nil && (err != nil || trial.IP != ip) {
+			t.Errorf("%q: trial %+v (%v), want %s", answer, trial, err, want)
+		}
 	}
 }

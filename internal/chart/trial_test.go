@@ -98,6 +98,11 @@ func TestATrialAddressIsRefusedWhereItCannotWork(t *testing.T) {
 	if got := strings.Join(own.Problems, "\n"); !strings.Contains(got, "this stack names its own class, nginx") {
 		t.Errorf("a stack with its own class: %s", got)
 	}
+	// Production is not a trial, whatever platform it runs on.
+	production := strings.Replace(trial, "profile: small", "profile: production", 1)
+	if got := strings.Join(d.Plan("notes", stackFrom(t, production), platform.Cluster).Problems, "\n"); !strings.Contains(got, "inputs.address: a trial address is for a trial, and this stack asks for profile production") {
+		t.Errorf("a trial in production: %s", got)
+	}
 	// The updater in the cluster may not read the ingress controller; one
 	// run elsewhere, with apply's access, may.
 	auto := trial + "updates: {auto: true}\n"

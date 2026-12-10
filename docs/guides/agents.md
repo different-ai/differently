@@ -667,8 +667,13 @@ billable resources.
    give the person that command to run themselves, and do not run it and
    paste the value into the conversation. `differently status` exits 0;
    `differently status -o json` has the same in each stack's `open` field,
-   with each address's `state` (`answers`, `untrusted` while the
-   certificate is on its way, `no-answer`) and `first`. On a container
+   with each address's `state` and `first`, and a `problem` when what is
+   deployed differs from the setup file. `self-signed` means the cluster's
+   issuer signs its own certificates: the address is the one to open, and
+   the person's browser warns first. `untrusted` means the certificate may
+   still be on its way: the address's `text` has the `kubectl … get
+   certificate -o wide` command that shows why. `not-ready` means it
+   answered 5xx; `no-answer` means nothing answered. On a container
    service, `status` reads what the health job writes every 15 minutes, so
    the first reading comes after its first run.
 

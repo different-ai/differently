@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -351,6 +352,16 @@ func ingressObject(ctx context.Context, kube, resource, path string, out any) (b
 	return true, nil
 }
 
+// clusterIssuerObject is what Differently reads of a cert-manager
+// ClusterIssuer: whether it asks an ACME server or signs itself.
+type clusterIssuerObject struct {
+	Metadata struct{ Name string }
+	Spec     struct {
+		ACME       *struct{ Server, Email string }
+		SelfSigned *struct{}
+	}
+}
+
 func readIngress(ctx context.Context, kubeContext string) (ingressState, error) {
 	var s ingressState
 	var class struct{ Metadata struct{ Name string } }
@@ -359,13 +370,7 @@ func readIngress(ctx context.Context, kubeContext string) (ingressState, error) 
 		return s, err
 	}
 	s.Class = class.Metadata.Name
-	var issuer struct {
-		Metadata struct{ Name string }
-		Spec     struct {
-			ACME       *struct{ Server, Email string }
-			SelfSigned *struct{}
-		}
-	}
+	var issuer clusterIssuerObject
 	found, err := ingressObject(ctx, kubeContext, "ClusterIssuer "+clusterIssuer, "/apis/cert-manager.io/v1/clusterissuers/"+clusterIssuer, &issuer)
 	if err != nil {
 		return s, err
@@ -406,7 +411,12 @@ func (s *ingressState) readService(ctx context.Context, kubeContext string) erro
 	kind, details, _ := strings.Cut(service, "|")
 	addresses, ports, _ := strings.Cut(details, "|")
 	if addrs := strings.Fields(addresses); len(addrs) > 0 {
+		// A dual-stack load balancer lists an IPv6 address too, in any
+		// order: an IPv4 address is the one every network reaches.
 		s.Address = addrs[0]
+		if i := slices.IndexFunc(addrs, func(a string) bool { ip, err := netip.ParseAddr(a); return err == nil && ip.Is4() }); i >= 0 {
+			s.Address = addrs[i]
+		}
 		s.multipleAddresses = len(addrs) > 1
 	}
 	s.loadBalancer = kind == "LoadBalancer"

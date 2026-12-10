@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/different-ai/differently/internal/chart"
 )
@@ -30,11 +31,15 @@ type trialAddress struct {
 	Base string
 }
 
-// trialLookup resolves the host name an AWS load balancer is given. Tests
-// replace it: none reaches a real resolver.
+// trialLookup resolves the host name an AWS load balancer is given, in at
+// most trialLookupWait. Tests replace it: none reaches a real resolver.
 var trialLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, trialLookupWait)
+	defer cancel()
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
+
+const trialLookupWait = 5 * time.Second
 
 // readTrialAddress reads the address of the cluster's ingress controller and
 // makes the stack's trial address from it. It refuses, with the reason,
