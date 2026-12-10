@@ -6,6 +6,22 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- **CI is a quick run, and the slow checks run apart from it.** A pull
+  request, a release prep pull request, the `pre-release` into `main` pull
+  request and a release tag wait only for `ci.yml`: format, vet, the Go
+  tests without the race detector on five runners, the chart and Compose
+  lints, the stack people install started once, the console and the SDKs.
+  The race detector, Postgres, the end-to-end suite, the kind clusters, the
+  published image and the image builds are `deep.yml`: `make deep` starts
+  it for a branch or a tag, and it runs each night on `pre-release` and
+  after a push to `main`. Its result is the `deep checks` status on the
+  commit, and a failed nightly run opens an issue. A release prep pull
+  request that only renames the release waits for half a minute, and
+  `release.yml` runs its checks and its four builds side by side
+  ([what CI runs](docs/maintaining.md#what-ci-runs)).
+
 ## [0.1.0-rc.11] — release candidate
 
 ### Added

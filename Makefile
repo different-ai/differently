@@ -1,4 +1,5 @@
-# Differently build and verification targets. `make verify` runs what CI runs.
+# Differently build and verification targets. `make verify` runs what CI's
+# quick run does, with the race detector on; `make deep` starts the slow checks.
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.1.0-dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -11,7 +12,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-stores test-postgres fmt-check vet vocabulary release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
+.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -36,6 +37,21 @@ vet:
 
 test:
 	go test -race -count=1 ./...
+
+# The same tests without the race detector: what CI's quick run does, there
+# shared between five runners (.github/scripts/go-test.sh).
+test-fast:
+	.github/scripts/go-test.sh all
+
+# Starts the slow checks (.github/workflows/deep.yml) on GitHub for a branch
+# or a tag: the race detector, Postgres, end to end, the kind clusters and the
+# rest that no merge or release waits for. Needs gh.
+#   make deep                    pre-release
+#   make deep REF=v0.1.0-rc.12   a tag, or any branch that holds deep.yml
+REF ?= pre-release
+deep:
+	gh workflow run deep.yml --ref $(REF)
+	@echo "started: gh run list --workflow deep.yml --limit 1"
 
 # The server acceptance scenarios on each store driver that needs no service.
 # Their own packages run the store conformance suite as part of `test`.

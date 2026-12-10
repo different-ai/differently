@@ -1,5 +1,12 @@
 name: ci
 
+# The quick run: what a pull request, a release prep pull request, the
+# pre-release into main pull request and a push wait for. It formats, vets
+# and tests the Go code without the race detector, lints the chart and the
+# Compose file, tests the console and the SDKs, and starts the stack people
+# install once. The slow checks are in deep.yml, which no merge waits for:
+# the race detector, Postgres, the end-to-end suite, the kind clusters, the
+# published image and the image builds (docs/maintaining.md, "What CI runs").
 on:
   pull_request:
     branches: [pre-release, main]
@@ -17,8 +24,8 @@ concurrency:
 jobs:
   # Which jobs a pull request into pre-release needs, from the paths it
   # changes (.github/scripts/changes.sh). A path the script does not know runs
-  # everything, and so do pushes, merge queues and pull requests into main:
-  # the push to pre-release after each merge is the run that checks it all.
+  # everything here, and so do pushes, merge queues and pull requests into
+  # main.
   changes:
     name: what changed
     runs-on: ubuntu-latest
@@ -28,6 +35,8 @@ jobs:
       console: ${{ steps.changes.outputs.console }}
       sdk_typescript: ${{ steps.changes.outputs.sdk_typescript }}
       sdk_python: ${{ steps.changes.outputs.sdk_python }}
+      store: ${{ steps.changes.outputs.store }}
+      images: ${{ steps.changes.outputs.images }}
     steps:
       # A pull request checks out its merge commit: the first parent is the base.
       - uses: actions/checkout@v7
@@ -39,7 +48,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = pre-release ]; then
-            files=$(git diff --name-only HEAD^1 HEAD)
+            files=$(.github/scripts/changed-paths.sh)
             printf '%s\n' "$files"
             printf '%s\n' "$files" | .github/scripts/changes.sh > changes
           else
@@ -67,62 +76,66 @@ jobs:
       - name: the files that name the current release agree on it
         run: make release-versions
 
-  go:
-    name: go
+  # The Go tests without the race detector, shared between five runners
+  # (.github/scripts/go-test.sh): every package but the CLI on one, and the
+  # CLI's tests, which take longer than all the others together, dealt out
+  # over four. deep.yml runs them all again with -race.
+  go-test:
+    name: go (tests, ${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: packages, args: packages, cache: test, save: "true"}
+          - {name: cli 1 of 4, args: cli 1 4, cache: test-cli, save: "true"}
+          - {name: cli 2 of 4, args: cli 2 4, cache: test-cli, save: "false"}
+          - {name: cli 3 of 4, args: cli 3 4, cache: test-cli, save: "false"}
+          - {name: cli 4 of 4, args: cli 4 4, cache: test-cli, save: "false"}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          kind: ${{ matrix.cache }}
+          save: ${{ matrix.save }}
       # internal/chart renders the example chart with the real Helm.
       - uses: azure/setup-helm@v5
       - name: test
-        run: go test -race -count=1 ./...
+        run: .github/scripts/go-test.sh ${{ matrix.args }}
         env:
           # A missing helm fails the chart tests, never skips them.
           DIFFERENTLY_TEST_HELM_REQUIRED: "1"
 
-  go-build:
-    name: go (format, vet and cross-build)
+  # The second vet compiles the adapter kinds left out of the default build
+  # (experimental_adapters tag); deep.yml runs their tests and cross-builds
+  # for arm64.
+  go-vet:
+    name: go (format and vet)
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          kind: vet
       - name: gofmt
         run: make fmt-check
       - name: vet (including the e2e and live test files, which are not run here)
         run: make vet
-      - name: cross-build linux amd64/arm64
-        run: make build-linux
-
-  # The adapter kinds left out of the default build (experimental_adapters
-  # tag) must keep compiling and passing their fake-server tests.
-  go-experimental:
-    name: go (experimental adapters)
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: build, vet and test with -tags experimental_adapters
-        run: make experimental
+      - name: vet with -tags experimental_adapters
+        run: go vet -tags "experimental_adapters e2e live" ./...
 
   # The store conformance suite and the server acceptance scenarios, both
   # against a real Postgres. A missing database fails the run, never skips it.
+  # Here only for a pull request that changes internal/store; deep.yml runs
+  # it for everything else.
   postgres:
     name: postgres conformance and acceptance
     needs: changes
-    if: needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.store == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -134,9 +147,10 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          kind: race
+          save: "false"
       - run: make test-postgres
         env:
           DIFFERENTLY_TEST_POSTGRES_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
@@ -209,80 +223,17 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests
 
-  # The real stack, nothing faked: Postgres, differently-server and an
-  # OpenSandbox server on the Docker runtime, driven through the public API
-  # (test/e2e). Sandboxes are containers here, so this proves orchestration,
-  # not microVM isolation; tests for what this runtime lacks skip themselves.
-  # The approve job waits for it: it passed twice in a row before it was added.
-  e2e:
-    name: end-to-end (docker runtime)
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: build the server image and pull the sandbox images
-        run: make e2e-prepare
-      - name: start Postgres, OpenSandbox and the server
-        run: make e2e-up
-      - name: end-to-end tests
-        run: make e2e
-      - name: stack logs
-        if: failure()
-        run: |
-          docker compose -f test/e2e/compose.yaml ps -a
-          docker compose -f test/e2e/compose.yaml logs --no-color --tail 400
-      - name: stop the stack
-        if: always()
-        run: make e2e-down
-
-  # `differently apply` deploying a chart on a real cluster: a first install
-  # with a database in the cluster, a value change, an update through the
-  # migration hook, a migration that fails and a database that already
-  # exists. test/stacks/check.sh, on a kind cluster the runner creates.
-  stacks:
-    name: a stack on a kind cluster
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - uses: azure/setup-helm@v5
-      - name: tool versions
-        run: |
-          kind version
-          helm version --short
-          kubectl version --client
-      - name: install, change, update and refuse a stack
-        run: make stacks-check
-
-  # The stack people install (deploy/compose/compose.yaml), started the way
-  # docs/deploy/docker.md says: the file alone in an empty directory, the
-  # secrets from the guide's own commands, `docker compose up`, then one
-  # sandbox created, used and deleted with the CLI in the server image
-  # (test/compose/check.sh). Once with the server image built from this
-  # commit, and once with the published image the file names, which is what a
-  # user gets. The second is skipped with a notice while that tag does not
-  # exist: a release pull request names its version before the tag is pushed.
-  # Any other registry error fails it.
+  # The one check here that starts Differently: the stack people install
+  # (deploy/compose/compose.yaml), started the way docs/deploy/docker.md
+  # says, with the server image built from this commit, then one sandbox
+  # created, used and deleted with the CLI in that image
+  # (test/compose/check.sh). deep.yml also starts it with the published image.
   compose:
-    name: docker host stack (${{ matrix.image }} image)
+    name: docker host stack (built image)
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [built, published]
     steps:
       - uses: actions/checkout@v7
       - name: docker and compose versions
@@ -290,122 +241,33 @@ jobs:
           docker version --format 'engine {{.Server.Version}}'
           docker compose version
       - name: start it with the server image built from this commit, and run a sandbox
-        if: matrix.image == 'built'
         run: make compose-check-built
-      - name: is the image the file names published?
-        if: matrix.image == 'published'
-        id: published
-        run: |
-          image=$(test/compose/check.sh --default-image)
-          if out=$(docker manifest inspect "$image" 2>&1); then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s' "$out" | grep -qiE 'manifest unknown|no such manifest'; then
-            echo "::notice::$image is not published, so the stack was not started with it"
-          else
-            # A registry error is not a missing tag: do not skip on it.
-            printf '%s\n' "$out"
-            exit 1
-          fi
-      - name: start it as downloaded, with the published image, and run a sandbox
-        if: matrix.image == 'published' && steps.published.outputs.exists == 'true'
-        run: make compose-check
-      - name: repeat the published sandbox and persistence checks with SQLite
-        if: matrix.image == 'published' && steps.published.outputs.exists == 'true'
-        run: test/compose/check.sh --sqlite
       - name: images the stack pulled
         if: always()
         run: docker image ls
 
-  # The Terraform files `differently cloud render` writes for the example
-  # infrastructure file must stay in tofu fmt style and valid against the
-  # providers they pin. Nothing here reaches a cloud.
-  infrastructure:
-    name: rendered infrastructure modules
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: opentofu/setup-opentofu@v2
-        with:
-          tofu_version: 1.13.11
-          tofu_wrapper: false
-      - run: make infra-validate
-
-  # The ingress Differently installs on a cluster (Traefik, cert-manager and
-  # the issuer), on a kind cluster the job creates: `differently cloud
-  # ingress`, then a chart reached over HTTP and HTTPS (test/ingress). It
-  # pulls charts and images from the projects' registries, so the approve job
-  # does not wait for it until it has passed here for a while.
-  ingress:
-    name: ingress on a kind cluster
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: install the ingress on kind and reach a chart through it
-        run: make ingress-check
-
-  # A private sandbox pool inside one cluster, on a kind cluster the job
-  # creates: `differently cloud opensandbox` installs OpenSandbox's
-  # Kubernetes runtime (what `cloud apply` runs on a cloud's cluster), the
-  # chart and server image come from the checkout, and a sandbox runs a
-  # command (test/opensandbox/cluster-check.sh). It pulls OpenSandbox's
-  # images from Docker Hub, so the approve job does not wait for it until it
-  # has passed here for a while.
-  sandbox-cluster:
-    name: sandboxes on a kind cluster
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: install OpenSandbox and Differently on kind and run a sandbox
-        run: make opensandbox-cluster-check
-
-  # The S3 gateway of a managed bucket on Azure (Versity Gateway at the image
-  # Differently pins) in front of a container in Azurite, the Azure Storage
-  # emulator, reached through S3 and checked through the Blob API
-  # (test/buckets). It pulls both images from their registries, so the
-  # approve job does not wait for it until it has passed here for a while.
-  bucket-gateway:
-    name: bucket gateway against Azurite
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - name: serve an Azure container over S3 through the gateway
-        run: make bucket-gateway-check
-
   helm:
-    name: helm chart
+    name: helm chart and compose file
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
+          kind: vet
+          save: "false"
       - uses: azure/setup-helm@v5
       - run: make helm-lint
+      - name: the Compose file and its guide agree (no stack is started)
+        run: make compose-lint
 
-  # The console image is built in the console job.
+  # Here only for a pull request that changes build/; deep.yml builds them
+  # for everything else, and the console job builds the console image.
   images:
     name: container image (${{ matrix.image }})
     needs: changes
-    if: needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -460,7 +322,7 @@ jobs:
           exit 1
 
   # Approves a pull request from this repository once every job above passed
-  # or was not needed, so release pull requests into main meet the ruleset's
+  # or was not needed (deep.yml's jobs are not among them), so release pull requests into main meet the ruleset's
   # one-approval rule without waiting for a person. A job `changes` left out
   # is skipped, and skipped counts as passed; `changes` itself must succeed,
   # or every job it gates would be skipped. Forks are never approved. The approval comes
@@ -469,7 +331,7 @@ jobs:
   # again. It approves what CI checked, not what a reviewer read.
   approve:
     name: approve when CI passes
-    needs: [changes, vocabulary, release-versions, go, go-build, go-experimental, postgres, e2e, compose, stacks, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
+    needs: [changes, vocabulary, release-versions, go-test, go-vet, postgres, compose, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&

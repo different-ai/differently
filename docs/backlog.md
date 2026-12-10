@@ -448,7 +448,8 @@ E0.20.
 **Priority** P1. **Depends on** none.
 
 - **E5.1 Conformance in CI.** Partly done: the `postgres conformance and
-  acceptance` job in `.github/workflows/ci.yml` runs the conformance suite and
+  acceptance` job in `.github/workflows/deep.yml` (and in `ci.yml` for a
+  change to `internal/store`) runs the conformance suite and
   the server acceptance scenarios, and fails instead of skipping when the
   database URL is missing (`DIFFERENTLY_TEST_POSTGRES_REQUIRED`). Still open:
   make it a required check.

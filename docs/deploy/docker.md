@@ -11,11 +11,12 @@ It is the step after the [quickstart](../guides/quickstart.md)'s dev mode,
 which has no isolation, and before a server for a team
 ([one Linux VM](single-vm.md) or [Kubernetes](kubernetes.md)).
 
-> **What has run.** CI starts this file on every pull request (the
-> `docker host stack` jobs in `.github/workflows/ci.yml`) on a GitHub-hosted
-> Ubuntu runner, follows the steps below and creates, uses and deletes one
-> sandbox: once with the server image built from the pull request and once
-> with the published image this file names. First run 2026-11-18, x86_64,
+> **What has run.** CI starts this file on a GitHub-hosted Ubuntu runner,
+> follows the steps below and creates, uses and deletes one sandbox: with
+> the server image built from the pull request, on every pull request that
+> changes code (`docker host stack (built image)` in
+> `.github/workflows/ci.yml`), and with the published image this file names,
+> each night and on request (`.github/workflows/deep.yml`). First run 2026-11-18, x86_64,
 > Docker Engine 29.4.2 and Compose 5.1.3: the start took 17 s including the
 > pulls, and creating the first sandbox, running `echo hello` in it and
 > deleting it took 9 s. Those times are from the stack as it was through
