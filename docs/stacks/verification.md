@@ -170,6 +170,122 @@ Not verified in this run:
   chart; the run used an empty `HELM_REGISTRY_CONFIG`. `diff` says only
   `403: denied` when that happens.
 
+## Run on Google Cloud, December 10, 2026
+
+OpenWork 0.18.78 updated to 0.18.79 through OpenWork's signed update feed,
+and a fresh 0.18.79 on Cloud SQL for MySQL and Memorystore for Valkey. Both
+ran on a GKE cluster that `differently cloud apply` created in the same
+test project, with Differently `v0.1.0-rc.9`. The chart and its images were
+private that day. The stacks signed in with `registry` references, the pods
+pulled through the image pull Secret `apply` wrote, and the in-cluster
+updater pulled the chart with its own copy of that sign-in. Addresses were
+`sslip.io` names of the ingress load balancer's IP.
+
+Verified:
+
+- `cloud apply` created the cluster (two `e2-standard-4`, Kubernetes 1.36)
+  with `runtime.ingress` (Traefik 43.0.0, cert-manager v1.21.3, ClusterIssuer
+  `differently`) in one run of 14 minutes. It ended with the load
+  balancer's address not yet known, so the address was read with a second
+  `diff`.
+- **The feed.** OpenWork's release workflow published chart 0.18.79. Feed
+  number 1, listing it on `stable`, was signed with `differently feed add`
+  and `feed sign` outside CI (OpenWork's workflow had no signing key yet) and
+  published as a release asset. `differently feed verify` against the served
+  copy passed. The sha256 the feed lists equals the chart pulled from
+  `ghcr.io`.
+- **An update through the feed.** Stack `openwork`: the `evaluation`
+  profile (MySQL in the cluster) and the `mail` part, installed at exactly
+  0.18.78. Its file was then changed to `version: ^0.18.78` and
+  `updates.auto: true`, with the feed and key in `updates`, since 0.18.78's
+  chart names no feed.
+  - The updater's CronJob, its image by digest, read the feed, accepted
+    feed 1 and pulled 0.18.79 in the cluster. It refused the version,
+    changing nothing: `inputs.mailHost: the chart asks for no such input`.
+    0.18.79 takes mail as one `EMAIL_URL`.
+  - With the file moved to `EMAIL_URL`, `diff` and `apply` refused the
+    installed 0.18.78 and `differently update` crossed.
+  - `update --check` listed the new key `EMAIL_URL`, the chart's new
+    `customCa` values and `CA_CERTIFICATE`, an irreversible migration, and
+    downtime (`rolling: false`).
+  - `update --accept-downtime` ran the migration and moved the stack to
+    0.18.79. The application stayed ready through the five-minute watch,
+    and the record says it was taken by a person.
+  - Requests to the API failed for about five seconds at the migration and
+    about five more when `update` restarted the deployments to read the new
+    Secret.
+  - After the next `apply`, the updater reported the stack up to date, and
+    a second `diff` showed nothing.
+- **A fresh install on managed services.** Stack `openwork-managed`:
+  0.18.79, `small` profile, `needs.cache: {provider: managed}`.
+  - `apply` created Cloud SQL for MySQL 8.4 and Memorystore for Valkey 8.0,
+    each with a private endpoint and no public address, in 8 minutes.
+  - The migration ran: 281 tables. `https://<address>` and
+    `https://api.<address>` answered with Let's Encrypt certificates, and
+    den-api logged `redis cache configured` over `rediss` with `tls: true`.
+  - A second `diff` showed nothing.
+- **Verified TLS**, from inside the cluster:
+  - `DATABASE_URL` names the instance's DNS name, with `sslaccept=strict`;
+    the private zone answers that name with the endpoint's address.
+  - `CA_CERTIFICATE` holds the Cloud SQL server authorities and
+    Memorystore's CAS root.
+  - Without that bundle, OpenWork's MySQL client refused the server
+    (`self-signed certificate in certificate chain`).
+  - Memorystore's certificate names the instance's IPs, in DNS and IP form,
+    so the `rediss://<ip>` URL verifies; checked against another IP, it is
+    refused.
+  - The Cloud SQL certificate names only the DNS name, written with a final
+    dot. With host-name checking on (mysql2's `verifyIdentity`), the name
+    connects and the IP is refused.
+- **A first create with the fix below.** Stack `openwork-fresh`: 0.18.79,
+  `small`, deletion protection off. It created the instance, the endpoint,
+  the zone and its record, migrated and answered over HTTPS.
+  - Lifting deletion protection on `openwork-managed`, created before the
+    fix, planned two in-place changes and no change to its zone.
+  - A second `diff` of all three stacks showed nothing.
+
+Found and fixed during the run:
+
+| What happened | Fix |
+|---|---|
+| The first `diff` of a managed MySQL on Google Cloud failed: `ow-e2e-gcp-openwork-managed-database not found`. The recipe read the instance's DNS name through a data source named by the instance, which the first plan reads before the instance exists | The zone takes the name from the instance the module returns ([#427](https://github.com/different-ai/differently/pull/427)) |
+| The first fix, `depends_on` on that data source, made every later change to the instance replace the private zone and its record: lifting deletion protection planned `-/+` for both | Replaced before merging by the same pull request, and checked on both stacks |
+
+Found and not fixed yet:
+
+- After 0.18.79 moved mail to `EMAIL_URL`, SMTP_HOST, SMTP_PORT,
+  SMTP_USER, SMTP_SECURE and SMTP_PASS stayed in the stack's Secret.
+  Differently doesn't remove keys a chart stops reading.
+- `update` restarts the deployments after a Helm upgrade that has already
+  rolled them. That second restart was the second outage above.
+- The in-cluster updater keeps the setup file `apply` gave it, so after
+  the file changed it refused with the old inputs until the next `apply`.
+- One `apply` stopped at Helm on a transient error from the cluster's API
+  (`tls: bad record MAC`). Running it again finished, as its message said.
+- OpenWork's CI adds a version to the feed once its chart is published,
+  before its images are. Differently refused the version until every
+  image could be pulled.
+- OpenWork's MySQL client checks the server's certificate chain but not its
+  name: with `sslaccept=strict` it also connected by the endpoint's IP.
+  The URL Differently writes names the instance, so OpenWork can turn on
+  host-name checking.
+- There is no command to remove a stack. Deleting a `small` Cloud SQL
+  instance keeps a final backup for 30 days, unless the instance's final
+  backup is turned off first (`gcloud sql instances patch
+  --no-final-backup`).
+
+Not verified in this run:
+
+- An update the updater takes on its own. Every OpenWork update needs
+  downtime, so the updater only refused or waited for a person.
+- A snapshot before an update, and a rollback. The updated stack kept
+  MySQL in the cluster.
+- Sending email. `EMAIL_URL` named a test server that receives nothing.
+- The first administrator signing in, and the `gateway`, `runner`,
+  `workbot` and `computers` parts.
+- Feed signing in OpenWork's CI. Feed 1 expires on 2027-01-09 unless it is
+  signed again.
+
 ## 4. A cluster on each cloud
 
 Run the preflight first; it is where a first run fails for reasons that are
