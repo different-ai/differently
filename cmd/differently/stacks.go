@@ -1013,23 +1013,74 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	if err != nil {
 		return nil, fmt.Errorf("helm could not read the history of %s: %w", name, err)
 	}
-	var history []struct {
-		Description string `json:"description"`
-		Chart       string `json:"chart"`
-		Status      string `json:"status"`
-	}
+	var history []helmRevision
 	if err := json.Unmarshal([]byte(out), &history); err != nil {
 		return nil, fmt.Errorf("helm history answered something that is not a list of revisions: %w", err)
 	}
-	for _, h := range history {
+	var deployed *helmRevision
+	for i, h := range history {
 		if h.Status == "deployed" {
-			r.version = chartVersionOf(h.Chart, chartName)
-			if source, ok := strings.CutPrefix(h.Description, chartSourceDescription); ok {
-				r.source = source
-			}
+			deployed = &history[i]
 		}
 	}
+	if deployed == nil {
+		return r, nil
+	}
+	r.version = chartVersionOf(deployed.Chart, chartName)
+	r.source = chartSource(history, *deployed)
+	if _, back := rolledBackTo(*deployed); back && r.source == "" && historyLimit == "1" {
+		// A rollback records no source: the revision it went back to
+		// does, further back in the history.
+		out, err = toolRun(ctx, "helm", "history", name, "--kube-context", kube, "--namespace", namespace, "--max", "50", "-o", "json")
+		if err != nil {
+			return nil, fmt.Errorf("helm could not read the history of %s: %w", name, err)
+		}
+		if err := json.Unmarshal([]byte(out), &history); err != nil {
+			return nil, fmt.Errorf("helm history answered something that is not a list of revisions: %w", err)
+		}
+		r.source = chartSource(history, *deployed)
+	}
 	return r, nil
+}
+
+// helmRevision is one revision of a release, as helm history lists it.
+type helmRevision struct {
+	Revision    int    `json:"revision"`
+	Description string `json:"description"`
+	Chart       string `json:"chart"`
+	Status      string `json:"status"`
+}
+
+// chartSource is where a revision's chart came from, as apply recorded in
+// its description; "" when that is not known. helm rollback describes the
+// revision it makes as "Rollback to N" and records no source, so a rollback
+// takes the source of revision N, whose chart it deployed again.
+func chartSource(history []helmRevision, h helmRevision) string {
+	for range len(history) + 1 {
+		if source, ok := strings.CutPrefix(h.Description, chartSourceDescription); ok {
+			return source
+		}
+		to, back := rolledBackTo(h)
+		if !back {
+			return ""
+		}
+		i := slices.IndexFunc(history, func(r helmRevision) bool { return r.Revision == to })
+		if i < 0 {
+			return ""
+		}
+		h = history[i]
+	}
+	return ""
+}
+
+// rolledBackTo is the revision a rollback went back to, from the
+// description helm rollback gives the revision it makes.
+func rolledBackTo(h helmRevision) (int, bool) {
+	var to int
+	if _, err := fmt.Sscanf(h.Description, "Rollback to %d", &to); err != nil || to <= 0 || to == h.Revision {
+		return 0, false
+	}
+	return to, true
 }
 
 // namedBy reports whether the installed release's values give a Secret's

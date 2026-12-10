@@ -4,7 +4,16 @@ For the published OpenWork EE **0.18.75**, use the [local Den walkthrough and ac
 
 ## Compatibility of the full-stack example
 
-The [full-stack description](stack.yaml) below was written against an OpenWork checkout at `cf47f55`, and [differently.yaml](differently.yaml) deploys openwork-ee **0.18.76**, the first release that contains it. Its Workbot `computers` part needs 0.18.76 or later: chart 0.18.75 rejects `config.features.workbotDifferently` during Helm schema validation and has no `headlessRunner.differently` settings. For 0.18.75, use the release-specific walkthrough above. The full-stack example records the intended cloud and runner configuration.
+[differently.yaml](differently.yaml) deploys openwork-ee **0.18.79**. From that release the published chart carries its own description, `stack.yaml` beside its `Chart.yaml`. That description takes mail as one URL (`EMAIL_URL`) and names OpenWork's signed update feed and its key. A stack that names no `description` uses the chart's own, as the [accept, adjust and replace](#three-levels) levels do.
+
+The [description in this folder](stack.yaml) is the same as 0.18.79's with one addition: the `workbot` part's `ingress` block, which sets Workbot's own Ingress. The chart's description doesn't name it yet, so the full example keeps `description: ./stack.yaml` for its `workbot` part. Without that part, leave `description` out. The `update.from` floor also differs: the published chart says `>=0.18.76`, which OpenWork's packaging writes, and this copy keeps `>=0.1.0` so it can be checked against a checkout of the chart (version 0.2.0).
+
+Two more version limits:
+
+- **Mail.** 0.18.78 and older read SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_SECURE and SMTP_PASS, which this description no longer writes. A stack moving from them gives `EMAIL_URL` (`smtp://user:password@host:587`) instead, then crosses with `differently update`. `diff` and `apply` refuse the installed version once the file asks for what only the new one reads.
+- **Workbot's computers.** The `computers` part needs 0.18.76 or later: chart 0.18.75 rejects `config.features.workbotDifferently` during Helm schema validation and has no `headlessRunner.differently` settings. For 0.18.75, use the release-specific walkthrough above.
+
+The full example pins `0.18.79` and shows automatic updates as a comment. `updates.auto` refuses an exact version, and the repository's platform tests pull the chart at the version named there, so a range would test whatever 0.18 release is newest. In your own file, write `version: ^0.18.79` and `updates: {auto: true}`. Every OpenWork update so far needs downtime (`update.migration.rolling: false`), so the updater leaves each one for a person, who takes it with `differently update --accept-downtime` ([automatic updates](../../../docs/stacks/updates.md)).
 
 ## The development configuration in one file
 
@@ -17,7 +26,7 @@ OpenWork uses Differently both ways, and the file says both:
 | `pools`, `policy` | Where Workbot's computers may run: a private OpenSandbox runtime, with Daytona and Freestyle taking work only when it is full. | Works ([guide](../../../docs/guides/openwork.md)). |
 | `templates` | `workbot-computer`: one name, with each pool's copy of the image. | Works. |
 | `organizations` | OpenWork as an organization and Workbot as its project, with the pools it may use. | Works. |
-| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. Run once with OpenWork 0.18.76, on Google Cloud on 2026-12-04: a GKE cluster, Cloud SQL for MySQL and Memorystore for Valkey ([the run](../../../docs/stacks/verification.md#run-on-google-cloud-december-4-2026)). Not run on AWS or Azure, and no update with its snapshot has run on a real account. |
+| `stacks.openwork` | OpenWork from its chart: Helm, the Secret, the migration before each update, and Cloud SQL for MySQL created with Terraform, with a snapshot before each update. | Built. Run with OpenWork 0.18.76 on Google Cloud on 2026-12-04 ([the run](../../../docs/stacks/verification.md#run-on-google-cloud-december-4-2026)) and with 0.18.79 on 2026-12-10 ([the run](../../../docs/stacks/verification.md#run-on-google-cloud-december-10-2026)): a GKE cluster, Cloud SQL for MySQL and Memorystore for Valkey. On 2026-12-10, an install of 0.18.78 also updated to 0.18.79 through OpenWork's signed feed. Not run on AWS or Azure, and no update with its snapshot has run on a real account. |
 | `stacks.openwork.parts`, `needs.sandboxes` | The runner, Workbot and Workbot's computers, each with a Secret of its own; the runner's project and key on this installation, written into the Secret it reads the key from. | Built. The description passes the check against the real chart with these parts on. The project and key were tested against an in-process control plane and a fake cluster, and on a real cluster with a test chart. In the run of 2026-12-04, `apply` made the project and its key and wrote it into `openwork-computers`, and from the runner's pod that key created a sandbox from `workbot-computer` ([the run](../../../docs/stacks/verification.md#run-on-google-cloud-december-4-2026)). A Workbot conversation that gets its computer this way is not recorded. |
 
 With a matching OpenWork build, the `small` profile on Google Cloud plans a managed Cloud SQL database. The local walkthrough uses the `evaluation` profile and a MySQL container.
@@ -43,7 +52,7 @@ credentials (`secret:`), which `apply` cannot read yet: it takes `env:` and
 | Level | File | What the company says |
 |---|---|---|
 | Accept | [install/accept](install/accept/differently.yaml) | The chart and its version, the target, a size, an address and the first administrator's email. Six lines. The `small` profile on Google Cloud means Cloud SQL for MySQL. |
-| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, one chart value and the mail server. Moving to AWS changed `target` and nothing else. |
+| Adjust | [install/adjust](install/adjust/differently.yaml) | The same, with the model gateway turned on, a larger database with 30 days of backups, one chart value and the mail service as one URL. Moving to AWS changed `target` and nothing else. |
 | Replace | [install/replace](install/replace/differently.yaml) | A database the company already runs, given as a reference; Redis as a container; and the company's own [Helm values file](install/replace/openwork.values.yaml), merged last as `helm --values` does. |
 
 | In a `stacks` entry | Means |
@@ -64,9 +73,9 @@ The description says *MySQL 8.4*. A **recipe** turns that into something
 real on the target, and the profile picks the recipe: `evaluation` runs a
 container in the cluster, `small` and `production` use the cloud's own
 service. Every cell of the table is built. Cloud SQL for MySQL and
-Memorystore for Valkey were created once in a real project, on 2026-12-04;
-the others are tested against a fake of the Terraform tool, with their
-rendered files validated.
+Memorystore for Valkey were created in a real project on 2026-12-04 and
+again on 2026-12-10; the others are tested against a fake of the Terraform
+tool, with their rendered files validated.
 
 | Need | Google Cloud | AWS | Azure | In the cluster |
 |---|---|---|---|---|
@@ -132,9 +141,15 @@ items. Item 6 adds one note, that `parts.workbot.values.workbot.ingress.enabled`
 is not in the chart's values.yaml (the chart fills in Workbot's settings in
 its templates), and ECS no longer notes that no Ingress reaches Workbot.
 
-With the description from this folder, the chart as OpenWork ships it meets
-all six items. Without one, which is how the chart is today, items 1 and 2
-cannot be checked and item 6 is not met.
+Run on 2026-12-10 against the published chart **0.18.79**, the chart meets
+all six items both with this folder's description and with the chart's own:
+16 keys read from 4 Secrets, 5 containers in 5 services, 3 needs, 2 inputs,
+3 profiles and 5 parts. With this folder's description, item 6 has the same
+notes on `gateway.*`, `headlessRunner.*` and `workbot.*` paths as above, and
+nothing new.
+
+Before 0.18.79 the published chart carried no description. Without one,
+items 1 and 2 cannot be checked and item 6 is not met.
 
 ### What Differently would do with it
 
@@ -174,10 +189,12 @@ with the `mail` part only) and two more values, `fullnameOverride` and
 What stands between this chart and Differently deploying it, most important
 first.
 
-1. **The description is not OpenWork's yet.** [stack.yaml](stack.yaml) is
-   written here, by reading the chart. OpenWork's `dev` branch now ships a
-   `stack.yaml` of its own in the chart ([openwork#8079](https://github.com/different-ai/openwork/pull/8079)), without Workbot's
-   `ingress` block, so the two still differ until OpenWork adopts it.
+1. **OpenWork's description lacks Workbot's Ingress.** Since 0.18.79 the
+   published chart carries its own `stack.yaml`
+   ([openwork#8079](https://github.com/different-ai/openwork/pull/8079)),
+   and [stack.yaml](stack.yaml) here matches it except for the `workbot`
+   part's `ingress` block. Until OpenWork adds that block, a stack with the
+   `workbot` part names this folder's description.
 2. **Nobody has said what a migration does to running code.** The
    description answers `rolling: false` and `reversible: false` because that
    is the careful answer, not because OpenWork said so. The chart's
@@ -226,19 +243,22 @@ first.
    and the application version is the placeholder `0.1.0`; the published
    chart carries OpenWork's release version in both. The checkout is 57
    commits after `0.18.75`, the newest release then, so no published chart
-   was exactly what was checked, and none was pulled. The full-stack example
-   now pins `0.18.76`, the first release that contains the checkout.
+   was exactly what was checked, and none was pulled. On 2026-12-10 the
+   published 0.18.79 was checked too (above), and the full-stack example
+   pins it.
 
 ### What the check could not see
 
 - Most keys reach the pods through `envFrom`, so the check knows the Secret
   is given to them, not which keys OpenWork reads.
-- `update.from: ">=0.1.0"` in the description is a placeholder. Which
-  versions may update straight to which is OpenWork's to say.
+- Which versions may update straight to which is OpenWork's to say. The
+  published 0.18.79 says `>=0.18.76`; this folder's copy keeps `>=0.1.0`
+  for a checkout of the chart.
 - Whether MySQL 8.4 on each cloud's service works with OpenWork's
   migrations. The check runs nothing against a database. Since then the
-  migration of 0.18.76 ran on Cloud SQL for MySQL 8.4, once, on 2026-12-04,
-  and not on Amazon RDS or Azure.
+  migrations of 0.18.76 (on 2026-12-04) and 0.18.79 (on 2026-12-10, from an
+  empty database: 281 tables) ran on Cloud SQL for MySQL 8.4, and not on
+  Amazon RDS or Azure.
 - The notes on `gateway.*` and `config.internal.gatewayProxyBaseUrl` are the
   check being careful: the chart reads them from an empty `gateway: {}` map
   and from a key it leaves out of `values.yaml` on purpose. Rendered with
@@ -246,8 +266,8 @@ first.
   are given `http://openwork-inference:8791`, and the gateway reads both
   tokens from the Secret. Whether Den reaches the gateway there was not
   run.
-- The `mail` part writes the six keys OpenWork reads its mail server from.
-  No email was sent.
+- The `mail` part writes `EMAIL_FROM` and `EMAIL_URL`, the two keys
+  OpenWork 0.18.79 reads its mail service from. No email was sent.
 
 ## What is built and what is left
 
@@ -255,15 +275,16 @@ first.
    the database given as `existing` or as a container, the Secret written
    by `apply`, and updates through the migration hook
    ([guide](../../../docs/stacks/deploy.md)).
-2. **Built, and run once on Google Cloud.** Managed needs through
+2. **Built, and run on Google Cloud.** Managed needs through
    Terraform: MySQL and Redis on AWS, Google Cloud and Azure, the plan shown
    in `differently diff`, the outputs written into the Secret, a snapshot
    before each update. Cloud SQL for MySQL and Memorystore for Valkey ran on
-   2026-12-04; nothing has run on AWS or Azure, and no snapshot before an
-   update has been taken on a real account.
+   2026-12-04 and 2026-12-10; nothing has run on AWS or Azure, and no
+   snapshot before an update has been taken on a real account.
 3. **Built, and run once on Google Cloud.** The application's own project
    and key on the installation, handed to the chart. The organization
    itself is the setup file's (`organizations`).
 4. **Not built.** External Secrets Operator as a target's choice, and
    removing a stack.
-5. OpenWork ships `stack.yaml` in its chart and answers the questions above.
+5. OpenWork ships `stack.yaml` in its chart (since 0.18.79). Left for
+   OpenWork: Workbot's `ingress` block in it, and the questions above.
