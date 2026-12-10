@@ -46,6 +46,9 @@ type fakeCluster struct {
 	logins  []string
 	// nodePorts says the ingress controller listens on node ports.
 	nodePorts bool
+	// balancer is the address the ingress controller's load balancer
+	// was given: an IP address, a host name, or "" for none yet.
+	balancer string
 	// ingressClasses are the IngressClasses the cluster has.
 	ingressClasses []string
 	// manifest is what helm get manifest prints.
@@ -72,7 +75,7 @@ type fakeCluster struct {
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
-	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
+	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"}, balancer: "203.0.113.7",
 		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
@@ -127,8 +130,18 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		return "", nil
 	case name == "kubectl" && strings.Contains(command, " get service traefik "):
-		if f.nodePorts {
+		// readService asks for the type, the load balancer's addresses
+		// and the node ports at once; ingressOnNodePorts for the type.
+		full := strings.Contains(command, "loadBalancer.ingress")
+		switch {
+		case f.nodePorts && full:
+			return fmt.Sprintf("NodePort||%d|%d", clusterIngressHTTPPort, clusterIngressHTTPSPort), nil
+		case f.nodePorts:
 			return "NodePort", nil
+		case f.balancer == "none":
+			return "", nil
+		case full:
+			return "LoadBalancer|" + f.balancer + " ||", nil
 		}
 		return "LoadBalancer", nil
 	case name == "kubectl" && strings.Contains(command, " get ingress "):

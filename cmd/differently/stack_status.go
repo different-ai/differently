@@ -43,6 +43,10 @@ type stackStatus struct {
 	// DNS is each DNS entry that names the stack: whether its provider
 	// still holds every record, read as cloud dns diff reads it.
 	DNS []dnsEntryState `json:"dns,omitempty"`
+	// Next is where to open the stack and the chart's first-run steps, as
+	// apply says them once it deploys (stack_next.go): nil when nothing
+	// is deployed.
+	Next *stackNext `json:"next,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -68,6 +72,13 @@ For each DNS entry that names a stack, status reads the entry's provider as
 differently cloud dns diff does and says whether every record matches. A
 provider it cannot read, without its token or sign-in, is unknown, and never
 makes the stack fail.
+
+For each deployed stack, status says what next, as apply does once it
+deploys: the stack's addresses, each tried once over HTTPS with the first
+that answers marked, and the first-run steps its chart describes. A step
+that reads a Secret key gives the command that reads it with your own
+access; status never reads or prints the value. With -o json this is the
+"next" field. It never makes status fail.
 
 Status changes nothing. It exits 1 when a stack is not healthy or could not
 be read, or when a DNS entry's records differ.
@@ -143,6 +154,9 @@ func readStatuses(ctx context.Context, m *manifest.Manifest, file string, only [
 func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, now time.Time) stackStatus {
 	p, at, err := locateStack(ctx, m, file, name)
 	s := readStackHealth(ctx, m, name, p, at, err, now)
+	if err == nil {
+		s.Next = readStackNext(ctx, m, file, name, p, at)
+	}
 	s.DNS = readStackDNS(ctx, m, name, func(ctx context.Context) (stackRecords, error) {
 		if err != nil {
 			return stackRecords{}, fmt.Errorf("the stack could not be located: %w", err)
@@ -322,6 +336,13 @@ func printStatuses(w io.Writer, out []stackStatus) {
 				for _, n := range d.Notes {
 					fmt.Fprintf(w, "    not written: %s\n", n)
 				}
+			}
+		}
+		var next strings.Builder
+		printStackNext(&next, s.Stack, s.Next)
+		for _, line := range strings.Split(strings.TrimSuffix(next.String(), "\n"), "\n") {
+			if line != "" {
+				fmt.Fprintf(w, "  %s\n", line)
 			}
 		}
 	}

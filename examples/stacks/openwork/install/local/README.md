@@ -24,7 +24,7 @@ This evaluation installs OpenWork EE **0.18.75** from its private release, runs 
    kubectl --context kind-openwork -n openwork-eval port-forward --address 127.0.0.1 svc/openwork-den-api 18481:8788
    ```
 
-4. Check readiness and first-admin availability, then open [administrator setup](http://127.0.0.1:18480/setup). Use the nominated email and the one-time code from `openwork-eval/openwork`, key `DEN_INITIAL_ADMIN_BOOTSTRAP_CODE`. Retrieve that key through your Kubernetes secret workflow. After account creation the status changes from `available` to `complete`.
+4. Check readiness and first-admin availability, then open [administrator setup](http://127.0.0.1:18480/setup). Use the nominated email and the one-time code from `openwork-eval/openwork`, key `DEN_INITIAL_ADMIN_BOOTSTRAP_CODE`. `differently apply` ends with the `kubectl` command that reads that key with your own access, and `differently status` says it again; Differently never prints the code itself. After account creation the status changes from `available` to `complete`.
 
    ```sh
    curl -fsS http://127.0.0.1:18480/api/ready

@@ -6,6 +6,36 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **A trial address, with no DNS.** A stack on a cluster may say
+  `inputs.address: trial`. `diff` and `apply` read the address of the
+  cluster's ingress controller and name the stack
+  `<stack>.<address>.sslip.io`, each address's subdomain in front, with
+  its certificate from the ClusterIssuer `differently`. An AWS load
+  balancer's host name is resolved to its lowest IPv4 address. It is
+  opt-in and for trials only: `diff` says sslip.io is a public DNS service
+  run by a third party. A cluster with no controller of Differently's, one
+  whose load balancer has no address yet, a local cluster on node ports, a
+  stack with its own ingress class, and ECS, Cloud Run and Container Apps
+  are refused, with the reason
+  ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
+  In both GKE runs, on 2026-12-04 and 2026-12-10, the person looked up the
+  load balancer's IP, typed sslip.io names into the setup file and applied
+  again.
+- **`apply` says what to do next.** Once it deploys a stack, `apply` lists
+  its addresses, each tried once over HTTPS with the first that answers
+  marked, and the chart's first-run steps. `differently status -o json`
+  gives the same in each stack's `next` field. A chart's description can
+  name the steps under the new optional `firstRun`: a line of text, and an
+  address to open or a Secret key to read
+  ([first-run steps](docs/stacks/chart-contract.md#first-run-steps)). A
+  key comes with the person's own command that reads it where the stack
+  runs (`kubectl`, `aws secretsmanager`, `gcloud secrets` or
+  `az keyvault`); Differently never reads or prints the value. OpenWork's
+  description names administrator setup and its one-time bootstrap code,
+  which the person on GKE had to find with `kubectl` and `base64` by hand.
+
 ### Fixed
 
 - **A first Cloud SQL for MySQL on Google Cloud is created.** The recipe

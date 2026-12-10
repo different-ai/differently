@@ -101,6 +101,9 @@ type stackWork struct {
 	// stack's secrets, so diff did not compare them (errSecretsDenied).
 	// apply, which writes them, refuses.
 	secretsDenied bool
+	// trial is the trial address the stack was given, nil when it asks
+	// for none (stack_trial.go). dep is planned with it.
+	trial *trialAddress
 
 	// platform is where the stack runs, chosen by choice's rule, and at is
 	// where on it. kube is at.Kube, on a cluster.
@@ -199,6 +202,9 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		if details != nil {
 			if line := deploysLine(m.Stacks[name]); line != "" {
 				item.Details = append(item.Details, line)
+			}
+			if w.trial != nil {
+				item.Details = append(item.Details, w.trial.line(w.dep))
 			}
 			if w.versionLine != "" {
 				item.Details = append(item.Details, w.versionLine)
@@ -467,7 +473,21 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	if p != nil {
 		on = p.Name()
 	}
-	w.dep = d.Plan(name, s, on)
+	planned := s
+	// A trial address is read from where the stack runs, once that is
+	// known; asked before, the planner names the address it stands for,
+	// and off a cluster it refuses it.
+	if s.AsksTrial() && on == platform.Cluster && p != nil && locate != nil && len(d.With(s.Parts).Addresses) > 0 && chart.TrialRefusal(on, s) == "" {
+		at, err := locate()
+		if err != nil {
+			return nil, err
+		}
+		if w.trial, err = readTrialAddress(ctx, name, at.Kube); err != nil {
+			return nil, err
+		}
+		planned = s.WithAddress(w.trial.Base)
+	}
+	w.dep = d.Plan(name, planned, on)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
 		return nil, errors.New(strings.Join(problems, "\n"))
@@ -1499,9 +1519,12 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 		// gives no Ingress an address, so there is none to wait for.
 		say("The cluster's ingress controller listens on its nodes' ports %d and %d: %s is reached there, with no address of its own", clusterIngressHTTPPort, clusterIngressHTTPSPort, strings.Join(p.Hosts, ", "))
 	default:
-		if address := ingressAddress(ctx, w.kube, p.Namespace); address != "" {
+		switch address := ingressAddress(ctx, w.kube, p.Namespace); {
+		case address != "" && w.trial != nil:
+			say("Reached at %s: the trial addresses %s resolve there through %s, with no DNS of your own", address, strings.Join(p.Hosts, ", "), chart.TrialDomain)
+		case address != "":
 			say("Reached at %s: point the DNS of %s there (a dns entry that names the stack makes the records)", address, strings.Join(p.Hosts, ", "))
-		} else {
+		default:
 			say("The ingress controller has given %s no address yet: kubectl --context %s -n %s get ingress shows it once it has", strings.Join(p.Hosts, ", "), w.kube, p.Namespace)
 		}
 	}

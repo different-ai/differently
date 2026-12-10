@@ -8,6 +8,10 @@ record the entry wants, beside what the provider holds, with a review value.
 only when the zone still looks as it did for that review. The commands run on
 the operator's machine, with the provider's own API or CLI, one entry at a time.
 
+To try an application on a cluster before you have a domain, a stack can ask
+for a [trial address](../stacks/deploy.md#a-trial-address-with-no-dns)
+instead: it needs no DNS entry, and is for trials only.
+
 ## Point a zone at a stack
 
 An entry that names a stack writes every record the stack's public addresses

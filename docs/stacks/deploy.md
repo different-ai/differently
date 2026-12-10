@@ -947,6 +947,80 @@ certificate the controller has. A `tlsSecret` value is still set, as the
 table says. These chart values, a part's included while it is on, are
 Differently's to set; giving one under `values` is refused.
 
+### A trial address, with no DNS
+
+To try an application on a cluster before you have a domain for it, ask for
+a **trial address**:
+
+```yaml
+stacks:
+  openwork:
+    inputs:
+      address: trial
+```
+
+`diff` and `apply` read the address of the cluster's ingress controller (the
+load balancer `differently cloud apply` made for `runtime.ingress`) and name
+the stack `<stack>.<address>.sslip.io`. Every address gets one, a subdomain
+in front: `openwork.203.0.113.7.sslip.io` and
+`api.openwork.203.0.113.7.sslip.io`. Every chart value that takes the
+address follows. The certificate comes from the ClusterIssuer `differently`
+as for any other address, and no DNS entry is needed: sslip.io answers each
+such name with the address written in it.
+
+**For trials only.** sslip.io is a public DNS service run by a third party.
+The names depend on it, and they change when the load balancer's address
+does; `diff` then shows the new names. `diff` says this on the stack's
+line. It is never a default. To keep the application, give `inputs.address`
+a domain you control and point it with a [DNS entry](../guides/dns.md).
+
+On AWS the load balancer has a host name rather than an address; `diff`
+resolves it and takes its lowest IPv4 address. A Network Load Balancer keeps
+one address in each zone for its whole life.
+
+`diff` refuses the stack, saying why, when:
+
+| Where | Why |
+|---|---|
+| The cluster has no ingress controller of Differently's | There is no address to read. Add `runtime.ingress` and run `differently cloud apply`, or `differently cloud ingress --context` on a cluster Differently did not create. |
+| Its load balancer has no address yet | Run `diff` again in a minute. |
+| A local cluster whose controller listens on node ports | There is no address of its own. |
+| The stack names its own `ingress.class` | Differently reads only its own controller's address. |
+| Amazon ECS | Its certificate comes from ACM, which waits for a validation record that a name under sslip.io cannot carry. |
+| Cloud Run | The load balancer whose address the name would carry is made by the stack's own `apply`, after the chart's values name the address. The services' own `run.app` addresses take traffic only through that load balancer, so they cannot stand in. |
+| Container Apps | A name is bound to an app only after an `asuid` TXT record proves it. Giving the chart each app's own `azurecontainerapps.io` address instead is not built. |
+
+### After apply
+
+When `apply` deploys a stack, it ends by saying what to do next: the stack's
+addresses, each tried once over HTTPS, with the first that answers marked,
+and the first-run steps the chart describes
+([`firstRun`](chart-contract.md#first-run-steps)):
+
+```text
+Next for stack openwork:
+  https://openwork.203.0.113.7.sslip.io: HTTP 200  ← open this
+  https://api.openwork.203.0.113.7.sslip.io: HTTP 404
+  These are trial addresses under sslip.io, a public DNS service run by a third party: for a trial only.
+  1. Open administrator setup and create the first administrator with the email given as adminEmail.
+     https://openwork.203.0.113.7.sslip.io/setup
+  2. Setup asks for a one-time bootstrap code. Read it with:
+     kubectl --context gke_acme_us-central1_prod --namespace openwork get secret openwork -o 'jsonpath={.data.DEN_INITIAL_ADMIN_BOOTSTRAP_CODE}' | base64 -d
+```
+
+A step that reads a Secret key gives the command that reads it where the
+stack runs, with your own access: `kubectl` on a cluster, `aws
+secretsmanager` and `jq` on ECS, `gcloud secrets` on Cloud Run, `az
+keyvault` on Container Apps. Differently never reads the value, and never
+prints it.
+
+An address that does not answer yet says why: a certificate this machine
+does not trust yet (cert-manager may still be getting it), or no answer.
+`differently status` tries again, and `differently status -o json` gives
+the same in each stack's `next` field (`addresses`, each with `state` and
+`first`, and `steps`, each with `url` or `command`). It never makes status
+fail.
+
 ## On Azure Container Apps
 
 A stack on an Azure target can run on

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,6 +36,14 @@ func TestMain(m *testing.M) {
 	// No test reaches a real registry: images resolve to digests made from
 	// their names, unless a test points the resolver at a fake registry.
 	newImageResolver = func(registry.Credentials) imageResolver { return madeUpImages{} }
+	// Nor a real address or resolver: what next tries no address, and a
+	// load balancer's host name resolves to nothing, unless a test says so.
+	probeAddress = func(context.Context, string) (string, string) {
+		return addressNoAnswer, "no answer yet: no test reaches a real address"
+	}
+	trialLookup = func(context.Context, string) ([]netip.Addr, error) {
+		return nil, errors.New("no test reaches a real resolver")
+	}
 	os.Exit(m.Run())
 }
 
