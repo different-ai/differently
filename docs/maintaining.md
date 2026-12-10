@@ -288,8 +288,52 @@ What the releases so far have shown:
   published. On the day `v0.1.0-rc.9` and `v0.1.0-rc.10` both came out, the
   list put rc.9 first, and `install.sh`, which took the first one listed,
   installed rc.9 until it was changed to take the highest version
-  (`test/install` holds the order GitHub gave). After a release, run the
-  install command on a clean machine and read the version it prints.
+  (`test/install` holds the order GitHub gave).
+- The Homebrew tap, `different-ai/homebrew-tap`, follows a release by
+  itself. Before it did, `brew install different-ai/tap/differently`
+  installed `v0.1.0-rc.1` of December 1 while the releases reached
+  `v0.1.0-rc.10`, because moving the formula was a step somebody had to
+  remember. The tap's `update` workflow runs every hour. It takes the
+  highest version among the releases, with `install.sh`'s ordering. When
+  the formula names an older one, it writes the tag and the four checksums
+  of that release's `checksums.txt` into `Formula/differently.rb` and opens
+  a pull request from the tap's branch `update/differently`. The tap's
+  `check` workflow installs that formula on macOS and Linux and runs
+  `brew test`, `brew style` and `brew audit --strict`.
+
+  The tap's `main` is under the same ruleset as this repository's. It
+  needs one approving review, from someone who neither opened the pull
+  request nor pushed to it last. The check gives that review to a pull
+  request that only moves the formula to a newer release. GitHub lets
+  nobody approve their own pull request, and the workflow's own token
+  opens the update. So a person approves and merges each update, until an
+  organization owner sets up the updater app that the tap's README
+  describes. With the app, the app opens the update, the check approves it
+  and the workflow merges it. No app is set up, so that has not run.
+
+  The workflow finds a release within the hour. A job at the end of
+  `release.yml` could start it at once, the way the `site` job starts
+  `site.yml`, but this repository's token cannot reach another repository.
+  The job would need the token of a GitHub App installed on the tap with
+  read and write on Actions, and that app's private key as a secret here.
+  It is not added, because the owner decides whether to store that key.
+- After a release, run both install commands on a clean machine and read
+  the version each prints. A fresh `homebrew/brew` container is a clean
+  machine for the second.
+
+  ```bash
+  curl -fsSL https://different-ai.github.io/differently/install.sh | sh
+  ```
+
+  ```bash
+  brew install different-ai/tap/differently
+  ```
+
+  When Homebrew still installs the release before, look in the tap for an
+  open pull request from `update/differently`. It waits for a review, or
+  its check failed. When there is none, look at the tap's Actions tab.
+  GitHub turns a schedule off in a public repository after 60 days without
+  activity there. Enable the `update` workflow again and run it.
 - The website publishes from `pre-release`, so a page can describe a command
   before any release has it, while `install.sh` still installs the latest
   release. Such a page carries a version note saying what to type with that
