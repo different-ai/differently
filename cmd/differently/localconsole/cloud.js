@@ -12,6 +12,8 @@ async function read(path, body) {
 
 export function cloudAdmin({esc, table}) {
   let definition, busy = false, publishing = false;
+  // Steps the latest scan offered, and what the last step left to say.
+  let offeredSteps = [], googleAccount = "", notice = "";
   const list = (columns, rows) => table(columns, rows.map(row => row.map(esc)));
 
   let inventoryResources = [];
@@ -46,13 +48,45 @@ export function cloudAdmin({esc, table}) {
     visit(paths["cloud-secrets"]);
     $("secret-name").focus();
   });
+  // A step the scan offered: the server checks it against that scan and
+  // builds the command, so the page sends only which step it is.
+  $("inventory").addEventListener("click", async event => {
+    const button = event.target.closest("button[data-step]");
+    const step = button && offeredSteps[Number(button.dataset.step)];
+    if (!step || busy) return;
+    const commands = (step.commands || []).map(command => command.join(" ")).join("\n");
+    if (!confirm(step.label + "?\n\n" + step.detail + (commands ? "\n\nCommand it runs:\n" + commands : ""))) return;
+    busy = true;
+    const buttons = $("inventory").querySelectorAll("button[data-step]");
+    buttons.forEach(b => b.disabled = true);
+    $("cloud-scan").disabled = $("cloud-compare").disabled = true;
+    $("cloud-status").textContent = step.label + "…";
+    try {
+      await read("fix", JSON.stringify({cloud: "gcp", account: step.scope, identity: googleAccount, fix: step.id}));
+      notice = "Cloud Asset Inventory is on in " + step.scope + ". A newly turned-on API can take a minute or two to answer: if this scan still cannot read it, refresh the inventory then.";
+    } catch (error) {
+      $("cloud-status").textContent = error instanceof TypeError ? "The connection was interrupted. Refresh the inventory to see whether the step finished." : error.message;
+      buttons.forEach(b => b.disabled = false);
+      return;
+    } finally {
+      busy = false;
+      $("cloud-scan").disabled = $("cloud-compare").disabled = false;
+    }
+    scan();
+  });
   function renderInventory(report) {
     inventoryResources = report.resources;
     const indexes = new Map(inventoryResources.map((r, index) => [r, index]));
     const managed = report.resources.filter(r => r.evidence !== "Name match");
     const matches = report.resources.filter(r => r.evidence === "Name match");
     const complete = report.coverage.filter(c => !c.problem);
-    const coverageRows = report.coverage.map(c => [c.provider, c.scope || "Account", c.problem || "Scanned"]);
+    const coverageRows = report.coverage.map(c => {
+      const index = offeredSteps.findIndex(s => s.provider === c.provider && s.scope === c.scope);
+      const step = offeredSteps[index];
+      return [esc(c.provider), esc(c.scope || "Account"),
+        (c.partial ? '<span class="ds-pill">Partial</span> ' : '') + esc(c.problem || "Scanned") +
+        (step ? '<div class="cloud-step"><button type="button" data-step="' + index + '">' + esc(step.label) + '</button><small>' + esc(step.detail) + '</small></div>' : '')];
+    });
     const renderResources = rows => table(["Resource", "Cloud / scope", "Location", "State"], rows.map(r => [
       '<details><summary>' + esc(r.name) + '</summary><dl class="ds-facts">' +
       [["Type",r.kind], ["Installation",r.installation], ["Identified by",r.evidence], ["Resource ID",r.id]].filter(([,v]) => v)
@@ -61,11 +95,12 @@ export function cloudAdmin({esc, table}) {
       esc(r.provider) + '<small>' + esc(r.scope) + '</small>', esc(r.region || "Unreported"), '<span class="ds-pill">' + esc(r.state || "Unreported") + '</span>',
     ]));
     $("inventory").innerHTML =
+      (notice ? '<p class="ds-message" role="status">' + esc(notice) + '</p>' : '') +
       '<h2>Identified resources <span class="cloud-count">' + managed.length + '</span></h2>' +
       (managed.length ? renderResources(managed) : '<p class="ds-message">No resources with Differently ownership metadata were found in the visible inventory.</p>') +
       (matches.length ? '<details class="cloud-disclosure"><summary>Possible matches (' + matches.length + ')</summary><p class="ds-caption">These names follow a Differently convention. Check ownership before managing them.</p>' + renderResources(matches) + '</details>' : "") +
       '<details class="cloud-disclosure"' + (complete.length !== report.coverage.length ? ' open' : '') + '><summary>Scan coverage · ' + complete.length + ' of ' + report.coverage.length +
-        ' entries complete</summary>' + list(["Cloud", "Subscription, account or project", "Result"], coverageRows) + '</details>';
+        ' entries complete</summary>' + table(["Cloud", "Subscription, account or project", "Result"], coverageRows) + '</details>';
     $("cloud-status").textContent = "Checked " + new Date(report.checkedAt).toLocaleString();
   }
 
@@ -79,6 +114,8 @@ export function cloudAdmin({esc, table}) {
       if (file && file.size > 8 * 1024 * 1024) throw new Error("Choose a definition smaller than 8 MiB.");
       const data = file ? await read("compare", await file.text()) : await read("inventory");
       definition = data.definition;
+      offeredSteps = data.steps || [];
+      googleAccount = data.inventory.googleAccount || "";
       renderInventory(data.inventory);
       if (file) {
         const diffs = data.differences;
@@ -96,7 +133,7 @@ export function cloudAdmin({esc, table}) {
       $("cloud-export").disabled = !definition || (!definition.resources.length && !definition.coverage.some(c => !c.problem));
     }
   }
-  $("cloud-scan").addEventListener("click", () => scan());
+  $("cloud-scan").addEventListener("click", () => { notice = ""; scan(); });
   $("cloud-compare").addEventListener("click", () => $("cloud-file").click());
   $("cloud-file").addEventListener("change", () => {
     const file = $("cloud-file").files[0];

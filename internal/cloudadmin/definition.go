@@ -39,10 +39,12 @@ func (d Definition) Compare(i Inventory) ([]Difference, error) {
 	for _, r := range i.Resources {
 		live[resourceKey(r.ResourceSpec)] = r
 	}
-	checked := map[Coverage]bool{}
+	// A scope is checked when its scan had no problem. A partial scan
+	// cannot say that a resource is gone.
+	checked := map[[2]string]bool{}
 	for _, c := range i.Coverage {
 		if c.Problem == "" {
-			checked[c] = true
+			checked[[2]string{c.Provider, c.Scope}] = true
 		}
 	}
 	seen := map[string]bool{}
@@ -56,7 +58,7 @@ func (d Definition) Compare(i Inventory) ([]Difference, error) {
 		row := Difference{Provider: want.Provider, Scope: want.Scope, ID: want.ID}
 		got, ok := live[key]
 		switch {
-		case !ok && !checked[Coverage{Provider: want.Provider, Scope: want.Scope}]:
+		case !ok && !checked[[2]string{want.Provider, want.Scope}]:
 			row.Status = "Not verified"
 		case !ok:
 			row.Status = "Not discovered"
