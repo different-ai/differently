@@ -37,6 +37,17 @@ All notable changes are recorded here. The format follows
   only with `--no-open` or when no window could open. The control token in
   the record opens the console's control routes and nothing else.
 
+### Fixed
+
+- **The install command installs the newest release again.** `install.sh`
+  took the first release GitHub listed. GitHub lists the releases of one day
+  by name, so from the day `v0.1.0-rc.10` was published the command installed
+  `v0.1.0-rc.9`, which has no `differently wait`, `remove` or `cloud destroy`.
+  The script now takes the highest version in the list. Numbers compare as
+  numbers, and a release is above its own candidates. The releases feed,
+  which the script reads when the list does not answer, is ordered the same
+  way.
+
 ## [0.1.0-rc.10] — release candidate
 
 ### Added
