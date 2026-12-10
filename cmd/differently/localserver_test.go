@@ -41,6 +41,9 @@ func TestMain(m *testing.M) {
 	probeAddress = func(context.Context, string) (string, string) {
 		return addressNoAnswer, "no answer yet: no test reaches a real address"
 	}
+	// Installing the ingress reads its load balancer's address once instead
+	// of waiting minutes for a cloud, unless a test sets a wait.
+	ingressAddressWait, ingressAddressPoll = 0, 0
 	trialLookup = func(context.Context, string) ([]netip.Addr, error) {
 		return nil, errors.New("no test reaches a real resolver")
 	}

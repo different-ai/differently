@@ -209,7 +209,63 @@ func installIngress(ctx context.Context, kubeContext, cloud string, nodePorts bo
 			return ingressStepError(step.Label, out, err)
 		}
 	}
+	if !nodePorts {
+		waitIngressAddress(ctx, kubeContext, progress)
+	}
 	return nil
+}
+
+// A cloud gives a new load balancer its address a minute or two after the
+// controller's Service asks for one. Installing the ingress waits for it, at
+// most ingressAddressWait, asking every ingressAddressPoll and saying so every
+// ingressAddressSay, so apply ends with the address DNS or a trial address
+// needs instead of "run diff again in a minute".
+var (
+	ingressAddressWait = 5 * time.Minute
+	ingressAddressPoll = 5 * time.Second
+	ingressAddressSay  = 30 * time.Second
+)
+
+// waitIngressAddress waits for the controller's load balancer to have an
+// address and says which. Still having none when the wait ends is not a
+// failure: the cloud is still making it, and diff reads it later.
+func waitIngressAddress(ctx context.Context, kubeContext string, progress func(string)) {
+	start := time.Now()
+	said := start
+	progress(fmt.Sprintf("Waiting for the load balancer's address (at most %s)", ingressAddressWait))
+	var last error
+	for {
+		var s ingressState
+		last = s.readService(ctx, kubeContext)
+		switch {
+		case last == nil && s.Address != "":
+			progress("The load balancer's address is " + s.Address)
+			return
+		case last == nil && !s.loadBalancer:
+			progress("Service " + clusterIngressNamespace + "/" + clusterIngressService + " is not a load balancer, so it gets no address of its own")
+			return
+		}
+		waited := time.Since(start)
+		if waited >= ingressAddressWait {
+			break
+		}
+		if time.Since(said) >= ingressAddressSay {
+			said = time.Now()
+			progress(fmt.Sprintf("Still waiting for the load balancer's address (%s)", waited.Round(time.Second)))
+		}
+		select {
+		case <-ctx.Done():
+			last = ctx.Err()
+		case <-time.After(min(ingressAddressPoll, ingressAddressWait-waited)):
+			continue
+		}
+		break
+	}
+	if last != nil {
+		progress("Could not read the load balancer's address: " + toolProblem(last) + ". Run diff again to see it")
+		return
+	}
+	progress(fmt.Sprintf("The load balancer has no address after %s: the cloud is still making it. Run diff again in a few minutes to see it", ingressAddressWait))
 }
 
 // ingressStepError reports a failed step with the tool's last line. helm
@@ -374,7 +430,7 @@ func ingressDNS(s ingressState) string {
 			record = "an AAAA"
 		}
 	}
-	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with " + record + " record. Review a setup file DNS entry with differently cloud dns diff NAME."
+	return "Ingress: " + names + ". Point each application's host name at " + s.Address + " with " + record + " record. Review a setup file DNS entry with differently cloud dns diff NAME. For a trial with no DNS of your own, give a stack inputs.address: trial."
 }
 
 func infraIngressAction(kubeContext string, in infraIngress) infraAction {

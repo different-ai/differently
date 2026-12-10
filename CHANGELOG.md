@@ -35,6 +35,13 @@ All notable changes are recorded here. The format follows
   `az keyvault`); Differently never reads or prints the value. OpenWork's
   description names administrator setup and its one-time bootstrap code,
   which the person on GKE had to find with `kubectl` and `base64` by hand.
+- **`cloud apply` waits for the load balancer's address.** Installing
+  the ingress on a cloud now waits, at most five minutes and saying so
+  every 30 seconds, for the cloud to give the controller's load balancer
+  its address, and names it. Having none by then is not a failure: the next
+  diff shows it ([the infrastructure file](docs/guides/infrastructure-file.md)).
+  The first apply on GKE on 2026-12-10 ran 13.6 minutes and ended with
+  "the load balancer has no address yet; run diff again in a minute".
 
 ### Fixed
 
