@@ -284,6 +284,12 @@ What the releases so far have shown:
   runs `site.yml` on `pre-release` once the archives and images are
   published, so the site names the new release without anyone running it.
   If that job fails, run `gh workflow run site.yml --ref pre-release`.
+- GitHub lists the releases of one day by name, not by the time they were
+  published. On the day `v0.1.0-rc.9` and `v0.1.0-rc.10` both came out, the
+  list put rc.9 first, and `install.sh`, which took the first one listed,
+  installed rc.9 until it was changed to take the highest version
+  (`test/install` holds the order GitHub gave). After a release, run the
+  install command on a clean machine and read the version it prints.
 - The website publishes from `pre-release`, so a page can describe a command
   before any release has it, while `install.sh` still installs the latest
   release. Such a page carries a version note saying what to type with that
