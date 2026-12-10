@@ -8,14 +8,15 @@ import (
 	"time"
 )
 
-// A connection to a cluster's API server sometimes breaks on the way: a
-// TLS record arrives corrupted, a handshake times out, the far end resets
-// the connection. Nothing in the cluster answered, and the same command a
-// moment later usually works. kubectl and helm commands that only read, or
-// that set the cluster to what they are given (kubectl apply), are run
-// again a few times when one of these breaks them, and say so. Everything
-// else runs once: a command that may have done part of its work before the
-// connection broke is not safe to repeat.
+// A connection to a cluster's API server, or to the repository or registry
+// a chart is pulled from, sometimes breaks on the way: a TLS record arrives
+// corrupted, a handshake times out, the far end resets the connection.
+// Nothing answered, and the same command a moment later usually works.
+// kubectl and helm commands that only read, or that set the cluster to what
+// they are given (kubectl apply), are run again a few times when one of
+// these breaks them, and say so. Everything else runs once: a command that
+// may have done part of its work before the connection broke is not safe to
+// repeat.
 
 // transientBreaks are the few failures that are a broken connection and
 // not an answer, as Go's TLS and HTTP clients word them in kubectl's and
@@ -107,8 +108,8 @@ func commandVerb(args []string) (verb, sub string) {
 // connection left the release as it found it, so that running it again is
 // the same as running it once. It is when the release does not exist, or
 // when its latest revision is settled and older than the attempt. Any
-// other answer, or none, means Helm may have started, and it is not run
-// again.
+// other answer, or none, or a release name that is not certain
+// (helmReleaseOf), means Helm may have started, and it is not run again.
 func helmUntouched(ctx context.Context, args []string, started time.Time) bool {
 	name, scope := helmReleaseOf(args)
 	if name == "" {
@@ -133,16 +134,24 @@ func helmUntouched(ctx context.Context, args []string, started time.Time) bool {
 }
 
 // helmReleaseOf is the release a helm upgrade names, and the flags that
-// say where it is.
+// say where it is. The name is read only where it is certain: straight
+// after "upgrade", or after "upgrade --install". Anywhere later a flag's
+// value could be taken for it (--version 1.2.3), and history would then
+// answer for another release, so the name is "" and the upgrade is not
+// run again.
 func helmReleaseOf(args []string) (string, []string) {
 	var name string
 	var scope []string
-	seenVerb := false
+	verb := -1
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if verb >= 0 && name == "" && i == verb+1 && (a == "--install" || a == "-i") {
+			verb = i // the name may follow
+			continue
+		}
 		if strings.HasPrefix(a, "-") {
 			key, _, inline := strings.Cut(a, "=")
-			if commandValueFlags[key] && (key == "--kube-context" || key == "--namespace" || key == "-n" || key == "--kubeconfig") {
+			if key == "--kube-context" || key == "--namespace" || key == "-n" || key == "--kubeconfig" {
 				if inline {
 					scope = append(scope, a)
 				} else if i+1 < len(args) {
@@ -155,13 +164,29 @@ func helmReleaseOf(args []string) (string, []string) {
 			continue
 		}
 		switch {
-		case !seenVerb:
-			seenVerb = true
-		case name == "":
+		case verb < 0:
+			if a != "upgrade" {
+				return "", nil
+			}
+			verb = i
+		case name == "" && i == verb+1:
 			name = a
 		}
 	}
+	if name == "" {
+		return "", nil
+	}
 	return name, scope
+}
+
+// connectedTo is what a kubectl or helm command was talking to when its
+// connection broke: helm pull and show fetch a chart from its repository
+// or registry, and the rest talk to the cluster.
+func connectedTo(executable, verb string) string {
+	if executable == "helm" && (verb == "pull" || verb == "show") {
+		return "the chart's repository or registry"
+	}
+	return "the cluster"
 }
 
 // tryAgain says whether a failed command should run again, after waiting,
@@ -181,8 +206,8 @@ func tryAgain(ctx context.Context, attempt int, executable string, args []string
 	}
 	wait := transientWaits[attempt-1]
 	verb, sub := commandVerb(args)
-	fmt.Fprintf(stackProgress, "  %s %s: the connection to the cluster broke (%s); trying again in %s (attempt %d of %d)\n",
-		executable, strings.TrimSpace(verb+" "+sub), brk, wait, attempt+1, len(transientWaits)+1)
+	fmt.Fprintf(stackProgress, "  %s %s: the connection to %s broke (%s); trying again in %s (attempt %d of %d)\n",
+		executable, strings.TrimSpace(verb+" "+sub), connectedTo(executable, verb), brk, wait, attempt+1, len(transientWaits)+1)
 	select {
 	case <-ctx.Done():
 		return false

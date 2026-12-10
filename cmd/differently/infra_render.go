@@ -1064,7 +1064,7 @@ func planInfraFiles(ctx context.Context, f infraFile, base infraPlan, opts infra
 		// (planTerraformTarget).
 		p.Drift = slices.Clone(p.Drift)
 		for j := range p.Drift {
-			p.Drift[j].Apply, p.Drift[j].addOnly = driftLeaves, false
+			p.Drift[j].Apply, p.Drift[j].Replaced, p.Drift[j].addOnly = driftLeaves, "", false
 		}
 		if p.Problem == "" {
 			// The tool's plan says whether anything changes, not diff's reading.

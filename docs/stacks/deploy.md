@@ -93,12 +93,17 @@ longer the digest the plan was made with. A change that needs
 the connection itself (`tls: bad record MAC`, `TLS handshake timeout`, a
 connection reset by the peer, a lost HTTP/2 connection), and only for a step
 that is safe to repeat: a read of the cluster (`kubectl get`, `helm status`
-and the like), `kubectl apply`, and a `helm upgrade` after which Helm's
-history shows no revision written since the attempt began. Each is tried at
-most three times, 2 and then 5 seconds apart, and `apply` prints a line each
-time naming the step and the break. `kubectl rollout restart` and any other
-step that would act twice is never repeated: its error is shown, and
-running `apply` again picks up from there.
+and the like), `kubectl apply`, `helm pull` and `helm show` of a chart from
+its repository or registry, and a `helm upgrade` after which Helm's history
+shows no revision written since the attempt began. That history is asked
+only when the release's name comes straight after `upgrade` or `upgrade
+--install`; anywhere later a flag's value could pass for it, so such an
+upgrade is not repeated. Each is tried at most three times, 2 and then 5
+seconds apart, and `apply` prints a line each time naming the step, what
+the connection was to (the cluster, or the chart's repository or registry)
+and the break. `kubectl rollout restart` and any other step that would act
+twice is never repeated: its error is shown, and running `apply` again
+picks up from there.
 
 To see these steps written down before they run, review them in a pull
 request, or change a setting the setup file does not have,

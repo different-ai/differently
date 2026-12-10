@@ -393,19 +393,23 @@ type infraPlan struct {
 
 // What apply does about one line of drift (infraDrift.Apply).
 const (
-	driftChanges = "changes" // the rendered files' plan changes it to match the file
-	driftCreates = "creates" // the rendered files' plan creates what is missing
-	driftLeaves  = "leaves"  // apply leaves it as it is
+	driftChanges  = "changes"  // the rendered files' plan changes it to match the file
+	driftReplaces = "replaces" // the rendered files' plan replaces the node pool or cluster that holds it
+	driftCreates  = "creates"  // the rendered files' plan creates what is missing
+	driftLeaves   = "leaves"   // apply leaves it as it is
 )
 
 // infraDrift is one way a present cluster differs from the file.
 type infraDrift struct {
 	// What says what differs, in words, with no empty value.
 	What string `json:"what"`
-	// Apply is what apply does about it: changes, creates or leaves. Only
-	// the rendered files change a cluster, so drift --add-only reads is
-	// left, and drift the files' plan does not touch is left too.
+	// Apply is what apply does about it: changes, replaces, creates or
+	// leaves. Only the rendered files change a cluster, so drift --add-only
+	// reads is left, and drift the files' plan does not touch is left too.
 	Apply string `json:"apply"`
+	// Replaced names what the files' plan replaces for it, as the plan's
+	// own lines do: "the node pool differently".
+	Replaced string `json:"replaced,omitempty"`
 	// kind is what differs (infraDriftHeld), which says the resources and
 	// attributes of the rendered files that hold it.
 	kind string
@@ -415,6 +419,9 @@ type infraDrift struct {
 	// addOnly marks a reading of --add-only, which never changes a
 	// cluster: it says so in its own words.
 	addOnly bool
+	// after marks a reading of the cloud after apply ran: no plan is
+	// asked then, so the line says only that the cloud still reports it.
+	after bool
 }
 
 // infraDriftHeld says, for each kind of drift and each cloud, which
@@ -460,6 +467,10 @@ func (d infraDrift) line() string {
 		apply = "apply --add-only"
 	}
 	switch {
+	case d.after:
+		return d.What + " (the cloud still reports this after apply)"
+	case d.Apply == driftReplaces:
+		return d.What + " (apply replaces " + d.Replaced + ")"
 	case d.Apply == driftCreates:
 		return d.What + "; apply creates it"
 	case d.Apply == driftChanges && d.missing:
@@ -481,12 +492,13 @@ var infraNodePools = map[string][2]string{
 }
 
 // driftOutcome sets what apply does about each line of a target's drift
-// from the rendered files' plan: a line the plan creates, replaces or
-// changes the attribute of is changed, and every other line is left as it
-// is, since apply runs exactly that plan.
+// from the rendered files' plan: a line whose part the plan creates is
+// created, one whose node pool or cluster it replaces is replaced, one
+// whose attribute it changes is changed, and every other line is left as
+// it is, since apply runs exactly that plan.
 func driftOutcome(p *infraTargetPlan, changes []tfrun.ResourceChange) {
 	for i, d := range p.Drift {
-		d.Apply, d.addOnly = driftLeaves, false
+		d.Apply, d.Replaced, d.addOnly = driftLeaves, "", false
 		held := infraDriftHeld[d.kind][p.Cloud]
 		for _, c := range changes {
 			if !slices.Contains(held.types, c.Type) {
@@ -500,7 +512,8 @@ func driftOutcome(p *infraTargetPlan, changes []tfrun.ResourceChange) {
 				d.Apply = driftCreates
 			case d.Apply == driftCreates:
 			case c.Action == tfrun.ActionReplace:
-				d.Apply = driftChanges
+				d.Apply, d.Replaced = driftReplaces, "the "+strings.TrimSpace(infraPlanNouns[c.Type]+" "+infraPlanName(c))
+			case d.Apply == driftReplaces:
 			case c.Action == tfrun.ActionChange && (len(held.attrs) == 0 || slices.ContainsFunc(c.Changed(), func(a string) bool { return slices.Contains(held.attrs, a) })):
 				d.Apply = driftChanges
 			}
@@ -521,6 +534,21 @@ func (p infraPlan) withoutFilesOnly() infraPlan {
 		targets[i].Drift = slices.Clone(t.Drift)
 		for j := range targets[i].Drift {
 			targets[i].Drift[j].addOnly = false
+		}
+	}
+	p.Targets = targets
+	return p
+}
+
+// readAfterApply marks the plan as read after apply ran: its drift is what
+// the cloud still reports, read by the same CLI calls as diff, and no plan
+// says what a further apply would do about it.
+func (p infraPlan) readAfterApply() infraPlan {
+	targets := slices.Clone(p.Targets)
+	for i, t := range targets {
+		targets[i].Drift = slices.Clone(t.Drift)
+		for j := range targets[i].Drift {
+			targets[i].Drift[j].after = true
 		}
 	}
 	p.Targets = targets
@@ -1348,6 +1376,7 @@ node group.`,
 				// What only the rendered files create is not left to do.
 				after = after.withoutFilesOnly()
 			}
+			after = after.readAfterApply()
 			fmt.Fprintln(out, "\nAfter apply:")
 			writeInfraPlan(out, after)
 			if applyErr == nil && after.pending() {

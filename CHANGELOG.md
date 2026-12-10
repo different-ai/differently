@@ -49,19 +49,24 @@ All notable changes are recorded here. The format follows
   plan left it alone, and a cluster with no node pool printed
   `machine type: the file says e2-standard-4, the node pools use ` with an
   empty value. Each line now ends with what the tool's plan does about that
-  attribute (`apply changes this to match the file` or `apply leaves this
-  as it is`), a missing pool reads `the node pool differently is missing;
-  apply creates it`, and a value the cloud did not return reads `none`.
+  attribute (`apply changes this to match the file`, `apply replaces the
+  node pool differently` or `apply leaves this as it is`), a missing pool
+  reads `the node pool differently is missing; apply creates it`, a value
+  the cloud did not return reads `none`, and a line still there under
+  `After apply:` says only that the cloud still reports it.
   `cloud apply` says it installs OpenSandbox after a deploy only with
   `runtime.opensandbox`, and says nothing of kubectl when no target gets a
   cluster. A target that gets no cluster says what would give it one: a
-  stack on it with `runsOn: cluster`, or `runtime.opensandbox`.
+  stack on it with `runsOn: cluster`, with `egress` or with a chart that
+  cannot run on the container service, or `runtime.opensandbox`.
 - **A broken connection to the cluster is tried again.** `tls: bad record
   MAC`, `TLS handshake timeout`, a reset connection or a lost HTTP/2
-  connection stopped `apply` mid-way. Reads of the cluster, `kubectl apply`
-  and a `helm upgrade` that wrote no revision are now tried up to three
-  times, 2 and 5 seconds apart, with a line each time; a step that would
-  act twice, such as `rollout restart`, is not.
+  connection stopped `apply` mid-way. Reads of the cluster, `kubectl apply`,
+  `helm pull` and `helm show` of a chart, and a `helm upgrade` that wrote no
+  revision are now tried up to three times, 2 and 5 seconds apart, with a
+  line each time naming what the connection was to; a step that would act
+  twice, such as `rollout restart`, is not, and neither is a `helm upgrade`
+  whose release name does not come straight after `upgrade [--install]`.
 - **Lifting a database's protection no longer reads as a restart.** A
   Cloud SQL change was read by its top-level attribute, so turning
   `deletionProtection` off showed `restarts (deletion_protection,

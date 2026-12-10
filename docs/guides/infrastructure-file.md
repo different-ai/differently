@@ -157,12 +157,17 @@ installation runs OpenSandbox`) or none.
 **Each line of drift says what apply does about it.** A present cluster
 that differs from the file is listed line by line, and the tool's plan
 decides each one: `(apply changes this to match the file)` when the plan
-changes that attribute or replaces the cluster, `(apply leaves this as it
-is)` when it does not. With `--add-only`, which never changes what exists,
-every line says `(apply --add-only leaves this as it is)`. A cluster whose
-node pool is gone reads `the node pool differently is missing; apply
-creates it` (with `--add-only`, `apply --add-only does not create it`). A
-value the cloud did not return is shown as `none`, never left blank.
+changes that attribute, `(apply replaces the node pool differently)` when
+it replaces the node pool or cluster that holds it, as the plan's own
+`replace` lines below say, and `(apply leaves this as it is)` when it does
+neither. With `--add-only`, which never changes what exists, every line
+says `(apply --add-only leaves this as it is)`. A cluster whose node pool
+is gone reads `the node pool differently is missing; apply creates it`
+(with `--add-only`, `apply --add-only does not create it`). A value the
+cloud did not return is shown as `none`, never left blank. Under `After
+apply:` the cluster is read again with the same calls and no plan is
+asked, so a line still there says `(the cloud still reports this after
+apply)`.
 
 ```text
 prod (gcp acme-prod): cluster differently present
@@ -351,7 +356,7 @@ network, and no cluster. Diff says which, and why:
 ```text
 prod (aws 123456789012): no cluster
   gets its network and state bucket, and no cluster: no stack names target prod, and nothing else needs a cluster there
-  A cluster is made only once a stack on target prod says runsOn: cluster, or the file turns on runtime.opensandbox; then run diff again.
+  A cluster is made only once a stack on target prod says runsOn: cluster, asks for egress, or has a chart that cannot run on Amazon ECS on AWS Fargate, or the file turns on runtime.opensandbox; then run diff again.
   network: its own network, created without a cluster, for Amazon ECS on AWS Fargate and the stacks' needs
   > create network (VPC) 10.42.0.0/16
   > create 4 subnets

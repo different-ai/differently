@@ -653,10 +653,10 @@ func TestInfraDriftSaysWhatApplyDoes(t *testing.T) {
 			Before: map[string]any{"node_count": 3.0, "name": "differently"}, After: map[string]any{"node_count": 2.0, "name": "differently"}}},
 			[]string{driftLeaves, driftChanges, driftLeaves}},
 		{"a pool replaced for its machines, and the labels put back", []tfrun.ResourceChange{
-			{Type: "google_container_node_pool", Action: tfrun.ActionReplace},
+			{Type: "google_container_node_pool", Action: tfrun.ActionReplace, After: map[string]any{"name": "differently"}},
 			{Type: "google_container_cluster", Action: tfrun.ActionChange,
 				Before: map[string]any{"resource_labels": map[string]any{"managed-by": "terraform"}}, After: map[string]any{"resource_labels": map[string]any{"managed-by": "differently"}}}},
-			[]string{driftChanges, driftChanges, driftChanges}},
+			[]string{driftReplaces, driftReplaces, driftChanges}},
 		{"the cluster changed elsewhere", []tfrun.ResourceChange{{Type: "google_container_cluster", Action: tfrun.ActionChange,
 			Before: map[string]any{"release_channel": "STABLE"}, After: map[string]any{"release_channel": "REGULAR"}}},
 			[]string{driftLeaves, driftLeaves, driftLeaves}},
@@ -667,11 +667,19 @@ func TestInfraDriftSaysWhatApplyDoes(t *testing.T) {
 		}
 		driftOutcome(&p, c.changes)
 		for i, d := range p.Drift {
-			want := map[string]string{driftLeaves: " (apply leaves this as it is)", driftChanges: " (apply changes this to match the file)"}[c.want[i]]
+			want := map[string]string{driftLeaves: " (apply leaves this as it is)", driftChanges: " (apply changes this to match the file)",
+				driftReplaces: " (apply replaces the node pool differently)"}[c.want[i]]
 			if d.Apply != c.want[i] || !strings.HasSuffix(d.line(), want) {
 				t.Errorf("%s: %q", c.name, d.line())
 			}
 		}
+	}
+
+	// Read again after apply, a line says only what the cloud still
+	// reports: no plan is asked then.
+	read := infraPlan{Targets: []infraTargetPlan{{Cloud: "gcp", Drift: drift}}}.readAfterApply()
+	if got := read.Targets[0].Drift[1].line(); got != "nodes: the file says 2, the cluster has 3 (the cloud still reports this after apply)" || drift[1].after {
+		t.Fatalf("after apply: %q", got)
 	}
 
 	// The plan as diff prints it: no line says both, and nothing after

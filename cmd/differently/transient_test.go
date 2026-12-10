@@ -159,6 +159,68 @@ func TestHelmUpgradeRunsAgainOnlyWhenHelmWroteNothing(t *testing.T) {
 	}
 }
 
+// The release is read only straight after "upgrade [--install]": a flag
+// before it could lend its value as the name, and "not found" for that
+// name would read as untouched.
+func TestHelmReleaseIsReadOnlyWhereItIsCertain(t *testing.T) {
+	for _, c := range []struct {
+		command, name string
+		scope         []string
+	}{
+		{"upgrade --install notes ./chart --kube-context k --namespace n --values v.yaml", "notes", []string{"--kube-context", "k", "--namespace", "n"}},
+		{"upgrade -i notes ./chart", "notes", nil},
+		{"upgrade notes ./chart --install -n=n", "notes", []string{"-n=n"}},
+		{"--kube-context k upgrade --install notes ./chart", "notes", []string{"--kube-context", "k"}},
+		{"upgrade --install --version 1.2.3 notes oci://ghcr.io/acme/notes", "", nil},
+		{"upgrade --kube-context k --install notes ./chart", "", nil},
+		{"upgrade --install --wait notes ./chart", "", nil},
+		{"upgrade", "", nil},
+		{"install notes ./chart", "", nil},
+	} {
+		name, scope := helmReleaseOf(strings.Fields(c.command))
+		if name != c.name || strings.Join(scope, " ") != strings.Join(c.scope, " ") {
+			t.Errorf("%s: %q %q", c.command, name, scope)
+		}
+	}
+
+	// Such an upgrade runs once, and history is not asked about a name
+	// that may be a version.
+	quickRetries(t)
+	asked := 0
+	toolRun = func(context.Context, string, ...string) (string, error) {
+		asked++
+		return "", errors.New("Error: release: not found")
+	}
+	attempts := 0
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		attempts++
+		return []byte("Error: UPGRADE FAILED: local error: tls: bad record MAC"), errors.New("exit status 1")
+	}
+	if _, err := installExec(t.Context(), "helm upgrade", nil, "helm", strings.Fields("upgrade --install --version 1.2.3 notes oci://ghcr.io/acme/notes --kube-context k")...); err == nil || attempts != 1 || asked != 0 {
+		t.Fatalf("ran %d times, asked history %d times, err %v", attempts, asked, err)
+	}
+}
+
+// A chart pulled from its repository or registry says that is where the
+// connection broke, not the cluster.
+func TestARetrySaysWhatTheConnectionWasTo(t *testing.T) {
+	said := quickRetries(t)
+	fail := 1
+	runInstallCommand = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		if fail > 0 {
+			fail--
+			return []byte("Error: Get \"https://ghcr.io/v2/\": net/http: TLS handshake timeout"), errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	if _, err := installExec(t.Context(), "pull the chart notes", nil, "helm", "pull", "oci://ghcr.io/acme/notes", "--version", "1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := said.String(); got != "  helm pull oci://ghcr.io/acme/notes: the connection to the chart's repository or registry broke (TLS handshake timeout); trying again in 0s (attempt 2 of 3)\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
 // A read through toolRun is asked again when its connection broke.
 func TestExecToolRetriesAReadOfTheCluster(t *testing.T) {
 	said := quickRetries(t)
