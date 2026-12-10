@@ -165,7 +165,7 @@ differently cloud diff                  # the target's network and, if needed, c
 differently cloud apply --yes           # after a yes; billable
 differently diff                        # runs on, needs, downtime lines, the health job
 differently apply                       # after a yes; billable; ends with "Next for stack NAME:"
-differently status -o json              # exits 0 when every stack is healthy; "next" per stack
+differently status -o json              # exits 0 when every stack is healthy; "open" per stack
 ```
 
 With no domain yet, a stack on a cluster may say `inputs: {address:
@@ -174,7 +174,7 @@ cluster's ingress controller, every address and its certificate included,
 with no DNS. It is for a trial only (sslip.io is a public DNS service run by
 a third party); ECS, Cloud Run and Container Apps refuse it. `apply` ends
 with the stack's addresses, the first that answers marked `← open this`,
-and the chart's first-run steps (`next` in `status -o json`). A step that
+and the chart's first-run steps (`open` in `status -o json`). A step that
 reads a Secret key, such as a first administrator's code, comes with the
 command that reads it: give it to the person to run, and never paste the
 value into the conversation.

@@ -26,7 +26,7 @@ All notable changes are recorded here. The format follows
 - **`apply` says what to do next.** Once it deploys a stack, `apply` lists
   its addresses, each tried once over HTTPS with the first that answers
   marked, and the chart's first-run steps. `differently status -o json`
-  gives the same in each stack's `next` field. A chart's description can
+  gives the same in each stack's `open` field. A chart's description can
   name the steps under the new optional `firstRun`: a line of text, and an
   address to open or a Secret key to read
   ([first-run steps](docs/stacks/chart-contract.md#first-run-steps)). A

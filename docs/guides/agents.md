@@ -666,7 +666,7 @@ billable resources.
    as a first administrator's code, comes with the command that reads it:
    give the person that command to run themselves, and do not run it and
    paste the value into the conversation. `differently status` exits 0;
-   `differently status -o json` has the same in each stack's `next` field,
+   `differently status -o json` has the same in each stack's `open` field,
    with each address's `state` (`answers`, `untrusted` while the
    certificate is on its way, `no-answer`) and `first`. On a container
    service, `status` reads what the health job writes every 15 minutes, so

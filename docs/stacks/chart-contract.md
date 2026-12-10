@@ -411,7 +411,7 @@ A person who has just installed an application needs to know where to
 open it and what it asks for first, such as the first administrator's
 one-time code. `firstRun` says it, and `differently apply` prints it once
 it deploys the stack; `differently status -o json` gives it in each
-stack's `next` field ([after apply](deploy.md#after-apply)):
+stack's `open` field ([after apply](deploy.md#after-apply)):
 
 ```yaml
 firstRun:

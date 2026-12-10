@@ -99,10 +99,10 @@ func TestATrialAddressNeedsNoDNS(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &statuses); err != nil {
 		t.Fatalf("status -o json: %v\n%s", err, out)
 	}
-	if len(statuses) != 1 || statuses[0].Next == nil {
-		t.Fatalf("status has no next: %s", out)
+	if len(statuses) != 1 || statuses[0].Open == nil {
+		t.Fatalf("status has no open: %s", out)
 	}
-	next := statuses[0].Next
+	next := statuses[0].Open
 	if !next.Trial || len(next.Addresses) != 1 || next.Addresses[0] != (nextAddress{Name: "web", URL: "https://notes.203.0.113.7.sslip.io", State: addressAnswers, Text: "HTTP 200", First: true}) {
 		t.Errorf("next addresses = %+v", next)
 	}

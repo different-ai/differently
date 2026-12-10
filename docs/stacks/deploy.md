@@ -1018,7 +1018,7 @@ prints it.
 An address that does not answer yet says why: a certificate this machine
 does not trust yet (cert-manager may still be getting it), or no answer.
 `differently status` tries again, and `differently status -o json` gives
-the same in each stack's `next` field (`addresses`, each with `state` and
+the same in each stack's `open` field (`addresses`, each with `state` and
 `first`, and `steps`, each with `url` or `command`). It never makes status
 fail.
 

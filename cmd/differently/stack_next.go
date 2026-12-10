@@ -24,7 +24,7 @@ import (
 
 // What next: once a stack is deployed, apply says where to open it and the
 // chart's first-run steps, and differently status says the same in its
-// "next" field. The addresses are tried in order and the first that answers
+// "open" field. The addresses are tried in order and the first that answers
 // is marked. A step that reads a Secret key says the person's own command
 // that reads it; Differently never reads the value, let alone prints it.
 

@@ -43,10 +43,10 @@ type stackStatus struct {
 	// DNS is each DNS entry that names the stack: whether its provider
 	// still holds every record, read as cloud dns diff reads it.
 	DNS []dnsEntryState `json:"dns,omitempty"`
-	// Next is where to open the stack and the chart's first-run steps, as
+	// Open is where to open the stack and the chart's first-run steps, as
 	// apply says them once it deploys (stack_next.go): nil when nothing
 	// is deployed.
-	Next *stackNext `json:"next,omitempty"`
+	Open *stackNext `json:"open,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -78,7 +78,7 @@ deploys: the stack's addresses, each tried once over HTTPS with the first
 that answers marked, and the first-run steps its chart describes. A step
 that reads a Secret key gives the command that reads it with your own
 access; status never reads or prints the value. With -o json this is the
-"next" field. It never makes status fail.
+"open" field. It never makes status fail.
 
 Status changes nothing. It exits 1 when a stack is not healthy or could not
 be read, or when a DNS entry's records differ.
@@ -155,7 +155,7 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 	p, at, err := locateStack(ctx, m, file, name)
 	s := readStackHealth(ctx, m, name, p, at, err, now)
 	if err == nil {
-		s.Next = readStackNext(ctx, m, file, name, p, at)
+		s.Open = readStackNext(ctx, m, file, name, p, at)
 	}
 	s.DNS = readStackDNS(ctx, m, name, func(ctx context.Context) (stackRecords, error) {
 		if err != nil {
@@ -339,7 +339,7 @@ func printStatuses(w io.Writer, out []stackStatus) {
 			}
 		}
 		var next strings.Builder
-		printStackNext(&next, s.Stack, s.Next)
+		printStackNext(&next, s.Stack, s.Open)
 		for _, line := range strings.Split(strings.TrimSuffix(next.String(), "\n"), "\n") {
 			if line != "" {
 				fmt.Fprintf(w, "  %s\n", line)
