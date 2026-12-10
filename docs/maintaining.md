@@ -306,6 +306,24 @@ What the releases so far have shown:
   `GET /repos/different-ai/differently/rulesets/rule-suites?ref=refs/heads/main`
   that every rule passed. A rule that did not pass means the merge used a
   bypass: say so in the PR and fix the cause.
+- `main`'s ruleset refuses that PR while code scanning holds an open alert
+  of high severity or above in the code it brings. A PR into `pre-release`
+  does not wait for code scanning, so alerts gather there unseen. On
+  December 10 the PR into `main` met 17 of them, from three weeks of work.
+  Read them before you open it:
+
+  ```bash
+  gh api "repos/different-ai/differently/code-scanning/alerts?ref=refs/heads/pre-release&state=open" \
+    --jq '.[] | "\(.number) \(.rule.security_severity_level) \(.rule.id) \(.most_recent_instance.location.path)"'
+  ```
+
+  Fix in code what code can fix. An alert about something the design
+  intends, such as the local console opening the folder a person types, is
+  the owner's to dismiss, with the reason written on the alert.
+- A PR that adds a command and puts it in a guide adds the version note in
+  the same PR. `differently console show` reached the agents guide and the
+  skill without one, so they told agents to run a command that
+  `v0.1.0-rc.10`, the newest release, did not have.
 - A ruleset stops `pre-release` from being deleted when a release PR merges
   (the repository deletes merged head branches). If it is ever gone,
   recreate it at the release PR's head and rerun `sync-pre-release`.
