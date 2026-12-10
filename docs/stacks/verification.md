@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4 and 6, with a managed cache and sandboxes, ran on Google Cloud on December 4, 2026 ([the run](#run-on-google-cloud-december-4-2026)). Updates and limited access ran on kind on December 9, 2026 ([the run](#run-on-kind-updates-and-limited-access-december-9-2026)). Steps 5, 7 and 8, and every step on AWS and Azure, still require a cloud account. |
+| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4 and 6, with a managed cache and sandboxes, ran on Google Cloud on December 4, 2026 ([the run](#run-on-google-cloud-december-4-2026)). Updates and limited access ran on kind on December 9, 2026 ([the run](#run-on-kind-updates-and-limited-access-december-9-2026), with the same cases on GKE). Steps 5, 7 and 8, and every step on AWS and Azure, still require a cloud account. |
 | Written | 2026-12-02. Costs are rough list prices, not read from a price page that day. |
 
 This is the order to prove [deploying an application from its
@@ -453,8 +453,8 @@ Found and fixed during the run:
 |---|---|
 | `apply` by a person with `edit` or `admin` in one namespace was refused. It patched the Namespace that was there, read the IngressClass and listed storage classes, and all three belong to no namespace. | The namespace is created only when missing, and an RBAC refusal of either read is said and passed ([#439](https://github.com/different-ai/differently/pull/439)) |
 | Installing the updater without the rights to grant its roles said only "exit status 1": the output was dropped because the input held a Secret | The cluster's refusal is printed, with why a cluster admin applies once or `runner: external` ([#439](https://github.com/different-ai/differently/pull/439)) |
-| After a rollback, `diff` showed "chart source: (previous source unrecorded) → …" and one change to apply | The source is read from the revision the rollback went back to |
-| A deleted or changed updater Role or binding left `diff` saying the stack matched | `diff` compares them and `apply` puts them back |
+| After a rollback, `diff` showed "chart source: (previous source unrecorded) → …" and one change to apply, and called the held version the one `differently update` takes | The source is read from the revision the rollback went back to, and the version line says the version is held ([#441](https://github.com/different-ai/differently/pull/441)) |
+| A deleted or changed updater Role or binding left `diff` saying the stack matched | `diff` compares them and `apply` puts them back ([#442](https://github.com/different-ai/differently/pull/442)) |
 
 Found and not fixed here. Each is passed to the work on held updates or on
 narrow access:
@@ -465,19 +465,49 @@ narrow access:
 - A badly signed feed and one signed with another key gave the same message.
 - A held version's reason was cut to its first line. A missing input was described by the input's own description, not by the problem.
 - A Secret key given in the setup file was still asked for.
-- `diff` after a rollback still said the held version is what `differently update` takes.
 - The local console said the window "next opens" on Friday while it was open, and it shows no installed version or held versions.
 - A person with `view` cannot run `status`, because Helm keeps releases in Secrets and `view` excludes them. No refusal names the role to ask for.
 - A chart that renders a ClusterRole is refused by Helm for a person with `edit`, after the stack's Secrets were written. `diff` does not warn.
 - `differently cloud ingress` for a person with `edit` cut the refusal at 100 characters.
 - Helm 4 needs `--plain-http` for a registry on `localhost`, which Differently treats as plain HTTP but does not pass. The run used a wrapper.
 
+The same cases on GKE, on December 9, 2026. The cluster was `dly-e2e`,
+Kubernetes 1.36.4, with Traefik and cert-manager installed by `cloud apply`.
+The narrow account was a Google service account made for the run and
+deleted after it, with no key:
+
+- A person with `edit` in `acc-alice`, impersonated by a user name, ran the
+  build of #439: `diff`, `apply` and `status` worked. The Ingress got a
+  Let's Encrypt certificate (`https://…sslip.io` answered 200 with a
+  verified certificate). The database's disk was bound on GKE's default
+  class, `standard-rwo`. With the `pre-release` CLI, `diff` was refused
+  reading the IngressClass, as on kind.
+- A person with `view` could not run `status` (Secrets), and
+  `differently cloud ingress` as the `edit` person was cut at 100
+  characters, as on kind.
+- The Google service account with only `roles/container.developer` may
+  create namespaces, Secrets, workloads and Ingresses in any namespace, and
+  read ingress and storage classes. It may not create Roles, RoleBindings
+  or ClusterRoles. GKE's refusal names the permission:
+  `requires one of ["container.roles.create"] permission(s) in Cloud IAM or a Kubernetes RBAC role`.
+  With it, the `pre-release` CLI applied a stack into a new namespace and
+  `status` read it.
+- With only that role, `cloud diff` and the managed needs in `diff` stopped
+  at the state bucket. They said: "The state bucket … exists and this
+  sign-in may not use it, or it belongs to another account. Sign in to the
+  account that owns it, or remove it if it is not yours to keep". That
+  names no permission, and it suggests removing a bucket that only cannot
+  be read.
+- `differently cloud inventory` said only "GCP No accessible scopes
+  returned".
+
 Not verified in this run:
 
-- Any of it on GKE, EKS or AKS: their IAM roles mapped onto Kubernetes,
-  the updater's cloud identity, and a cloud's own registry.
-- A narrow cloud account for `cloud diff`, the managed needs in `diff`, and
-  Cloud Asset Inventory.
+- EKS and AKS, the updater's cloud identity through Workload Identity, and
+  a cloud's own registry.
+- What `cloud diff` and the managed needs need beyond the state bucket,
+  and what Cloud Asset Inventory needs: the narrow account stopped at the
+  first refusal, and was given nothing more.
 - The local console's update view with a person who has `edit` or `view`.
 
 ## What no step covers

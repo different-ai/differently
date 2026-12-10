@@ -8,7 +8,7 @@ when a right is missing.
 
 | | |
 |---|---|
-| Status | The Kubernetes part ran on a kind 1.37 cluster on December 9, 2026. Each person was a kubectl context that impersonates a user bound to the built-in `edit`, `admin` or `view` role in one namespace ([the run](../stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). The cloud roles have not been run with a narrow account. Each cloud row says where it comes from. |
+| Status | The Kubernetes part ran on a kind 1.37 cluster and on GKE on December 9, 2026. Each person was a kubectl context that impersonates a user bound to the built-in `edit`, `admin` or `view` role in one namespace ([the run](../stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). Of the cloud roles, only GKE's `roles/container.developer` has been run with a narrow account. Each cloud row says where it comes from. |
 
 ## On a Kubernetes cluster
 
@@ -106,8 +106,8 @@ runs `differently update --due` with the same rights as `apply`.
 These come from each cloud's documentation and from the [Google
 Cloud](../research/cloud-readiness-gcp.md#pre-flight-checklist-for-the-first-real-run),
 [Azure](../research/cloud-readiness-azure.md#roles) and
-[AWS](../research/cloud-readiness-aws.md#permissions) readiness pages. None
-has been run with a narrow account yet. For a person's first run, the
+[AWS](../research/cloud-readiness-aws.md#permissions) readiness pages. Apart
+from the GKE role below, none has been run with a narrow account yet. For a person's first run, the
 project's or account's owner role is the honest answer.
 
 | Command | Google Cloud | Azure | AWS |
@@ -116,15 +116,23 @@ project's or account's owner role is the honest answer.
 | `differently cloud apply` | `roles/owner`, or the [narrower set](../research/cloud-readiness-gcp.md#pre-flight-checklist-for-the-first-real-run): service usage, container, network and IAM administration | Owner, or Contributor with User Access Administrator. Contributor alone fails at the first role assignment. | `AdministratorAccess`, or the [narrower actions](../research/cloud-readiness-aws.md#permissions) |
 | `differently apply` with managed needs | `roles/editor` and `roles/resourcemanager.projectIamAdmin`: `apply` creates a service account for each stack and grants it roles | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account | `AdministratorAccess`: `apply` creates an IAM role for each stack |
 | `differently cloud inventory`, the console's **Cloud resources** | `roles/cloudasset.viewer` on each project, with Cloud Asset Inventory turned on. Turning it on takes `roles/serviceusage.serviceUsageAdmin`. | Reader | `ec2:DescribeRegions` and `tag:GetResources` |
-| The cluster's API, for everything [above](#on-a-kubernetes-cluster) | A GKE IAM role, or Kubernetes RBAC bound to the Google account | Azure Kubernetes Service RBAC roles, or Kubernetes RBAC | An EKS access entry with a Kubernetes access policy |
+| The cluster's API, for everything [above](#on-a-kubernetes-cluster) | Kubernetes RBAC bound to the Google account, or a GKE IAM role. `roles/container.developer` covers a stack in any namespace, including creating the namespace, but not the updater's roles (run on GKE, see below). | Azure Kubernetes Service RBAC roles, or Kubernetes RBAC | An EKS access entry with a Kubernetes access policy |
 
 A GitHub Actions workflow's identities are in [GitHub
 Actions](../stacks/ci.md#the-rights).
 
+On GKE, a Google account with only `roles/container.developer` may create
+namespaces, Secrets, workloads and Ingresses in any namespace, and read
+ingress and storage classes. So `diff`, `apply`, `update` and `status` of a
+stack work. It may not create Roles, RoleBindings or ClusterRoles, so the
+in-cluster updater needs `roles/container.admin` or Kubernetes RBAC. GKE's
+refusal names the IAM permission, for example `container.roles.create`.
+The same account cannot run `differently cloud diff`: it stops at the state
+bucket, which `roles/container.developer` does not read.
+
 ## What has not been checked
 
 - A narrow Google Cloud, Azure or AWS account for any command above.
-- GKE's own IAM roles, such as Kubernetes Engine Developer, mapped onto the
-  Kubernetes rights in the table. The run used plain Kubernetes RBAC on kind.
+- GKE's IAM roles other than Kubernetes Engine Developer.
 - The updater's cloud identity for a stack with managed needs, under a
   narrowed ServiceAccount.
