@@ -76,6 +76,9 @@ type fakeCluster struct {
 	// classes and storage classes, and granting roles, as the API
 	// server's RBAC says so.
 	rbac string
+	// failKind makes a kubectl apply that writes an object of this kind
+	// fail, as an admission webhook would, after any dry run passed.
+	failKind string
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
@@ -114,6 +117,13 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	switch {
 	case command == "kubectl config get-contexts -o name":
 		return strings.Join(f.contexts, "\n"), nil
+	case name == "kubectl" && strings.Contains(command, " auth can-i "):
+		// A context whose role covers only the namespace makes no roles;
+		// kubectl answers no with exit status 1.
+		if f.rbac != "" {
+			return "", errors.New("exit status 1")
+		}
+		return "yes\n", nil
 	case name == "helm" && args[0] == "list":
 		if slices.Contains(args, "--all") {
 			// Helm 4 dropped the flag; the states are named instead.
@@ -240,7 +250,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
-	case name == "kubectl" && strings.HasSuffix(command, " apply -f -"):
+	case name == "kubectl" && strings.Contains(command, " apply ") && strings.HasSuffix(command, " -f -"):
 		var list struct {
 			Items []struct {
 				Kind     string `json:"kind"`
@@ -275,6 +285,16 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			}
 			if len(refused) > 0 {
 				return &fakeExitError{out: strings.Join(refused, "\n")}
+			}
+		}
+		// A server-side dry run is authorized as the apply would be, and
+		// writes nothing.
+		if strings.Contains(command, " --dry-run=server ") {
+			return nil
+		}
+		for _, it := range list.Items {
+			if it.Kind == f.failKind {
+				return &fakeExitError{out: fmt.Sprintf(`Error from server: error when creating "STDIN": admission webhook "policy.example.com" denied the request: %s %s is not allowed`, it.Kind, it.Metadata.Name)}
 			}
 		}
 		for i, it := range list.Items {

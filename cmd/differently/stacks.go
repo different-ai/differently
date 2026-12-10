@@ -193,7 +193,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		egress, err = readStackEgress(ctx, w)
 		if egress != nil {
 			item.Details = append(item.Details, egress.details...)
-			item.steps = append(item.steps, step{run: egress.apply})
+			item.steps = append(item.steps, step{run: egress.apply, did: "its egress NetworkPolicy was applied"})
 		}
 	}
 	if err != nil {
@@ -213,7 +213,14 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			item.Images, item.Downtime = w.imageList(), w.downtime
 			item.checks = append(item.checks, w.checkImages)
 			entry := m.Stacks[name]
-			item.steps = append(item.steps, step{run: func(ctx context.Context) error {
+			did := fmt.Sprintf("the stack was installed (chart %s)", w.chartVersion)
+			switch {
+			case w.installed == w.chartVersion:
+				did = fmt.Sprintf("the stack was updated with the changes above (chart %s)", w.chartVersion)
+			case w.installed != "":
+				did = fmt.Sprintf("the stack was updated from chart %s to %s", w.installed, w.chartVersion)
+			}
+			item.steps = append(item.steps, step{did: did, run: func(ctx context.Context) error {
 				if err := deployStack(ctx, w); err != nil {
 					return err
 				}
@@ -233,7 +240,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			}
 			if record != nil {
 				item.Details = append(item.Details, record.details...)
-				item.steps = append(item.steps, step{run: record.apply})
+				item.steps = append(item.steps, step{run: record.apply, did: "its update record was written"})
 			}
 		}
 		// The record of updates and the updater are kept in the cluster.
@@ -248,7 +255,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 		if updater != nil {
 			item.Details = append(item.Details, updater.details...)
-			item.steps = append(item.steps, step{run: updater.apply})
+			item.steps = append(item.steps, step{run: updater.apply, did: "its updater was installed"})
 		}
 		if len(item.steps) == 0 {
 			return item, w, false

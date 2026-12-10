@@ -22,7 +22,13 @@ All notable changes are recorded here. The format follows
   refusal also says why the in-cluster updater needs a cluster admin once
   (its ClusterRole, and a Role that grants everything in the namespace) and
   that `updates.runner: external` is the way without one. The updater's
-  ClusterRole no longer patches its namespace; it only reads it.
+  ClusterRole no longer patches its namespace; it only reads it. Once the
+  updater is there, `apply` gives its Role and ClusterRole again only when
+  they change, so a person with `edit` can change the stack; when they do
+  change, `diff` asks the cluster with a server-side dry run and stops the
+  stack before Helm runs if it is refused. When a step fails after the
+  stack was deployed, `apply` says what was already done instead of "the
+  rest is unchanged".
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's

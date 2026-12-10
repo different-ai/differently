@@ -242,6 +242,16 @@ kubectl, each checked against its publisher's sha256 when it is built.
 Turning `auto` off, or changing `runner` to `external`, removes these
 objects at the next apply.
 
+Giving the updater its Role and ClusterRole takes rights that someone with
+`edit` or `admin` in one namespace does not hold, so a cluster admin
+applies the stack once. After that, `apply` gives the rights again only
+when they change, and otherwise writes only the ServiceAccount, ConfigMap,
+Secret and CronJob, which such a role may write. The CronJob keeps a hash
+of the rights it was given, `differently.dev/updater-grants`. When they
+change, `diff` asks the cluster with a server-side dry run whether the
+kubectl context may give them, and a refusal stops the stack before
+anything is deployed.
+
 The in-cluster updater refuses a stack with a `sandboxes` need, a need
 deployed to Cloudflare or Vercel, or a bucket of your own (`existing`),
 because each of those asks this installation or another service for
