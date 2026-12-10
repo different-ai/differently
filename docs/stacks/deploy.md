@@ -2018,7 +2018,7 @@ plane's development pool (`differently run`, from the machine running the
 check, with the key read back from the cluster) and is refused by the admin
 API, that applying again keeps the same key, and that turning the part off
 revokes it. The worker is nginx: no pod calls Differently in this check. CI
-runs it on every pull request.
+runs it each night on `pre-release` and when a maintainer starts it.
 
 [Verifying stacks on real accounts](verification.md) is the order to prove
 private pod image pulls, cloud disks, public certificates, managed databases

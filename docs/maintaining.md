@@ -55,19 +55,24 @@ the one before; repeating a rung for reassurance adds nothing.
 | Rung | Command | Use it for |
 |---|---|---|
 | Package tests | `go test ./internal/adapters/opensandbox/` (or the package you changed) | Every change, while iterating |
-| CI locally | `make verify` | Before every push: gofmt, vet, tests with `-race`, the acceptance scenarios on the file and SQLite stores (`make test-stores`), the experimental adapters (`make experimental`: build and vet everything with `-tags experimental_adapters`, and test the packages the tag changes), SDK tests, Helm lint |
-| Postgres store | `make test-postgres` (Docker, or `DIFFERENTLY_TEST_POSTGRES_URL` for a database you already run): the conformance suite and the server acceptance scenarios | Changes in `internal/store`, `internal/server` or `internal/scheduler` |
+| CI locally | `make verify` | Before every push: what CI's quick run does, with the race detector on: gofmt, vet, tests with `-race`, the acceptance scenarios on the file and SQLite stores (`make test-stores`), the experimental adapters (`make experimental`: build and vet everything with `-tags experimental_adapters`, and test the packages the tag changes), SDK tests, Helm lint |
+| Postgres store | `make test-postgres` (Docker, or `DIFFERENTLY_TEST_POSTGRES_URL` for a database you already run): the conformance suite and the server acceptance scenarios. CI runs it on a PR that changes `internal/store`; for the others it is one of [the deep checks](#the-deep-checks) | Changes in `internal/store`, `internal/server` or `internal/scheduler` |
 | Recorded runtimes | part of `go test` (`TestReplayRecordings`) | Any OpenSandbox adapter change: real responses from the Docker and Kubernetes runtimes, no server |
 | Live adapter | `OPENSANDBOX_URL=… go test -tags live -run TestLiveOpenSandbox ./internal/adapters/opensandbox/`; for the managed providers `DAYTONA_API_KEY=… go test -tags live -run TestLiveDaytona ./internal/adapters/daytona/` and `FREESTYLE_API_KEY=… go test -tags live -run TestLiveFreestyle ./internal/adapters/freestyle/` (a few small sandboxes, all deleted) | A new OpenSandbox call or version; re-recording; any Daytona or Freestyle adapter change |
-| Real stack, local and in CI | `make e2e-prepare e2e-up e2e`; CI's `end-to-end (docker runtime)` job runs the same on every PR that is not [docs, console or SDK only](#what-ci-runs) | Behaviour across the API, scheduler, store and a real OpenSandbox server on the Docker runtime |
-| The stack as users install it | `make compose-check-built` (the server image from the checkout) or `make compose-check` (the published image the file names); CI's `docker host stack` jobs run both on the same PRs | A change to `deploy/compose/compose.yaml`, to the server's config or start-up, or to the CLI commands [the guide](deploy/docker.md) uses |
-| The ingress on a cluster | `make ingress-check` (Docker, kind, helm, kubectl): a kind cluster, `differently cloud ingress`, then a chart reached over HTTP and HTTPS. CI's `ingress on a kind cluster` job runs it on the same PRs; the approve job does not wait for it yet | A change to `cmd/differently/install_ingress.go`, or a new Traefik or cert-manager version |
-| The S3 gateway of a bucket on Azure | `make bucket-gateway-check` (Docker, curl, openssl): Versity Gateway as Differently runs it, in front of a container in Azurite, through S3 and the Blob API. CI's `bucket gateway against Azurite` job runs it on the same PRs; the approve job does not wait for it yet. It cannot see the sign-in as the stack identity | A change to `internal/needs/gateway.go`, `cmd/differently/stack_gateway.go` or `buckets.GatewayImage` |
+| Real stack, local and in CI | `make e2e-prepare e2e-up e2e`; the `end-to-end (docker runtime)` job of [the deep checks](#the-deep-checks) runs the same | Behaviour across the API, scheduler, store and a real OpenSandbox server on the Docker runtime |
+| The stack as users install it | `make compose-check-built` (the server image from the checkout) or `make compose-check` (the published image the file names). CI's `docker host stack (built image)` job runs the first on every PR that is not [docs, console or SDK only](#what-ci-runs); the deep checks run both | A change to `deploy/compose/compose.yaml`, to the server's config or start-up, or to the CLI commands [the guide](deploy/docker.md) uses |
+| The ingress on a cluster | `make ingress-check` (Docker, kind, helm, kubectl): a kind cluster, `differently cloud ingress`, then a chart reached over HTTP and HTTPS. The deep checks' `ingress on a kind cluster` job runs it | A change to `cmd/differently/install_ingress.go`, or a new Traefik or cert-manager version |
+| The S3 gateway of a bucket on Azure | `make bucket-gateway-check` (Docker, curl, openssl): Versity Gateway as Differently runs it, in front of a container in Azurite, through S3 and the Blob API. The deep checks' `bucket gateway against Azurite` job runs it. It cannot see the sign-in as the stack identity | A change to `internal/needs/gateway.go`, `cmd/differently/stack_gateway.go` or `buckets.GatewayImage` |
 | Real stack, a real cluster | the e2e suite pointed at an install ([test/e2e](../test/e2e/README.md#run-against-another-deployment)) | Helm, NetworkPolicy, the Kubernetes and Fast Sandbox runtimes, upgrades |
 
-CI runs the first four, the real stack on the Docker runtime and the stack
-as users install it, on the PRs that can change them ([what CI runs](#what-ci-runs)). The live and cluster rungs, and the e2e suite on the Kubernetes and
-Fast Sandbox runtimes, need a server and are run by hand; record what ran,
+CI's quick run covers the first two rungs without the race detector, the
+recorded runtimes and the stack as users install it, on the PRs that can
+change them ([what CI runs](#what-ci-runs)). The race detector, Postgres, the
+real stack on the Docker runtime and the kind clusters are
+[the deep checks](#the-deep-checks), which no merge waits for: start them on
+your branch when your change could break one. The live and cluster rungs, and
+the e2e suite on the Kubernetes and Fast Sandbox runtimes, need a server and
+are run by hand; record what ran,
 where and with which versions in
 [test/e2e/README.md](../test/e2e/README.md) and
 [test/opensandbox/README.md](../test/opensandbox/README.md), and say in the
@@ -75,34 +80,130 @@ PR what did not run.
 
 ### What CI runs
 
-A pull request into `pre-release` runs the jobs its changed paths need, so a
-PR waits only for what it could break. The `what changed` job reads the
-paths (`.github/scripts/changes.sh`) and the other jobs start from its
-answer:
+There are two runs. The quick run (`.github/workflows/ci.yml`) is the only
+one a pull request, a release prep PR, the `pre-release` into `main` PR and a
+release tag wait for. The deep checks (`.github/workflows/deep.yml`) are
+everything slow, and nothing waits for them.
+
+The quick run, when a PR changes Go code:
+
+| Job | What it does | Time on a runner |
+|---|---|---|
+| `go (tests, packages)` and `go (tests, cli 1 of 4)` to `4 of 4` | every Go test without the race detector, on five runners (`.github/scripts/go-test.sh`) | TIME_TESTS |
+| `go (format and vet)` | gofmt, `make vet`, and vet with `-tags experimental_adapters` | TIME_VET |
+| `helm chart and compose file` | `make helm-lint compose-lint` | TIME_HELM |
+| `docker host stack (built image)` | starts the stack people install with the server image built from the commit and runs one sandbox: the one check that starts Differently | TIME_COMPOSE |
+| `console`, `sdk (typescript)`, `sdk (python)` | as before | under a minute |
+| `vocabulary`, `release versions`, `dco sign-off`, `main accepts releases only` | always | seconds |
+
+`./cmd/differently` holds several hundred tests that run one after another:
+six minutes on one machine, with the race detector or without, longer than
+every other package together. So its tests are dealt out over four runners,
+the Nth of every four in the order `go test -list` prints them, which keeps
+the parts the same size and makes the four together every test exactly once.
+`make test-fast` runs the same tests on one machine.
+
+A pull request into `pre-release` runs only the jobs its changed paths need.
+The `what changed` job reads the paths (`.github/scripts/changed-paths.sh`,
+then `.github/scripts/changes.sh`) and the other jobs start from its answer:
 
 | The PR changes only | It runs |
 |---|---|
 | `console/` | `console` (typecheck, tests, both builds, the console image), CodeQL for JavaScript |
 | `docs/`, `skills/`, Markdown at the root, `site/` | nothing beyond the always-on jobs (`site.yml` builds the site; `site/` also gets CodeQL for JavaScript) |
+| the release's version in the files that name it | the same: a release prep PR waits for `release versions`, `vocabulary` and `dco sign-off`, about half a minute |
 | `sdk/typescript/` or `sdk/python/` | that SDK's job, CodeQL for its language |
-| `cmd/differently/localconsole/`, `docs/guides/setup-file.md` | `go` (the tests) and `go (format, vet and cross-build)`: the local console is embedded in the CLI, and the guide's example is a test input |
-| anything else | everything |
+| `cmd/differently/localconsole/`, `docs/guides/setup-file.md` | the Go tests and `go (format and vet)`: the local console is embedded in the CLI, and the guide's example is a test input |
+| anything else | the whole quick run |
+| `internal/store/` | the whole quick run and `postgres conformance and acceptance` |
+| `build/` | the whole quick run and `container image (server)` and `(cli)` |
 
-`vocabulary`, `release versions`, `dco sign-off` and, on PRs into `main`,
-`main accepts releases only` always run. A path the script does not name
-runs everything, so a new folder is checked until someone narrows it there. Pushes to `pre-release` and
-`main`, merge queues and PRs into `main` run everything, so the commit a
-merge makes is checked in full: a PR that skipped a job meets it there, before
-any release. CodeQL follows the same rule per language; the weekly run and PRs
-into `main`, whose ruleset requires the results, analyse every language.
+The release prep PR changes the Compose file, the chart and `install.sh`,
+which would ask for everything. `changed-paths.sh` leaves a file of
+`scripts/release-prep.sh --files` out when the chart's `appVersion` moved and
+the file differs in nothing but that version; any other edit in it, another
+image's tag included, keeps the path.
 
-The `approve when CI passes` job counts a skipped job as passed, but not a
-failed or skipped `what changed`, which would otherwise skip everything. A
-release PR runs every job, so its approval still means everything passed.
+A path the scripts do not name runs the whole quick run, so a new folder is
+checked until someone narrows it there. Pushes to `pre-release` and `main`,
+merge queues and PRs into `main` run the whole quick run, so a PR that
+skipped a job meets it on the commit its merge makes. CodeQL follows the same
+rule per language; the weekly run and PRs into `main`, whose ruleset requires
+the results, analyse every language.
 
-When you add a job, gate it on `needs.changes.outputs.full` unless you know
-which paths it covers, and add it to the approve job's `needs`. When you move
-files, check the script's rules still name them.
+The `approve when CI passes` job waits for the quick run only. It counts a
+skipped job as passed, but not a failed or skipped `what changed`, which
+would otherwise skip everything. `main`'s ruleset asks for that approval,
+for code scanning and code quality results, signed commits and resolved
+conversations. It names no status check, so no job's name is a setting
+there.
+
+Each Go job restores a build cache for its kind of job
+(`.github/actions/go`): a push to a branch saves one for its commit, a pull
+request reads its base branch's and a tag reads `main`'s. `setup-go`'s own
+cache had one key for every job, written by whichever ended first.
+
+When you add a job, put a slow one in `deep.yml` and its `report` job's
+`needs`. A quick one goes in `ci.yml`, gated on `needs.changes.outputs.full`
+unless you know which paths it covers, and in the approve job's `needs`.
+When you move files, check the scripts' rules still name them.
+
+### The deep checks
+
+`deep.yml` runs what the quick run leaves out:
+
+| Job | Time on a runner |
+|---|---|
+| `go tests with the race detector` (`make test test-stores`) | TIME_RACE |
+| `go (experimental adapters and cross-build)` (`make experimental build-linux`) | TIME_EXP |
+| `postgres conformance and acceptance` | TIME_PG |
+| `end-to-end (docker runtime)` | TIME_E2E |
+| `a stack on a kind cluster`, `ingress on a kind cluster`, `sandboxes on a kind cluster` | TIME_KIND |
+| `docker host stack`, with the built and the published image | TIME_DCOMPOSE |
+| `rendered infrastructure modules`, `bucket gateway against Azurite`, `container image (server)` and `(cli)` | TIME_REST |
+
+One command starts it, for a branch or a tag that holds `deep.yml`:
+
+```bash
+make deep
+```
+
+```bash
+gh workflow run deep.yml --ref v0.1.0-rc.12
+```
+
+`make deep` is `gh workflow run deep.yml --ref pre-release`; `make deep
+REF=fix/my-change` checks a branch. It also runs by itself:
+
+- each night on `pre-release`, unless the tip already passed;
+- after each push to `main`, which is a release.
+
+The result is the `deep checks` status on the commit it checked, green or
+red in the commit list and on a pull request of that commit. A nightly or
+`main` run that fails opens the issue `Deep checks fail on <branch>` with
+the failed jobs, or adds a comment to the open one, and the next run that
+passes closes it. A run you start fails in front of you and opens no issue.
+GitHub starts a schedule and `gh workflow run` only for a workflow that is
+on `main`, so both begin with the first release that carries `deep.yml`
+there.
+
+What moved from "before the merge" to "the night after, or when you ask":
+
+- a data race, and a test that fails only with the race detector's timing;
+- a test of the experimental adapters (they are still compiled and vetted
+  on every PR), and a build that fails on arm64 only;
+- Postgres behaviour, for a change outside `internal/store`: a change in
+  `internal/server` or `internal/scheduler` that only Postgres refuses;
+- the real stack end to end, `differently apply` on a cluster, the ingress
+  and a private pool on kind, the bucket gateway, the rendered Terraform
+  against its providers, and the image builds for a change outside `build/`;
+- the stack started with the published image.
+
+So start the deep checks on your branch before you merge a change to the
+scheduler, the store, the server's start-up, the deploy path of stacks or
+anything a cluster runs, and say in the PR that they ran. A release
+candidate for someone to try does not wait for them; before a release that
+is to be accepted, look at the `deep checks` status of the commit you tag.
 
 On macOS, run Docker stacks from a checkout under your home folder: Colima
 shares only `$HOME` with its VM, so bind mounts from `/tmp` fail.
@@ -238,10 +339,29 @@ Self-hosting checklist for any change an operator will feel:
 
 [CONTRIBUTING.md](../CONTRIBUTING.md#releases) has the steps. In short:
 feature PRs target `pre-release`; CI's `approve when CI passes` job gives the
-approval `main` needs once every job is green; a release is a squash-merged
+approval `main` needs once every job of the quick run is green
+([what CI runs](#what-ci-runs)); a release is a squash-merged
 `pre-release` → `main` PR followed by a `vX.Y.Z` tag on `main`, which builds
 the binaries, the Helm chart and the images (`ghcr.io/different-ai/differently-{server,cli}:X.Y.Z`);
 `sync-pre-release` merges `main` back.
+
+What a release waits for, and what it does not:
+
+- The prep PR waits for `release versions`, `vocabulary` and `dco sign-off`:
+  about half a minute. Before December 10 it waited for the whole run, ten
+  minutes, because it edits the Compose file, the chart and `install.sh`.
+- The tag starts `release.yml`. Its `verify` jobs are the quick run again,
+  on seven runners side by side, because a tag can be pushed on any commit.
+  The four archives build beside them, one platform on each runner, and
+  publish nothing; `binaries` signs and releases them once `verify` passed,
+  while the seven images build and push. RELEASE_TIME
+- The `pre-release` into `main` PR waits for the quick run and for CodeQL on
+  every language.
+- None of them waits for [the deep checks](#the-deep-checks). They run on
+  `pre-release` each night and on `main` after the merge; start them on the
+  commit yourself (`make deep`) before a release that must not carry a race,
+  a Postgres or a cluster failure, and read the `deep checks` status of the
+  commit before you tag it.
 
 What the releases so far have shown:
 
@@ -276,7 +396,7 @@ What the releases so far have shown:
   needs a spot in the table. `make release-versions`, and CI's `release
   versions` job on every PR, fail while a spot names another version than
   the chart's `appVersion` or matches no line (a page was reworded), and
-  while the readiness page still says `TODO(release-prep)`. CI's
+  while the readiness page still says `TODO(release-prep)`. The deep checks'
   published-image job skips itself, with a notice, until the tag is pushed.
 - Pages keeps the previous install guide while the release the files name
   is unpublished, and the site run that merging the prep PR starts finishes

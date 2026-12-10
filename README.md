@@ -193,7 +193,7 @@ sandbox is placed once and stays on its pool, and so do its snapshots. See
 | Where | How | Status |
 |---|---|---|
 | Laptop | `differently console` | Verified. It has no isolation and is for trying Differently |
-| Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request, which starts the file alone in an empty directory and runs one sandbox. CI also runs the [end-to-end suite](test/e2e/README.md) on the same services |
+| Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request that changes code, which starts the file alone in an empty directory with the server image built from it and runs one sandbox. Each night CI does the same with the published image and runs the [end-to-end suite](test/e2e/README.md) on the same services |
 | One Linux VM on Azure, AWS, Google Cloud or bare metal | [k3s and Helm](docs/deploy/single-vm.md) | Verified on Azure. The same steps apply elsewhere and have not run there |
 | An existing EKS, GKE, AKS, k3s or RKE2 cluster | [Helm chart](docs/deploy/kubernetes.md) | The Helm install is verified on k3s, and managed clusters are documented. On GKE the chart was installed once, on 2026-12-04, and one sandbox started. The end-to-end suite has not run there. Nothing has run on EKS or AKS |
 | Cloud notes | [AWS](docs/deploy/aws.md), [Google Cloud](docs/deploy/gcp.md), [Azure](docs/deploy/azure.md) and [bare metal](docs/deploy/bare-metal.md) | Documented |

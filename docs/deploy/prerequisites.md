@@ -84,7 +84,7 @@ following its documentation. Differently's chart does not install it.
 | Pinned versions | Pin the server and `execd` image versions. The adapter was checked against server `release-1.2.0` with `execd` `release-1.2.0` (set `opensandbox.lineEndings: kept`; every run since 2026-10-28 and CI use it) and with `execd` `v1.1.0` (the first runs). The published spec runs ahead of the images, so rerun the live test after any upgrade ([day-2.md](day-2.md#upgrade)) |
 
 What has been run with Differently: all three runtimes. The Docker runtime
-runs in CI on every pull request. The Kubernetes runtime ran on k3s on Azure
+runs in CI each night on `pre-release` and when a maintainer starts it. The Kubernetes runtime ran on k3s on Azure
 and Fast Sandbox on Azure under nested KVM, both last on 2026-10-29. Managed
 clusters, node drains, bare-metal KVM hosts and more than one KVM node have
 not been run. The [support matrix](README.md#support-matrix) lists each run

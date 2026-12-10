@@ -202,7 +202,7 @@ API key did not appear in the server log. See the
 [spike](../research/opensandbox-spike.md). The
 [end-to-end suite](../../test/e2e/README.md) runs the real control plane and
 Postgres against a real OpenSandbox server with the Docker runtime. CI runs
-it on every pull request (x86_64). On 2026-11-18 that was 16 tests passed
+it each night on `pre-release` and when a maintainer starts it (x86_64). On 2026-11-18 that was 16 tests passed
 and 2 skipped, because they need a desktop image or a microVM pool; the
 [suite's results table](../../test/e2e/README.md#verified-on) has the
 current count. By hand it passed 14/14 on arm64 Colima on 2026-10-29, every
