@@ -771,12 +771,31 @@ order, it:
    cloud describes, its server being the cluster's endpoint: EKS and AKS
    contexts carry only the cluster's and the target's names, which another
    setup in another account can share, so a context that points elsewhere
-   is refused and nothing on that cluster is read or deleted;
+   is refused and nothing on that cluster is read or deleted. As each
+   command finishes the run says what went: `namespace
+   differently-ingress deleted; its load balancer is gone (service
+   differently-ingress/traefik)`, `persistentvolume pvc-1 is gone, and the
+   cloud deleted its disk`. A namespace is gone only once everything in it
+   is, and a Service's finalizer holds it until the cloud has deleted its
+   load balancer;
 4. destroys the cluster, the network and everything else in the target's state,
    with the installed OpenTofu or Terraform;
-5. deletes the state bucket with every version of every state in it, or on Azure
+5. takes the target's kubectl context out of the kubeconfig, since it
+   points at nothing once the cluster is gone (`kubectl config
+   delete-context`), with its cluster and user entries when no other
+   context uses them, and unsets the current context when it was this
+   one. Only a context checked to point at the target's cluster is taken
+   out; no other is changed;
+6. deletes the state bucket with every version of every state in it, or on Azure
    the state's storage account. `--keep-state-bucket` keeps it, with its
    emptied states, and the plan says so on a `kept:` line.
+
+A reviewed run prints its steps, `the plan is the one reviewed` once it
+has read everything again, and what each step took away. What OpenTofu or
+Terraform says as it plans and applies, its inits and warnings included,
+is not repeated: it is printed for the step that fails, with the error,
+and as it runs with `--verbose`. The plan without `--review` shows it as
+it is read.
 
 When a step fails it stops before the cluster is destroyed, and the next
 `differently cloud destroy` plans only what is left, with its own review
@@ -787,11 +806,13 @@ error says what to run before anything else, filled in: `tofu -chdir=DIR
 force-unlock ID` when the run left the state locked, then `tofu -chdir=DIR
 state push errored.tfstate`.
 
-It refuses, and destroys nothing, while a stack is deployed on the target:
-a stack of the setup file whose platform has it, a stack's needs state that
-still holds resources, or a stack's state that still runs a service, a job,
-an app or a load balancer. It names the stack and says to run `differently
-remove` first. It also refuses a state in the bucket that it does not know,
+It refuses, and destroys nothing, only while something of a stack is
+deployed on the target: a stack of the setup file whose Helm release or
+container service deployment is there, a stack's needs or updater identity
+state that still holds resources, or a stack's state that still runs a
+service, a job, an app or a load balancer. It names the stack and says to
+run `differently remove` first. A stack that is still in the setup file
+with nothing of it deployed does not stop it. It also refuses a state in the bucket that it does not know,
 and a cluster it cannot read through the target's kubectl context, or
 whose context points at another cluster, since what that cluster made
 would outlive it: connect kubectl with `differently cloud connect`, or,
@@ -799,10 +820,14 @@ for a cluster that cannot be reached at all, pass
 `--skip-cluster-cleanup`, and the plan says what may be left.
 The plan lists as data lost what `remove` kept on ECS. It keeps the
 existing network a target names, the Azure resource group, a cluster the
-state does not hold (made by `--add-only`, say) and the kubectl context.
+state does not hold (made by `--add-only`, say), and the kubectl context
+when kubectl could not read the kubeconfig (a `note:` line says why).
 On Cloud Run and Container Apps what `remove` kept left the state, so it
-stays in the account. Tested against a fake tool and fake cloud CLIs;
-nothing has been destroyed on a cloud.
+stays in the account. Tested against a fake tool and fake cloud CLIs. On
+2026-12-10 an earlier build destroyed a real GKE target (cluster, node
+pool, network, service account, the ingress controller's load balancer
+and the state bucket) in 11 minutes and left nothing in the project; the
+context step and the quiet run came after it, and have not run on a cloud.
 
 ## Install a target from a browser
 

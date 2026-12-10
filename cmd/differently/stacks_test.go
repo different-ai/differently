@@ -71,12 +71,15 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// namespaces are those a release was installed in: helm uninstall
+	// leaves the namespace, as Helm does.
+	namespaces map[string]bool
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
 	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
-		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{},
+		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{}, namespaces: map[string]bool{},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -96,6 +99,11 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
+	case name == "kubectl" && strings.Contains(command, " get namespace ") && strings.HasSuffix(command, " --ignore-not-found -o name"):
+		if ns := args[len(args)-4]; f.namespaces[ns] {
+			return "namespace/" + ns, nil
+		}
+		return "", nil
 	case name == "kubectl" && strings.Contains(command, " get ") && strings.HasSuffix(command, " --ignore-not-found -o name") && strings.Contains(command, "/"):
 		// Objects named as kind/name: those that exist, as -o name prints them.
 		var out []string
@@ -372,6 +380,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		}
 		_ = yaml.Unmarshal(b, &meta)
 		f.release = values
+		f.namespaces[flag(args, "--namespace")] = true
 		if f.helmFail != "" {
 			// Helm records the attempt and leaves the old pods alone.
 			f.failed = meta.Version

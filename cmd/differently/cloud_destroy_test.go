@@ -99,9 +99,12 @@ func TestCloudDestroyTearsDownATargetInOneReviewedStep(t *testing.T) {
 	if out, err = destroy("--review", "0123456789abcdef"); err == nil || tf.applied() != 1 || !tf.buckets[bucket] {
 		t.Fatalf("a wrong review destroys nothing: %v\n%s", err, out)
 	}
-	out, err = destroy("--review", value[1])
+	out, err = destroy("--review", value[1], "--verbose")
 	if err != nil {
 		t.Fatal(err, out)
+	}
+	if !strings.Contains(out, "tofu said: apply") {
+		t.Errorf("--verbose shows what the tool says:\n%s", out)
 	}
 	if tf.buckets[bucket] || len(tf.states) != 0 || len(tf.others[bucket+"/shared/health-job.tfstate"]) != 0 || len(tf.others[bucket+"/stacks/wiki/ecs.tfstate"]) != 0 {
 		t.Fatalf("the shared parts, the cluster and the bucket are gone: %v %v %v\n%s", tf.buckets, tf.states, tf.others, out)
@@ -157,6 +160,11 @@ func TestCloudDestroyTurnsOffGKEDeletionProtectionFirst(t *testing.T) {
 	clouds.services[kube] = []fakeService{{"differently-ingress", "traefik"}, {"notes", "notes-public"}}
 	clouds.volumes[kube] = []fakeVolume{{Name: "pvc-1", Policy: "Delete", ClaimNamespace: "notes", Claim: "data-notes-0"}, {Name: "pvc-2", Policy: "Retain", ClaimNamespace: "default", Claim: "scratch"},
 		{Name: "pv-static", Policy: "Retain"}}
+	// The context is the current one, and its user entry is shared with
+	// another context, which keeps it.
+	clouds.current = kube
+	clouds.contexts["staging"] = "staging.gke.test"
+	clouds.users = map[string]string{kube: "operator", "staging": "operator"}
 	out, stderr, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path, "--keep-state-bucket")
 	if err != nil {
 		t.Fatal(err, stderr)
@@ -189,6 +197,8 @@ func TestCloudDestroyTurnsOffGKEDeletionProtectionFirst(t *testing.T) {
 		"delete GKE cluster differently",
 		"the state bucket " + bucket + ", with every version of the 1 states in it",
 		"gcloud storage rm --recursive --all-versions gs://" + bucket,
+		"- kubectl context " + kube + " on this machine, with its cluster entry " + kube + ": taken out of the kubeconfig once the cluster is destroyed, since it points at nothing then; it is the current context, which is unset. No other context is changed\n" +
+			"      kubectl config delete-context " + kube + "\n      kubectl config delete-cluster " + kube + "\n      kubectl config unset current-context\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the plan lacks %q:\n%s", want, out)
@@ -198,8 +208,33 @@ func TestCloudDestroyTurnsOffGKEDeletionProtectionFirst(t *testing.T) {
 	if value == nil || tf.applied() != 1 {
 		t.Fatalf("no review value, or a plan changed something: %v\n%s", tf.ran, out)
 	}
+	if strings.Contains(out, "kept: the kubectl context") || strings.Contains(out, "delete-user") {
+		t.Errorf("the context is taken out, and a user entry another context uses is kept:\n%s", out)
+	}
 	if out, stderr, err = runCLI(t, "", "cloud", "destroy", "gcp", "-f", path, "--review", value[1]); err != nil {
 		t.Fatal(err, out, stderr)
+	}
+	// A reviewed run says its steps and what each took away; what the
+	// tool said is not repeated.
+	for _, want := range []string{
+		"gcp: the plan is the one reviewed (" + value[1] + ")\n",
+		"gcp: turning off Terraform's deletion protection on the cluster\n",
+		"gcp: persistentvolume pvc-2 set to reclaim policy Delete\n",
+		"gcp: namespace differently-ingress deleted; its load balancer is gone (service differently-ingress/traefik)\n",
+		"gcp: namespace notes deleted, with its claims (notes/data-notes-0); its load balancer is gone (service notes/notes-public)\n",
+		"gcp: claim default/scratch deleted, which releases its volume\n",
+		"gcp: persistentvolume pvc-1 is gone, and the cloud deleted its disk\n",
+		"gcp: kubectl context " + kube + " taken out of the kubeconfig\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("the reviewed run does not say %q:\n%s", want, stderr)
+		}
+	}
+	if strings.Contains(stderr, "tofu said:") {
+		t.Errorf("a reviewed run that succeeds prints what the tool said:\n%s", stderr)
+	}
+	if _, ok := clouds.contexts[kube]; ok || clouds.current != "" || clouds.contexts["staging"] == "" {
+		t.Errorf("the context of the destroyed cluster is in the kubeconfig (current %q), or another went: %v", clouds.current, clouds.contexts)
 	}
 	// One apply turned the protection off, the next destroyed the cluster.
 	if tf.applied() != 3 || tf.buckets[bucket] || len(tf.states) != 0 || clouds.clusters["gcp/demo-project/differently"] != nil {
@@ -399,5 +434,27 @@ func TestCloudDestroyGoesOnAfterAFailedStep(t *testing.T) {
 	mustCLI(t, "cloud", "destroy", "gcp", "-f", path, "--review", again[1])
 	if clouds.clusters["gcp/demo-project/differently"] != nil || len(clouds.orphaned) != 0 || len(tf.states) != 0 {
 		t.Fatalf("the cluster is gone, and nothing outlives it: %v %v", clouds.orphaned, tf.states)
+	}
+}
+
+// A reviewed run keeps what the tool says to itself, but for the step
+// that fails: that step's output is printed with the error, and nothing of
+// the steps before it.
+func TestCloudDestroyShowsWhatTheToolSaidInTheStepThatFailed(t *testing.T) {
+	_, tf, path := gkeTarget(t)
+	const bucket = "differently-sandbox-eu-gcp-demo-project-state"
+	tf.others[bucket+"/shared/health-job.tfstate"] = []string{"google_cloud_scheduler_job.health"}
+	value := reviewValue.FindStringSubmatch(mustCLI(t, "cloud", "destroy", "gcp", "-f", path))
+	if value == nil {
+		t.Fatal("no review value")
+	}
+	tf.applyFails = "Error: deleting the job: googleapi: Error 500"
+	_, stderr, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path, "--review", value[1])
+	if err == nil || !strings.Contains(err.Error(), "Error 500") {
+		t.Fatalf("a failed destroy: %v", err)
+	}
+	dump := stderr[strings.Index(stderr, "What the tool said in the step that failed:\n")+1:]
+	if !strings.Contains(stderr, "What the tool said in the step that failed:\n") || !strings.Contains(dump, "tofu said: apply") || strings.Contains(dump, "tofu said: plan") {
+		t.Errorf("the failed step's output, and only its:\n%s", stderr)
 	}
 }

@@ -106,6 +106,11 @@ func overrides(s chart.StackNeed) map[string]any {
 	return out
 }
 
+// needsTarget is a target as the needs engine reads it.
+func needsTarget(t infraTarget) needs.Target {
+	return needs.Target{Name: t.Name, Cloud: t.Cloud, Account: t.Account, Location: t.Location, CLIProfile: t.Profile, ResourceGroup: t.ResourceGroup, Tenant: t.Tenant}
+}
+
 // readNeeds resolves the stack's managed needs and asks the installed tool
 // what applying them would change. It changes nothing: with no state bucket
 // yet, the plan is a preview. on is the platform the stack runs on. A stack
@@ -155,7 +160,7 @@ func readNeeds(ctx context.Context, m *manifest.Manifest, file, name, version st
 		engine: &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress, Edit: editsHook},
 		req: needs.Request{
 			Installation: m.Installation, Stack: name, StackVersion: version, Profile: dep.Profile,
-			Target: needs.Target{Name: target.Name, Cloud: target.Cloud, Account: target.Account, Location: target.Location, CLIProfile: target.Profile, ResourceGroup: target.ResourceGroup, Tenant: target.Tenant},
+			Target: needsTarget(*target),
 			Needs:  map[string]needs.Need{},
 			// A Container Apps runner's job holds the vaults' role by its
 			// approval and may assign none.

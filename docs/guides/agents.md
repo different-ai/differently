@@ -915,7 +915,11 @@ for it.
    differently remove notes
    ```
 
-   Report the snapshots it takes, each `~` line (what it changes first,
+   The `read:` lines say what was checked: the deployment, the namespace
+   on a cluster, and the needs and updater identity states with how many
+   resources each holds. A stack with nothing left says so, with no
+   review value, and needs no registry sign-in. Report the snapshots it
+   takes, each `~` line (what it changes first,
    such as a Cloud SQL instance set to keep its backups), each `data lost:`
    line, each `kept:` line (volumes billed until deleted, the namespace, a
    Cloud SQL final backup kept 30 days, an RDS final snapshot kept until
@@ -968,12 +972,16 @@ for it.
    ```
 
    It waits until the cluster and the network are gone, which can take
-   many minutes: run it in the background. Check: `differently cloud
-   destroy aws` again says `Nothing to destroy`. A `kept:` line names what
-   stays, such as the kubectl context and, on Azure, the resource group.
+   many minutes: run it in the background. It prints its steps and what
+   each took away, not the tool's plans; a step that fails prints what
+   the tool said with the error, and `--verbose` prints it all. It takes
+   the target's kubectl context out of the kubeconfig once the cluster is
+   gone; the plan lists that step. Check: `differently cloud destroy aws`
+   again says `Nothing to destroy`. A `kept:` line names what stays, such
+   as the Azure resource group.
 
 `-o json` prints each plan with `deletes`, `dataLost`, `kept`, `refused`
-and `review`, and `changes` for `remove`, `notes` for `cloud destroy`. Neither command changes the setup file. Both are tested
+and `review`, and `read` and `changes` for `remove`, `notes` for `cloud destroy`. Neither command changes the setup file. Both are tested
 against fakes only. Details: [remove a stack](../stacks/deploy.md#remove-a-stack)
 and [destroy a target](infrastructure-file.md#destroy-a-target).
 

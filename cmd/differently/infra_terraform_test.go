@@ -38,6 +38,9 @@ type fakeTerraform struct {
 	// forbidden makes head-bucket answer 403; locked makes plan fail on the
 	// state lock.
 	forbidden, locked bool
+	// applyFails makes the next apply of an emptied configuration fail
+	// with this error output.
+	applyFails string
 	// outputs is JSON appended to an applied state's outputs, starting
 	// with a comma.
 	outputs string
@@ -365,6 +368,11 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		f.t.Fatalf("the access token is never an argument: %s", command)
 	}
 	f.ran = append(f.ran, command)
+	// What the tool prints as it works, which a reviewed destroy keeps
+	// for a step that fails.
+	if c.Progress != nil {
+		fmt.Fprintf(c.Progress, "%s said: %s\n", c.Name, c.Args[0])
+	}
 	want := f.desired(c.Dir)
 	have, applied := f.states[want.Key]
 	switch c.Args[0] {
@@ -515,6 +523,10 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			f.t.Fatal("a preview against no state must never be applied")
 		}
 		if want.Empty {
+			if text := f.applyFails; text != "" {
+				f.applyFails = ""
+				return fail(text)
+			}
 			f.others[want.Key] = nil
 			return nil, nil, nil
 		}

@@ -1500,6 +1500,20 @@ changed since the review gets another value, and the old one approves
 nothing. `-o json` prints the same plan and, after a run, what was taken
 and removed.
 
+The plan starts with what was read, on `read:` lines (`read` in JSON):
+the deployment, on a cluster the stack's namespace, and the stack's needs
+and updater identity states in the target's bucket with how many
+resources each holds, so a plan that finds nothing still shows that the
+managed database and cache were checked. These are read before the
+chart. On a cluster, a stack with no release, no namespace and nothing in
+its states has nothing left: the plan says so and the chart is not
+pulled, so a registry sign-in that is no longer set stops nothing. When
+something is left, the chart is read at the version that is installed,
+which says what the stack made, whatever version or range the file asks
+for now; the file's version, or the newest its range allows, only when
+nothing is installed. Off a cluster the chart is always read, since only
+it names the Secrets the platform keeps.
+
 On a target's cluster it first checks that the kubectl context points at
 the cluster the cloud describes for the target, its server being the
 cluster's endpoint: EKS and AKS contexts carry only the cluster's and the
@@ -1583,8 +1597,8 @@ with them cannot be read, even from a snapshot. It keeps:
   The plan names it on a `kept:` line, with the command that deletes it;
 
 - on a cluster, the volumes of the release's claims, set to `Retain`, and
-  the namespace. `differently cloud destroy` deletes them, and their
-  disks, before the cluster;
+  the namespace, when it is there. `differently cloud destroy` deletes
+  them, and their disks, before the cluster;
 - on a container service, the stack's volume or share, their backups and
   its logs. On ECS `differently cloud destroy` destroys them with the
   target; on Cloud Run and Container Apps they leave the state, so delete

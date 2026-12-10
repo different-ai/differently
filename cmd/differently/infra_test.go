@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +25,11 @@ type fakeClouds struct {
 	// groupTags are an existing group's tags, for az group show.
 	groupTags map[string]map[string]string
 	contexts  map[string]string // context -> server host
-	runtimes  map[string]bool   // context -> OpenSandbox installed
+	// current is the kubeconfig's current context; users are the user
+	// entries of contexts whose user is not named as the context is.
+	current  string
+	users    map[string]string
+	runtimes map[string]bool // context -> OpenSandbox installed
 	// ingress is each context's ingress; values are the Traefik values
 	// files helm was given, by context.
 	ingress map[string]ingressState
@@ -253,6 +259,19 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return strings.Join(names, "\n"), nil
 	case strings.HasPrefix(command, "kubectl config view --context "):
 		return "https://" + f.contexts[args[3]], nil
+	case command == "kubectl config view -o json":
+		// Each context's cluster entry is named as it is; its user entry
+		// too, unless users names another.
+		type entry struct {
+			Name    string            `json:"name"`
+			Context map[string]string `json:"context"`
+		}
+		var contexts []entry
+		for _, c := range slices.Sorted(maps.Keys(f.contexts)) {
+			contexts = append(contexts, entry{c, map[string]string{"cluster": c, "user": cmp.Or(f.users[c], c)}})
+		}
+		raw, _ := json.Marshal(map[string]any{"current-context": f.current, "contexts": contexts})
+		return string(raw), nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service opensandbox-server"):
 		if f.runtimes[args[1]] {
 			return "service/opensandbox-server", nil
@@ -310,6 +329,14 @@ func (f *fakeClouds) change(name string, args []string) error {
 		return f.changeKubernetes(args[1], args)
 	}
 	switch {
+	case strings.HasPrefix(command, "kubectl config delete-context "):
+		if _, ok := f.contexts[args[2]]; !ok {
+			return errors.New("error: cannot delete context " + args[2] + ", not in /home/operator/.kube/config")
+		}
+		delete(f.contexts, args[2])
+	case strings.HasPrefix(command, "kubectl config delete-cluster "), strings.HasPrefix(command, "kubectl config delete-user "):
+	case command == "kubectl config unset current-context":
+		f.current = ""
 	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
 		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
 	case strings.HasPrefix(command, "aws eks update-nodegroup-config "):

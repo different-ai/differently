@@ -312,7 +312,11 @@ differs from the state on Google Cloud (the person decides the fix). `remove` ke
 bucket. An error that gives a `state rm`, `force-unlock` or `state push`
 command gives it filled in: run it only on a yes. Neither command edits the
 setup file: take `stacks.NAME` out, or the next `apply` deploys it again.
-Run `cloud destroy` in the background; it takes many minutes.
+`remove`'s `read:` lines say what it checked (the deployment, the
+namespace, the needs and updater states). Run `cloud destroy` in the
+background; it takes many minutes, prints its steps, shows the tool's
+output only for a step that fails (`--verbose` for all of it), and takes
+the destroyed cluster's kubectl context out of the kubeconfig.
 
 ## Read more
 

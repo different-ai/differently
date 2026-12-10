@@ -191,6 +191,23 @@ func (c *fakeCloud) LookPath(name string) (string, error) {
 	return "/tool/" + name, nil
 }
 
+// state is the state object a read of the bucket gets: the needs' with
+// their outputs and, while applied, the database; the updater identity's
+// with its role while it is there. Nothing else of a state is read.
+func (c *fakeCloud) state(line string) string {
+	if strings.Contains(line, "updater") {
+		if c.identity {
+			return `{"version":4,"resources":[{"mode":"managed","type":"aws_iam_role","name":"updater","instances":[{}]}]}`
+		}
+		return `{"version":4,"resources":[]}`
+	}
+	resources := "[]"
+	if c.applied {
+		resources = `[{"module":"module.database","mode":"managed","type":"aws_db_instance","name":"this","instances":[{}]}]`
+	}
+	return `{"version":4,"outputs":` + c.outputs() + `,"resources":` + resources + `}`
+}
+
 func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -266,9 +283,9 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		c.snapshots = append(c.snapshots, argAfter(cmd.Args, "--backup-name"))
 		return nil, nil, nil
 	case has("aws s3 cp "), has("gcloud storage cat "):
-		return []byte(`{"version":4,"outputs":` + c.outputs() + `}`), nil, nil
+		return []byte(c.state(line)), nil, nil
 	case has("storage blob download"):
-		return nil, nil, os.WriteFile(argAfter(cmd.Args, "--file"), []byte(`{"version":4,"outputs":`+c.outputs()+`}`), 0o600)
+		return nil, nil, os.WriteFile(argAfter(cmd.Args, "--file"), []byte(c.state(line)), 0o600)
 	case has("tofu version"):
 		return []byte(`{"terraform_version":"1.11.2"}`), nil, nil
 	case has("s3api head-bucket"):

@@ -143,11 +143,93 @@ func TestRemoveDeletesAStackAfterASnapshotInOneReviewedStep(t *testing.T) {
 		t.Errorf("the snapshot (command %d) did not come before the destroy (command %d)", snapshot, destroy)
 	}
 
-	// Nothing is left: the next plan says so and deletes nothing.
+	// Nothing is left: the next plan says so, with what it read, and
+	// deletes nothing. Helm leaves the namespace, which is kept.
 	out = mustCLI(t, "remove", "notes", "-f", file)
-	if !strings.Contains(out, "Nothing of the stack is left to delete.") || !strings.Contains(out, "kept: nothing of the stack is deployed on the target's Kubernetes cluster") || reviewValue.MatchString(out) {
+	for _, want := range []string{
+		"Nothing of the stack is left to delete.",
+		"read: Helm release notes in namespace notes on target prod (kubectl context differently-prod): none",
+		"read: namespace notes: there",
+		"read: needs state s3://differently-acme-prod-123456789012-state/stacks/notes/needs.tfstate: 0 resources",
+		"read: updater identity state s3://differently-acme-prod-123456789012-state/stacks/notes/updater.tfstate: not there",
+		"kept: namespace notes on target prod",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("remove after remove lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "kept: nothing of the stack") || reviewValue.MatchString(out) {
 		t.Errorf("remove after remove:\n%s", out)
 	}
+}
+
+// A stack with nothing deployed, as in a run whose namespaces were
+// deleted by hand: remove reads the cluster and the stack's states, says
+// so, and never pulls the chart, so a registry sign-in that is not set
+// stops nothing. No namespace that is not there is listed as kept.
+func TestRemovePreviewsAStackWithNothingLeftWithoutItsChart(t *testing.T) {
+	needHelm(t)
+	f := newFakeCluster(t, "differently-prod")
+	cloud := newFakeCloud(t, f)
+	cloud.bucket = true // the states are there, emptied
+	f.private = true
+	t.Setenv("NOTES_REGISTRY_USERNAME", "")
+	file := setup(t, ociNotesFile("version: ^1.4.0\n    registry: {username: env:NOTES_REGISTRY_USERNAME, password: env:NOTES_REGISTRY_USERNAME}"))
+	out := mustCLI(t, "remove", "notes", "-f", file)
+	for _, want := range []string{
+		"remove stack/notes: nothing deployed on the target's Kubernetes cluster",
+		"read: Helm release notes in namespace notes on target prod (kubectl context differently-prod): none",
+		"read: namespace notes: not there",
+		"read: needs state s3://differently-acme-prod-123456789012-state/stacks/notes/needs.tfstate: 0 resources",
+		"Nothing of the stack is left to delete.",
+		"take stacks.notes out",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the preview lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "kept: namespace") || strings.Contains(out, "kept: nothing") || reviewValue.MatchString(out) {
+		t.Errorf("the preview of nothing left:\n%s", out)
+	}
+	for _, line := range f.ran {
+		if strings.HasPrefix(line, "helm pull") || strings.HasPrefix(line, "helm registry") || strings.HasPrefix(line, "helm show") {
+			t.Errorf("remove read the chart of a stack with nothing left: %s", line)
+		}
+	}
+}
+
+// Installed at 1.4.2 while the file asks for 1.5.0: remove reads the chart
+// that is installed, which says what the stack made, not the one the file
+// would install next.
+func TestRemoveReadsTheInstalledChart(t *testing.T) {
+	needHelm(t)
+	f := newFakeCluster(t, "differently-prod")
+	newFakeCloud(t, f)
+	file := setup(t, ociNotesFile("version: 1.5.0"))
+	f.release, f.version, f.namespaces["notes"] = map[string]any{}, "1.4.2", true
+	out := mustCLI(t, "remove", "notes", "-f", file)
+	if !strings.Contains(out, "version 1.4.2 deployed") || !strings.Contains(out, "Helm release notes (notes 1.4.2)") {
+		t.Errorf("remove did not read the installed chart:\n%s", out)
+	}
+	pulled := false
+	for _, line := range f.ran {
+		if strings.HasPrefix(line, "helm pull") {
+			pulled = true
+			if !strings.Contains(line, "--version 1.4.2") {
+				t.Errorf("remove pulled another version than the installed one: %s", line)
+			}
+		}
+	}
+	if !pulled {
+		t.Errorf("remove pulled no chart: %v", f.ran)
+	}
+}
+
+// ociNotesFile is a setup file whose stack comes from a registry, with
+// version (and anything after it) as given.
+func ociNotesFile(version string) string {
+	return "version: 2\ninstallation: acme\ntargets:\n  prod: {cloud: aws, account: \"123456789012\", location: eu-west-1}\n" +
+		"stacks:\n  notes:\n    target: prod\n    release: oci://ghcr.io/acme/notes\n    " + version + "\n    profile: small\n    inputs: {address: notes.acme.com}\n"
 }
 
 // Cloud SQL keeps a final backup of an instance it deletes: remove keeps
@@ -361,7 +443,7 @@ func TestRemoveForgetsOnlyWhatIsGoneAndGoesOnAfterAFailure(t *testing.T) {
 	// The cause fixed, the next plan is what is left, and it runs.
 	cloud.deniedOnDestroy = false
 	out := mustCLI(t, "remove", "notes", "-f", file)
-	if strings.Contains(out, "Helm release notes") || !strings.Contains(out, "- the managed needs") {
+	if strings.Contains(out, "- Helm release notes") || !strings.Contains(out, "- the managed needs") {
 		t.Fatalf("the plan after a failure is what is left:\n%s", out)
 	}
 	again := reviewValue.FindStringSubmatch(out)

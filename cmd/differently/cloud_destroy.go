@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -72,8 +73,13 @@ type destroyPlan struct {
 	shared []sharedDestroy
 	// cleanup are the kubectl commands that take away, before the
 	// cluster, what on it makes things on the cloud that no state holds.
-	cleanup [][]string
-	bucket  bool
+	cleanup []cleanupCommand
+	// forget are the kubectl config commands that take the target's
+	// context, its cluster and its user out of the kubeconfig, once the
+	// cluster they point at is destroyed.
+	forget        [][]string
+	forgetContext string
+	bucket        bool
 	// unprotect is the target's main.tf, rendered, when its GKE cluster's
 	// deletion protection must be turned off in the state first, and
 	// unprotectPlan the plan of that, as reviewed.
@@ -159,6 +165,52 @@ func changeList(changes []tfrun.ResourceChange) string {
 // systemNamespaces are the cluster's own namespaces, never deleted whole.
 var systemNamespaces = []string{"default", "kube-system", "kube-public", "kube-node-lease"}
 
+// stepLog keeps what OpenTofu or Terraform says during one step of a
+// reviewed destroy. The plan was reviewed, so the tool's plans, inits and
+// warnings are shown only for the step that fails.
+type stepLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *stepLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(b)
+}
+
+// reset starts a step. A nil log keeps nothing.
+func (l *stepLog) reset() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf.Reset()
+}
+
+// dump writes what the tool said in the step that failed.
+func (l *stepLog) dump(w io.Writer) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.buf.Len() == 0 {
+		return
+	}
+	fmt.Fprintln(w, "What the tool said in the step that failed:")
+	_, _ = w.Write(l.buf.Bytes())
+}
+
+// cleanupCommand is one command of the cluster's cleanup, and what is gone
+// once it succeeds: said as it runs, so the person sees each load balancer
+// and disk go.
+type cleanupCommand struct {
+	args []string
+	done []string
+}
+
 // planClusterCleanup plans taking away, before the cluster, what on it
 // makes things on the cloud that no state holds and that a cluster
 // deleted under them leaves behind, still billed: the load balancers of its
@@ -238,13 +290,23 @@ func planClusterCleanup(ctx context.Context, p *destroyPlan, tp infraTargetPlan,
 	}
 	var balancers, disks, patches, direct, waits [][]string
 	var balancerNames, diskNames []string
+	// done is what is gone once each command succeeds, by the command;
+	// inNamespace what each namespace deleted takes with it.
+	done := map[string][]string{}
+	inNamespace := map[string]struct{ balancers, claims []string }{}
 	for _, s := range services.Items {
 		if s.Spec.Type != "LoadBalancer" {
 			continue
 		}
-		balancerNames = append(balancerNames, "service "+s.Metadata.Namespace+"/"+s.Metadata.Name)
+		id := s.Metadata.Namespace + "/" + s.Metadata.Name
+		balancerNames = append(balancerNames, "service "+id)
 		if d := hold(s.Metadata.Namespace, k("--namespace", s.Metadata.Namespace, "delete", "service", s.Metadata.Name, "--ignore-not-found", "--wait", "--timeout", "10m")); d != nil {
 			balancers = append(balancers, d)
+			done[strings.Join(d, " ")] = []string{"service " + id + " deleted; its load balancer went with it"}
+		} else {
+			n := inNamespace[s.Metadata.Namespace]
+			n.balancers = append(n.balancers, id)
+			inNamespace[s.Metadata.Namespace] = n
 		}
 	}
 	for _, v := range volumes.Items {
@@ -264,13 +326,22 @@ func planClusterCleanup(ctx context.Context, p *destroyPlan, tp infraTargetPlan,
 		}
 		diskNames = append(diskNames, line)
 		if v.Spec.Policy != "Delete" {
-			patches = append(patches, k("patch", "persistentvolume", v.Metadata.Name, "--type", "merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`))
+			patch := k("patch", "persistentvolume", v.Metadata.Name, "--type", "merge", "-p", `{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`)
+			patches = append(patches, patch)
+			done[strings.Join(patch, " ")] = []string{"persistentvolume " + v.Metadata.Name + " set to reclaim policy Delete"}
 		}
 		c := v.Spec.ClaimRef
 		if d := hold(c.Namespace, k("--namespace", c.Namespace, "delete", "persistentvolumeclaim", c.Name, "--ignore-not-found", "--wait", "--timeout", "10m")); d != nil {
 			disks = append(disks, d)
+			done[strings.Join(d, " ")] = []string{"claim " + c.Namespace + "/" + c.Name + " deleted, which releases its volume"}
+		} else {
+			n := inNamespace[c.Namespace]
+			n.claims = append(n.claims, c.Namespace+"/"+c.Name)
+			inNamespace[c.Namespace] = n
 		}
-		waits = append(waits, k("wait", "--for=delete", "persistentvolume/"+v.Metadata.Name, "--timeout", "10m"))
+		wait := k("wait", "--for=delete", "persistentvolume/"+v.Metadata.Name, "--timeout", "10m")
+		waits = append(waits, wait)
+		done[strings.Join(wait, " ")] = []string{"persistentvolume " + v.Metadata.Name + " is gone, and the cloud deleted its disk"}
 	}
 	if len(diskNames) > 0 {
 		p.Deletes = append(p.Deletes, removeStep{What: fmt.Sprintf("the disks of the cluster's %d volumes, which a cluster deleted under them leaves behind: each set to reclaim policy Delete, so the cloud deletes its disk once it is released", len(diskNames)),
@@ -279,7 +350,25 @@ func planClusterCleanup(ctx context.Context, p *destroyPlan, tp infraTargetPlan,
 	}
 	if len(namespaces) > 0 {
 		sort.Strings(namespaces)
-		direct = append(direct, k(append(append([]string{"delete", "namespace"}, namespaces...), "--ignore-not-found", "--wait", "--timeout", "15m")...))
+		command := k(append(append([]string{"delete", "namespace"}, namespaces...), "--ignore-not-found", "--wait", "--timeout", "15m")...)
+		direct = append(direct, command)
+		// A namespace is gone once everything in it is: a Service's
+		// finalizer holds it until the cloud has deleted its load balancer.
+		for _, ns := range namespaces {
+			line := "namespace " + ns + " deleted"
+			n := inNamespace[ns]
+			if len(n.claims) > 0 {
+				line += ", with its claims (" + strings.Join(n.claims, ", ") + ")"
+			}
+			switch len(n.balancers) {
+			case 0:
+			case 1:
+				line += "; its load balancer is gone (service " + n.balancers[0] + ")"
+			default:
+				line += "; its load balancers are gone (services " + strings.Join(n.balancers, ", ") + ")"
+			}
+			done[strings.Join(command, " ")] = append(done[strings.Join(command, " ")], line)
+		}
 	}
 	direct = append(append(direct, balancers...), disks...)
 	if len(direct) > 0 || len(waits) > 0 {
@@ -299,7 +388,9 @@ func planClusterCleanup(ctx context.Context, p *destroyPlan, tp infraTargetPlan,
 		}
 		p.Deletes = append(p.Deletes, removeStep{What: what, Commands: append(slices.Clone(direct), waits...), Resources: balancerNames})
 	}
-	p.cleanup = slices.Concat(patches, direct, waits)
+	for _, command := range slices.Concat(patches, direct, waits) {
+		p.cleanup = append(p.cleanup, cleanupCommand{args: command, done: done[strings.Join(command, " ")]})
+	}
 }
 
 // sharedDestroy is the plan of one state no stack renders any more: what
@@ -338,6 +429,7 @@ func runningResources(addresses []string) []string {
 
 func cloudDestroyCmd() *cobra.Command {
 	var file, dir, review string
+	var verbose bool
 	var opts destroyOptions
 	cmd := &cobra.Command{Use: "destroy TARGET", Short: "Destroy the cluster, network and state differently cloud apply made for a target, in one reviewed step",
 		Long: `Undoes what differently cloud apply made for one target of the setup file.
@@ -364,12 +456,22 @@ The kubectl context must point at the cluster the cloud describes for the
 target: otherwise nothing on the cluster is deleted and the destroy is
 refused, and differently cloud connect connects it.
 
-It refuses while a stack is deployed on the target: a stack of the setup
-file whose platform has it, a stack's needs state that still holds
-resources, or a stack's state that still runs a service, a job, an app or
-a load balancer. differently remove STACK takes each away first. A
-cluster or network the target's state does not hold, such as an existing
-network the target joins, is left as it is.`,
+It refuses only while something of a stack is deployed on the target: a
+stack of the setup file whose Helm release or container service
+deployment is there, a stack's needs or updater identity state that still
+holds resources, or a stack's state that still runs a service, a job, an
+app or a load balancer. A stack that is in the setup file with nothing of
+it deployed does not stop it. differently remove STACK takes each away
+first. A cluster or network the target's state does not hold, such as an
+existing network the target joins, is left as it is.
+
+Once the cluster is destroyed, the target's kubectl context points at
+nothing: it is taken out of the kubeconfig, with its cluster and user
+entries when no other context uses them.
+
+A reviewed run prints its steps and what each took away. What OpenTofu
+or Terraform says is shown for a step that fails, or as it runs with
+--verbose.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
@@ -399,8 +501,16 @@ network the target joins, is left as it is.`,
 				return err
 			}
 			defer unlock()
-			p, err := planDestroy(ctx, f, m, file, source, dir, args[0], opts, cmd.ErrOrStderr())
+			// The plan was reviewed: a reviewed run keeps what the tool says
+			// for the step that fails, unless --verbose shows it all.
+			progress, log := cmd.ErrOrStderr(), (*stepLog)(nil)
+			if review != "" && !verbose {
+				log = &stepLog{}
+				progress = log
+			}
+			p, err := planDestroy(ctx, f, m, file, source, dir, args[0], opts, progress)
 			if err != nil {
+				log.dump(cmd.ErrOrStderr())
 				return err
 			}
 			out := cmd.OutOrStdout()
@@ -423,9 +533,16 @@ network the target joins, is left as it is.`,
 			if p.Review != review {
 				return fmt.Errorf("the review of target %s's destroy differs or is out of date: what is there changed since it was printed. Run differently cloud destroy %s, review it again and use its value; nothing was changed", p.Target, p.Target)
 			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s: the plan is the one reviewed (%s)\n", p.Target, review)
 			run, cancel := context.WithTimeout(ctx, 90*time.Minute)
 			defer cancel()
-			err = runDestroy(run, p, func(format string, a ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", a...) })
+			err = runDestroy(run, p, func(format string, a ...any) {
+				log.reset()
+				fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", a...)
+			})
+			if err != nil {
+				log.dump(cmd.ErrOrStderr())
+			}
 			if flagOutput == "json" {
 				done := struct {
 					*destroyPlan
@@ -453,6 +570,7 @@ network the target joins, is left as it is.`,
 	cmd.Flags().StringVar(&dir, "dir", "", "render into this directory (default: ~/.differently/cache/<folder>/rendered)")
 	cmd.Flags().StringVar(&review, "review", "", "review value printed by differently cloud destroy TARGET")
 	cmd.Flags().BoolVar(&opts.keepBucket, "keep-state-bucket", false, "keep the state bucket, with its emptied states, instead of deleting it")
+	cmd.Flags().BoolVar(&verbose, "verbose", false, "show what OpenTofu or Terraform says as a reviewed destroy runs, not only for a step that fails")
 	cmd.Flags().BoolVar(&opts.skipCleanup, "skip-cluster-cleanup", false, "destroy a cluster that cannot be reached without first deleting its load balancers and the disks of its volumes, which then outlive it")
 	return cmd
 }
@@ -637,6 +755,20 @@ func planDestroy(ctx context.Context, f infraFile, m *manifest.Manifest, file, s
 	if t.Network != nil {
 		p.Kept = append(p.Kept, "the existing network the target joins ("+infraNetworkWords(t)+"), which Differently did not create")
 	}
+	// The context points at nothing once its cluster is gone. Only one
+	// checked to point at the target's cluster is taken out.
+	if tp.Context != "" && clusterGoes {
+		step, err := planForgetContext(ctx, tp)
+		switch {
+		case err != nil:
+			// What kubectl said is a note, outside the review.
+			p.Notes = append(p.Notes, err.Error())
+			p.Kept = append(p.Kept, "the kubectl context "+tp.Context+" on this machine, which kubectl could not read: kubectl config delete-context "+tp.Context+" forgets it")
+		case step != nil:
+			p.forget, p.forgetContext = step.Commands, tp.Context
+			p.Deletes = append(p.Deletes, *step)
+		}
+	}
 	switch {
 	case len(states) > 0 && opts.keepBucket:
 		p.Kept = append(p.Kept, fmt.Sprintf("the state bucket %s with its %d states, emptied of what they held, as --keep-state-bucket asks; it is billed for what it stores until deleted", p.Bucket, len(states)))
@@ -648,13 +780,77 @@ func planDestroy(ctx context.Context, f infraFile, m *manifest.Manifest, file, s
 	if t.Cloud == "azure" {
 		p.Kept = append(p.Kept, "resource group "+t.ResourceGroup+", which may hold more than this target: az group delete --name "+t.ResourceGroup+" deletes it once it is empty")
 	}
-	if tp.Context != "" && clusterGoes {
-		p.Kept = append(p.Kept, "the kubectl context "+tp.Context+" on this machine: kubectl config delete-context "+tp.Context+" forgets it")
-	}
 	if len(p.Deletes) > 0 {
 		p.Review = destroyReview(p)
 	}
 	return p, nil
+}
+
+// planForgetContext plans taking the target's kubectl context out of the
+// kubeconfig once its cluster is destroyed: the context, and its cluster
+// and user entries when no other context uses them. A context that was
+// not checked to point at the target's cluster is not this target's, and
+// is left; so is one kubectl does not have. kubectl config view prints no
+// credential without --raw, and only names are read.
+func planForgetContext(ctx context.Context, tp infraTargetPlan) (*removeStep, error) {
+	if !tp.connected {
+		return nil, nil
+	}
+	out, err := toolRun(ctx, "kubectl", "config", "view", "-o", "json")
+	if err != nil {
+		return nil, fmt.Errorf("kubectl could not read the kubeconfig, so kubectl context %s is kept: %v", tp.Context, err)
+	}
+	var kubeconfig struct {
+		Current  string              `json:"current-context"`
+		Contexts []kubeconfigContext `json:"contexts"`
+	}
+	if err := json.Unmarshal([]byte(out), &kubeconfig); err != nil {
+		return nil, fmt.Errorf("kubectl config view answered something that is not a kubeconfig, so kubectl context %s is kept: %v", tp.Context, err)
+	}
+	i := slices.IndexFunc(kubeconfig.Contexts, func(c kubeconfigContext) bool { return c.Name == tp.Context })
+	if i < 0 {
+		return nil, nil
+	}
+	mine := kubeconfig.Contexts[i].Context
+	used := func(entry func(cluster, user string) string, name string) int {
+		n := 0
+		for _, c := range kubeconfig.Contexts {
+			if entry(c.Context.Cluster, c.Context.User) == name {
+				n++
+			}
+		}
+		return n
+	}
+	step := removeStep{What: "kubectl context " + tp.Context + " on this machine", Commands: [][]string{{"kubectl", "config", "delete-context", tp.Context}}}
+	var with []string
+	if mine.Cluster != "" && used(func(c, _ string) string { return c }, mine.Cluster) == 1 {
+		with = append(with, "its cluster entry "+mine.Cluster)
+		step.Commands = append(step.Commands, []string{"kubectl", "config", "delete-cluster", mine.Cluster})
+	}
+	if mine.User != "" && used(func(_, u string) string { return u }, mine.User) == 1 {
+		with = append(with, "its user entry "+mine.User)
+		step.Commands = append(step.Commands, []string{"kubectl", "config", "delete-user", mine.User})
+	}
+	if len(with) > 0 {
+		step.What += ", with " + strings.Join(with, " and ")
+	}
+	step.What += ": taken out of the kubeconfig once the cluster is destroyed, since it points at nothing then"
+	if kubeconfig.Current == tp.Context {
+		step.What += "; it is the current context, which is unset"
+		step.Commands = append(step.Commands, []string{"kubectl", "config", "unset", "current-context"})
+	}
+	step.What += ". No other context is changed"
+	return &step, nil
+}
+
+// kubeconfigContext is a context as kubectl config view prints it: its
+// name and the names of its cluster and user entries.
+type kubeconfigContext struct {
+	Name    string `json:"name"`
+	Context struct {
+		Cluster string `json:"cluster"`
+		User    string `json:"user"`
+	} `json:"context"`
 }
 
 func withKey(c tfrun.Config, key string) tfrun.Config {
@@ -743,8 +939,11 @@ func runDestroy(ctx context.Context, p *destroyPlan, say func(string, ...any)) e
 		if c.cfg.Key == infraClusterStateKey && len(p.cleanup) > 0 {
 			say("%s: deleting the cluster's load balancers and the disks of its volumes", p.Target)
 			for _, command := range p.cleanup {
-				if err := runRemoveCommand(ctx, command); err != nil {
+				if err := runRemoveCommand(ctx, command.args); err != nil {
 					return fmt.Errorf("%w; the cluster was not destroyed. Run differently cloud destroy %s again", err, p.Target)
+				}
+				for _, d := range command.done {
+					say("%s: %s", p.Target, d)
 				}
 			}
 		}
@@ -758,6 +957,14 @@ func runDestroy(ctx context.Context, p *destroyPlan, say func(string, ...any)) e
 		if err := p.engine.Apply(ctx, c.cfg, c.plan); err != nil {
 			return fmt.Errorf("%w. What is left is in the state: run differently cloud destroy %s again", err, p.Target)
 		}
+	}
+	if len(p.forget) > 0 {
+		for _, command := range p.forget {
+			if err := runRemoveCommand(ctx, command); err != nil {
+				return fmt.Errorf("everything in the target's state is destroyed, and %s failed: %w. Run differently cloud destroy %s again", strings.Join(command, " "), err, p.Target)
+			}
+		}
+		say("%s: kubectl context %s taken out of the kubeconfig", p.Target, p.forgetContext)
 	}
 	if p.bucket {
 		say("%s: deleting the state bucket %s", p.Target, p.Bucket)

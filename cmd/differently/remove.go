@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -58,6 +59,10 @@ type removePlan struct {
 	// Installed is the chart version running, "" when nothing of the
 	// stack is deployed.
 	Installed string `json:"installed,omitempty"`
+	// Read is what was read to find what is left, before any chart: the
+	// deployment, the namespace on a cluster, and the stack's needs and
+	// updater identity states with how many resources each holds.
+	Read []string `json:"read,omitempty"`
 	// Snapshots are taken before anything is deleted, and kept.
 	Snapshots []string `json:"snapshots,omitempty"`
 	// Changes are made before anything is deleted, so that what is kept
@@ -250,31 +255,55 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 		}
 		return *at, nil
 	}
-	w, err := readStackChart(ctx, m, file, name, nil, pl, locate)
+	place, err := locate()
 	if err != nil {
 		return nil, err
 	}
-	w.platform, w.choice = pl, choice
-	if w.at, err = locate(); err != nil {
-		return nil, err
-	}
-	w.kube = w.at.Kube
-	if w.onCluster() && w.stack.Context == "" {
+	s := m.Stacks[name]
+	onCluster := pl.Name() == platform.Cluster
+	if onCluster && s.Context == "" {
 		// The context's name says only the cluster and the target, which
 		// another setup in another account can share.
-		if err := checkTargetContext(ctx, m, w.stack.Target, w.kube); err != nil {
+		if err := checkTargetContext(ctx, m, s.Target, place.Kube); err != nil {
 			return nil, err
 		}
 	}
-	p := &removePlan{Stack: name, Target: w.stack.Target, Platform: string(pl.Name()), Where: w.at.Where, Deletes: []removeStep{}, w: w, noFinalBackup: noFinalBackup}
+	p := &removePlan{Stack: name, Target: s.Target, Platform: string(pl.Name()), Where: place.Where, Deletes: []removeStep{}, noFinalBackup: noFinalBackup}
 
-	release, err := pl.Installed(ctx, w.at, w.chartName)
+	// What is left is read before the chart, which can need a registry's
+	// sign-in: a stack with nothing left is not pulled at all.
+	release, err := pl.Installed(ctx, place, "")
 	if err != nil {
 		return nil, err
 	}
 	if release != nil {
-		p.installed, p.Installed = true, release.version
+		p.installed, p.Installed = true, cmp.Or(release.version, release.attempt)
 	}
+	left, err := readWhatIsLeft(ctx, m, file, name, s, pl, place, p.Installed)
+	if err != nil {
+		return nil, err
+	}
+	p.Read = left.lines
+	// On a cluster everything of the stack is in its namespace or in its
+	// states. Off a cluster the platform keeps Secrets that only the chart
+	// names, so the chart is read there, as it was to choose the platform.
+	if onCluster && release == nil && !left.namespace && !left.held {
+		finishRemovePlan(p, m, file, name)
+		return p, nil
+	}
+	// The chart that is installed says what the stack made, whatever
+	// version the file asks for now; the file's version, or the newest its
+	// range allows, only when nothing is installed.
+	var pin *stackPin
+	if release != nil {
+		pin = &stackPin{version: p.Installed}
+	}
+	w, err := readStackChart(ctx, m, file, name, pin, pl, locate)
+	if err != nil {
+		return nil, err
+	}
+	w.platform, w.choice, w.at, w.kube = pl, choice, place, place.Kube
+	p.w = w
 	if w.needs, err = readNeeds(ctx, m, file, name, w.chartVersion, w.dep, w.stack, w.at.Platform, nil); err != nil {
 		return nil, fmt.Errorf("needs: %w", err)
 	}
@@ -293,9 +322,7 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 	}
 
 	if p.installed {
-		p.Deletes = append(p.Deletes, removeStep{What: removeDeploymentWords(w, release.version)})
-	} else {
-		p.Kept = append(p.Kept, fmt.Sprintf("nothing of the stack is deployed on %s (%s) now", pl.Name().Title(), w.at.Where))
+		p.Deletes = append(p.Deletes, removeStep{What: removeDeploymentWords(w, p.Installed)})
 	}
 
 	secrets, what, lost, kept, err := removeSecrets(ctx, w)
@@ -320,7 +347,9 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 			return nil, err
 		}
 		p.Kept = append(p.Kept, volumes...)
-		p.Kept = append(p.Kept, fmt.Sprintf("namespace %s on %s, with anything else in it: kubectl --context %s delete namespace %s deletes it and everything it holds", w.dep.Namespace, w.at.Where, w.kube, w.dep.Namespace))
+		if left.namespace {
+			p.Kept = append(p.Kept, fmt.Sprintf("namespace %s on %s, with anything else in it: kubectl --context %s delete namespace %s deletes it and everything it holds", w.dep.Namespace, w.at.Where, w.kube, w.dep.Namespace))
+		}
 	} else {
 		p.Kept = append(p.Kept, fmt.Sprintf("what %s keeps of the stack's data: its volume and the volume's backups, and its logs. The next apply of the stack uses them again; delete them in the cloud's own console when they are no longer wanted", pl.Name().Title()))
 	}
@@ -343,6 +372,16 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 		}
 	}
 
+	finishRemovePlan(p, m, file, name)
+	if len(p.Refused) == 0 && len(p.Deletes) > 0 {
+		p.Review = removeReview(p)
+	}
+	return p, nil
+}
+
+// finishRemovePlan adds what every plan says, whatever is left: the DNS
+// entries that still point at the stack, and the setup file's edit.
+func finishRemovePlan(p *removePlan, m *manifest.Manifest, file, name string) {
 	// A DNS entry naming the stack keeps pointing at the address it had.
 	for _, entry := range manifest.Names(m.DNS) {
 		if s := m.DNS[entry]; s.Stack == name {
@@ -350,10 +389,70 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 		}
 	}
 	p.SetupFile = fmt.Sprintf("The stack is still in %s: take stacks.%s out, or the next differently apply deploys it again.", file, name)
-	if len(p.Refused) == 0 && len(p.Deletes) > 0 {
-		p.Review = removeReview(p)
+}
+
+// leftOfStack is what remove reads of a stack before its chart.
+type leftOfStack struct {
+	lines []string
+	// namespace is whether the stack's namespace is on the cluster.
+	namespace bool
+	// held is whether one of the stack's states holds a resource.
+	held bool
+}
+
+// readWhatIsLeft reads, without the chart, what is left of a stack: its
+// deployment, on a cluster its namespace, and its needs and updater
+// identity states in the target's bucket, by how many resources each
+// holds. Each read is a line of the plan, so a person sees that the
+// managed needs were checked as well as the cluster.
+func readWhatIsLeft(ctx context.Context, m *manifest.Manifest, file, name string, s chart.Stack, pl stackPlatform, at stackPlace, installed string) (leftOfStack, error) {
+	var left leftOfStack
+	deployed := "none"
+	if installed != "" {
+		deployed = "version " + installed
 	}
-	return p, nil
+	if pl.Name() == platform.Cluster {
+		left.lines = append(left.lines, fmt.Sprintf("Helm release %s in namespace %s on %s: %s", name, at.Namespace, at.Where, deployed))
+		out, err := toolRun(ctx, "kubectl", "--context", at.Kube, "get", "namespace", at.Namespace, "--ignore-not-found", "-o", "name")
+		if err != nil {
+			return left, fmt.Errorf("kubectl could not read namespace %s: %w", at.Namespace, err)
+		}
+		left.namespace = strings.TrimSpace(out) != ""
+		left.lines = append(left.lines, fmt.Sprintf("namespace %s: %s", at.Namespace, map[bool]string{true: "there", false: "not there"}[left.namespace]))
+	} else {
+		left.lines = append(left.lines, fmt.Sprintf("the deployment on %s (%s): %s", pl.Name().Title(), at.Where, deployed))
+	}
+	if s.Target == "" {
+		// A stack on a kubectl context alone has no state in a bucket.
+		return left, nil
+	}
+	f, err := infraFromManifest(m)
+	if err != nil {
+		return left, err
+	}
+	i := slices.IndexFunc(f.Targets, func(t infraTarget) bool { return t.Name == s.Target })
+	if i < 0 {
+		return left, fmt.Errorf("target %s is not one of the file's targets", s.Target)
+	}
+	cache, err := manifest.CacheDir(file)
+	if err != nil {
+		return left, err
+	}
+	engine := &needs.Engine{CacheDir: cache, Run: toolRunner, Tool: cliTerraformTool(), Progress: stackProgress}
+	req := needs.Request{Installation: m.Installation, Stack: name, Target: needsTarget(f.Targets[i])}
+	for _, state := range []struct{ part, what string }{{"needs", "needs state"}, {"updater", "updater identity state"}} {
+		exists, addresses, err := engine.StateResources(ctx, req, state.part)
+		if err != nil {
+			return left, fmt.Errorf("could not read the %s of stack %s: %w", state.what, name, err)
+		}
+		held := "not there"
+		if exists {
+			held = plural(len(addresses), "resource", "resources")
+		}
+		left.held = left.held || len(addresses) > 0
+		left.lines = append(left.lines, fmt.Sprintf("%s %s: %s", state.what, needs.StateAddress(req, state.part), held))
+	}
+	return left, nil
 }
 
 // planRemovalNeeds plans destroying the stack's needs and the updater's
@@ -864,6 +963,9 @@ func alreadyGoneRE(command []string) *regexp.Regexp {
 		return len(command) > len(words) && slices.Equal(command[1:1+len(words)], words)
 	}
 	switch {
+	case command[0] == "kubectl" && is("config"):
+		// The kubeconfig's entries: one already taken out is gone.
+		return regexp.MustCompile(`cannot delete (context|cluster|user) \S+, not in `)
 	case command[0] == "kubectl":
 		// Deletes carry --ignore-not-found; a volume already deleted is
 		// what a patch or a wait on it was for.
@@ -888,6 +990,9 @@ func printRemovePlan(w io.Writer, p *removePlan) {
 		installed = "version " + p.Installed + " deployed"
 	}
 	fmt.Fprintf(w, "remove stack/%s: %s on %s (%s)\n", p.Stack, installed, platform.Name(p.Platform).Title(), p.Where)
+	for _, r := range p.Read {
+		fmt.Fprintf(w, "  read: %s\n", r)
+	}
 	for _, s := range p.Snapshots {
 		fmt.Fprintf(w, "  snapshot: %s\n", s)
 	}

@@ -152,6 +152,14 @@ func (e *Engine) readObject(ctx context.Context, c Config, object string) ([]byt
 	return stdout, nil
 }
 
+// StateAddresses are the addresses of the managed resources a state holds
+// that have an instance, read from the state's raw bytes: nothing else of
+// it is kept, so no value it holds leaves this function.
+func StateAddresses(raw []byte) ([]string, error) {
+	addresses, _, err := stateResources(raw)
+	return addresses, err
+}
+
 // stateResources are the addresses of the managed resources a state holds
 // that have an instance. Nothing else of the state is kept.
 func stateResources(raw []byte) (addresses, vaults []string, err error) {
