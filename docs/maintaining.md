@@ -89,10 +89,10 @@ The quick run, when a PR changes Go code:
 
 | Job | What it does | Time on a runner |
 |---|---|---|
-| `go (tests, packages)` and `go (tests, cli 1 of 4)` to `4 of 4` | every Go test without the race detector, on five runners (`.github/scripts/go-test.sh`) | TIME_TESTS |
-| `go (format and vet)` | gofmt, `make vet`, and vet with `-tags experimental_adapters` | TIME_VET |
-| `helm chart and compose file` | `make helm-lint compose-lint` | TIME_HELM |
-| `docker host stack (built image)` | starts the stack people install with the server image built from the commit and runs one sandbox: the one check that starts Differently | TIME_COMPOSE |
+| `go (tests, packages)` and `go (tests, cli 1 of 4)` to `4 of 4` | every Go test without the race detector, on five runners (`.github/scripts/go-test.sh`) | 3 to 4 minutes each |
+| `go (format and vet)` | gofmt, `make vet`, and vet with `-tags experimental_adapters` | 3 minutes |
+| `helm chart and compose file` | `make helm-lint compose-lint` | 1½ minutes |
+| `docker host stack (built image)` | starts the stack people install with the server image built from the commit and runs one sandbox: the one check that starts Differently | 2½ minutes |
 | `console`, `sdk (typescript)`, `sdk (python)` | as before | under a minute |
 | `vocabulary`, `release versions`, `dco sign-off`, `main accepts releases only` | always | seconds |
 
@@ -102,6 +102,10 @@ every other package together. So its tests are dealt out over four runners,
 the Nth of every four in the order `go test -list` prints them, which keeps
 the parts the same size and makes the four together every test exactly once.
 `make test-fast` runs the same tests on one machine.
+
+The times are from the pull request that split the runs (December 10), with
+no build cache saved yet: the whole quick run took 4½ minutes there, where
+the run before it took 8 to 10½, and the deep checks 9½.
 
 A pull request into `pre-release` runs only the jobs its changed paths need.
 The `what changed` job reads the paths (`.github/scripts/changed-paths.sh`,
@@ -154,13 +158,13 @@ When you move files, check the scripts' rules still name them.
 
 | Job | Time on a runner |
 |---|---|
-| `go tests with the race detector` (`make test test-stores`) | TIME_RACE |
-| `go (experimental adapters and cross-build)` (`make experimental build-linux`) | TIME_EXP |
-| `postgres conformance and acceptance` | TIME_PG |
-| `end-to-end (docker runtime)` | TIME_E2E |
-| `a stack on a kind cluster`, `ingress on a kind cluster`, `sandboxes on a kind cluster` | TIME_KIND |
-| `docker host stack`, with the built and the published image | TIME_DCOMPOSE |
-| `rendered infrastructure modules`, `bucket gateway against Azurite`, `container image (server)` and `(cli)` | TIME_REST |
+| `go tests with the race detector` (`make test test-stores`) | 9 minutes |
+| `go (experimental adapters and cross-build)` (`make experimental build-linux`) | 7 minutes |
+| `postgres conformance and acceptance` | 3 minutes |
+| `end-to-end (docker runtime)` | 4½ minutes |
+| `a stack on a kind cluster`, `ingress on a kind cluster`, `sandboxes on a kind cluster` | 4 to 5½ minutes each |
+| `docker host stack`, with the built and the published image | 2½ minutes and 1 |
+| `rendered infrastructure modules`, `bucket gateway against Azurite`, `container image (server)` and `(cli)` | ½ to 3½ minutes each |
 
 One command starts it, for a branch or a tag that holds `deep.yml`:
 
@@ -354,7 +358,12 @@ What a release waits for, and what it does not:
   on seven runners side by side, because a tag can be pushed on any commit.
   The four archives build beside them, one platform on each runner, and
   publish nothing; `binaries` signs and releases them once `verify` passed,
-  while the seven images build and push. RELEASE_TIME
+  while the seven images build and push. On the
+  pull request that made this change, the checks took 3½ minutes and the
+  builds 2, where `verify` and then `binaries` took 12½ and 7 for
+  `v0.1.0-rc.10`. The images take 4½ as before, so a release is about nine
+  minutes where that one took twenty. The signing and publishing steps
+  have not run in this shape before the first tag after the change.
 - The `pre-release` into `main` PR waits for the quick run and for CodeQL on
   every language.
 - None of them waits for [the deep checks](#the-deep-checks). They run on
