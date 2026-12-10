@@ -132,10 +132,10 @@ project's or account's owner role is the honest answer.
 
 | Command | Google Cloud | Azure | AWS |
 |---|---|---|---|
-| `differently cloud diff`, `cloud render`, the managed needs in `diff` | `roles/viewer`, plus `roles/storage.objectViewer` on the state bucket, which `roles/viewer` does not read | Reader on the resource group, plus Storage Blob Data Reader on the state account | `ReadOnlyAccess` |
+| `differently cloud diff`, `cloud render`, the managed needs in `diff` | `roles/viewer`, plus two roles on the state bucket, which `roles/viewer` does not cover: `roles/storage.objectUser`, which reads the state and writes its lock, and `roles/storage.legacyBucketReader`, whose `storage.buckets.get` Differently checks first | Reader on the resource group, plus Storage Blob Data Reader on the state account | `ReadOnlyAccess` |
 | `differently cloud apply` | `roles/owner`, or the [narrower set](../research/cloud-readiness-gcp.md#pre-flight-checklist-for-the-first-real-run): service usage, container, network and IAM administration | Owner, or Contributor with User Access Administrator. Contributor alone fails at the first role assignment. | `AdministratorAccess`, or the [narrower actions](../research/cloud-readiness-aws.md#permissions) |
 | `differently apply` with managed needs | `roles/editor` and `roles/resourcemanager.projectIamAdmin`: `apply` creates a service account for each stack and grants it roles | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account | `AdministratorAccess`: `apply` creates an IAM role for each stack |
-| `differently cloud inventory`, the console's **Cloud resources** | `roles/cloudasset.viewer` on each project, with Cloud Asset Inventory turned on. Turning it on takes `roles/serviceusage.serviceUsageAdmin`. | Reader | `ec2:DescribeRegions` and `tag:GetResources` |
+| `differently cloud inventory`, the console's **Cloud resources** | `roles/browser` on each project, without which the account sees none, and `roles/cloudasset.viewer` there, with Cloud Asset Inventory turned on. Turning it on takes `roles/serviceusage.serviceUsageAdmin`. | Reader | `ec2:DescribeRegions` and `tag:GetResources` |
 | The cluster's API, for everything [above](#on-a-kubernetes-cluster) | Kubernetes RBAC bound to the Google account, or a GKE IAM role. `roles/container.developer` covers a stack in any namespace, including creating the namespace, but not the updater's roles (run on GKE, see below). | Azure Kubernetes Service RBAC roles, or Kubernetes RBAC | An EKS access entry with a Kubernetes access policy |
 
 A GitHub Actions workflow's identities are in [GitHub
@@ -146,9 +146,17 @@ namespaces, Secrets, workloads and Ingresses in any namespace, and read
 ingress and storage classes. So `diff`, `apply`, `update` and `status` of a
 stack work. It may not create Roles, RoleBindings or ClusterRoles, so the
 in-cluster updater needs `roles/container.admin` or Kubernetes RBAC. GKE's
-refusal names the IAM permission, for example `container.roles.create`.
+refusal names the IAM permission, and Differently says so: "GKE also allows
+it through Cloud IAM, with one of the permissions ["container.roles.create"]
+on the project."
+
 The same account cannot run `differently cloud diff`: it stops at the state
-bucket, which `roles/container.developer` does not read.
+bucket, which `roles/container.developer` does not cover. The message names
+the account and the permission it lacks, and the two `gcloud storage
+buckets add-iam-policy-binding` commands a project owner runs to grant the
+bucket roles in the table. The bucket stays: it holds the OpenTofu state
+Differently keeps for the target. The two bucket roles come from Google's
+role reference; no run has used them yet.
 
 ## What has not been checked
 

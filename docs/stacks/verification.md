@@ -490,6 +490,8 @@ deleted after it, with no key:
   read ingress and storage classes. It may not create Roles, RoleBindings
   or ClusterRoles. GKE's refusal names the permission:
   `requires one of ["container.roles.create"] permission(s) in Cloud IAM or a Kubernetes RBAC role`.
+  #433 keeps that line and adds that GKE also allows it through Cloud IAM
+  with that permission on the project.
   With it, the `pre-release` CLI applied a stack into a new namespace and
   `status` read it.
 - With only that role, `cloud diff` and the managed needs in `diff` stopped
@@ -497,9 +499,16 @@ deleted after it, with no key:
   sign-in may not use it, or it belongs to another account. Sign in to the
   account that owns it, or remove it if it is not yours to keep". That
   names no permission, and it suggests removing a bucket that only cannot
-  be read.
+  be read. [#433](https://github.com/different-ai/differently/pull/433)
+  names the account and the permission it lacks (`storage.buckets.get`),
+  says the bucket stays because it holds the target's OpenTofu state, and
+  gives the commands that grant `roles/storage.objectUser` and
+  `roles/storage.legacyBucketReader` on it.
 - `differently cloud inventory` said only "GCP No accessible scopes
-  returned".
+  returned". #433 says the account can see no project, that
+  `roles/browser` gives `resourcemanager.projects.get`, the command a
+  project's owner runs, and that searching needs `roles/cloudasset.viewer`
+  too.
 
 The in-cluster updater with a Google identity, on the same cluster, with
 the CLI and the published updater image of v0.1.0-rc.9 (`0.1.0-rc.9-gcp`
