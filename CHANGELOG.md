@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.11] — release candidate
+
 ### Added
 
 - **An agent shows you a screen in the console.**
@@ -20,6 +22,22 @@ All notable changes are recorded here. The format follows
   console, mapping questions ("what is connected?", "what is deployed?",
   "where do I change this?") to screens, and never to open the console in a
   browser of their own.
+
+- **The sandbox runtime on any cluster, with one command.**
+  `differently cloud opensandbox --context CONTEXT` installs OpenSandbox
+  1.2.0's Kubernetes runtime on a cluster named by its kubectl context, the
+  same install `differently cloud apply` runs with `runtime.opensandbox`:
+  one you created yourself, an EKS cluster the install wizard does not
+  serve, or a local one. Without `--yes` it lists the steps and exits 3.
+  `--key-namespace NAMESPACE` copies the runtime's API key into the
+  namespace Differently's chart is installed in, without printing it, so
+  the chart needs only `opensandbox.existingSecret=opensandbox-api-key`.
+  A new check, `make opensandbox-cluster-check`, runs the whole path on a
+  kind cluster and in CI: the runtime, the chart and server image from the
+  checkout, a healthy pool, a sandbox whose output comes back byte for
+  byte, a pool with `egress: none` that opens no connection out, and a pod
+  with a key for one project that starts a sandbox and is refused on an
+  admin route. Nothing here has run on EKS or AKS.
 
 ### Changed
 
@@ -55,6 +73,22 @@ All notable changes are recorded here. The format follows
   now `join("", [azurerm_key_vault.stack.vault_uri, "secrets/NAME/VERSION"])`,
   with the literal written by the function that escapes every other value.
   The address it evaluates to is the same.
+- **A private pool from the install wizard returns output as it is.** The
+  wizard's pool on OpenSandbox's Kubernetes runtime now sets
+  `lineEndings: kept`, which the `execd` its **Install OpenSandbox** step
+  installs (release 1.2.0) needs. Without it, output that ended without a
+  newline came back with one added (`printf ok` gave `ok\n`); seen on a
+  kind cluster.
+- **A new EKS cluster has a default StorageClass.** The EKS configuration
+  `differently cloud apply` renders turns on the EBS CSI add-on's own
+  StorageClass (`ebs-csi-default-sc`) as the cluster's default. A new EKS
+  cluster marks no class as the default, so a claim that names none, which
+  is what Differently's chart and a stack's database in a container write,
+  would never bind. The rendered files pass `validate`; they have not been
+  applied to an AWS account.
+- **The refusal of a `sandboxes` need on an installation with no pool** no
+  longer says `differently cloud apply` registers the pool: it installs
+  OpenSandbox, and the installation's chart registers it.
 
 ## [0.1.0-rc.10] — release candidate
 

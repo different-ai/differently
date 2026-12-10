@@ -853,7 +853,7 @@ func TestInfraAWSRenderedFiles(t *testing.T) {
 	for _, want := range []string{
 		`required_version = ">= 1.11.1"`, `backend "s3" {}`, `allowed_account_ids = ["123456789012"]`, `region              = "us-east-1"`,
 		`differently-installation = "sandbox-eu"`, `variable "differently_tool"`, `output "differently_tool"`,
-		`instance_types = ["m6i.xlarge"]`, `enableNetworkPolicy = "true"`, `eks-pod-identity-agent`, `aws-ebs-csi-driver`,
+		`instance_types = ["m6i.xlarge"]`, `enableNetworkPolicy = "true"`, `eks-pod-identity-agent`, `aws-ebs-csi-driver`, `defaultStorageClass = { enabled = true }`,
 		`output "network"`, `private_subnets      = module.vpc.private_subnets`, `output "cluster"`, `oidc_provider_arn = module.eks.oidc_provider_arn`,
 		`aws eks update-kubeconfig --name differently --alias differently-aws --region us-east-1 --profile sandbox-admin`,
 	} {

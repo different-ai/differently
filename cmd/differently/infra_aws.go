@@ -14,7 +14,8 @@ import (
 // with public and private subnets and one NAT gateway, unless the target
 // names an existing VPC (infra_network.go); the cluster with its
 // roles, an OIDC provider and the Pod Identity agent; the VPC CNI with
-// NetworkPolicy enforced; the EBS CSI driver, so volumes can be claimed; a
+// NetworkPolicy enforced; the EBS CSI driver with its StorageClass as the
+// cluster's default, so volumes can be claimed; a
 // role for the AWS Load Balancer Controller; and one managed node group of
 // the file's size and count on the private subnets.
 
@@ -90,7 +91,11 @@ module "eks" {
       before_compute       = true
       configuration_values = jsonencode({ enableNetworkPolicy = "true" })
     }
+    # The driver's own StorageClass, ebs-csi-default-sc, is the cluster's
+    # default: a new EKS cluster marks none, and a claim that names no class
+    # (Differently's data volume, a stack's database) would never bind.
     aws-ebs-csi-driver = {
+      configuration_values = jsonencode({ defaultStorageClass = { enabled = true } })
       pod_identity_association = [{
         role_arn        = module.ebs_csi_identity.iam_role_arn
         service_account = "ebs-csi-controller-sa"

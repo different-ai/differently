@@ -629,13 +629,20 @@ func makeInstallPlan(req installRequest) (installPlan, error) {
 		}
 		runtimeConfig := map[string]any{"enabled": private, "runtime": "kubernetes", "isolation": "container",
 			"apiURL": req.OpenSandboxURL, "existingSecret": req.RuntimeSecret, "egress": "none",
-			"features": []string{"exec", "exec.stream", "files"},
+			// The Kubernetes runtime the Install OpenSandbox step installs
+			// runs execd release-1.2.0, which keeps each line's ending:
+			// without this the adapter adds a newline to output that ends
+			// without one.
+			"lineEndings": "kept",
+			"features":    []string{"exec", "exec.stream", "files"},
 			"pool": map[string]any{"region": req.Region, "maxConcurrency": req.MaxActive,
 				"labels": map[string]string{"cloud": req.Cloud}}}
 		if private && req.PrivateRuntime == "fastsandbox" {
 			runtimeConfig["runtime"], runtimeConfig["isolation"] = "fastsandbox", "microvm"
 			runtimeConfig["templateId"], runtimeConfig["useServerProxy"] = req.FastSandboxTemplate, true
 			delete(runtimeConfig, "egress")
+			// A Fast Sandbox template carries its own execd.
+			delete(runtimeConfig, "lineEndings")
 		}
 		values := map[string]any{
 			"fullnameOverride": req.Name,

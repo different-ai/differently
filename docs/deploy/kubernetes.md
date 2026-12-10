@@ -16,7 +16,9 @@ a live OpenSandbox server: single-node k3s on Azure
 this order, EKS, AKS and node drains. On GKE the chart from `v0.1.0-rc.4` was
 installed once, on 2026-12-04, on a cluster `differently cloud apply` had
 created, and one sandbox started through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026));
-the end-to-end suite has not run there.
+the end-to-end suite has not run there. On kind, OpenSandbox from
+`differently cloud opensandbox`, this chart and a sandbox run in CI
+([the check](../../test/opensandbox/README.md#the-whole-path-in-one-cluster-on-kind)).
 
 On November 30, the published **v0.1.0-rc.1** chart and images ran on local Ubuntu arm64 with k3s, OpenSandbox 1.2.0 and separate PostgreSQL. Both replicas became Ready. Upgrading a populated alpha.9 release and rolling it back preserved its running sandbox and data. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 
@@ -28,7 +30,7 @@ Chart versions: in a checkout, `Chart.yaml` says `version: 0.3.0`, and its
 `appVersion` names the release whose images it installs. Each
 [release](https://github.com/different-ai/differently/releases) publishes
 the same chart packaged under the release's own version,
-`differently-<version>.tgz` (for example `differently-0.1.0-rc.10.tgz`).
+`differently-<version>.tgz` (for example `differently-0.1.0-rc.11.tgz`).
 To install exactly what was released, check out the release tag, or download
 that file and pass it to `helm install` in place of `deploy/helm/differently`
 ([single-vm.md](single-vm.md#3-install-differently) does this).
@@ -49,6 +51,23 @@ documentation. This chart does not do it for you, but the
 can: its **Install OpenSandbox** step (or
 `differently setup install prepare install-opensandbox`) installs
 OpenSandbox 1.2.0's Kubernetes runtime with the choices below already made.
+On any cluster kubectl reaches, a cloud's or a local one, one command does
+the same and puts the API key where step 4 wants it:
+
+```sh
+differently cloud opensandbox --context CONTEXT --key-namespace differently        # lists the steps
+differently cloud opensandbox --context CONTEXT --key-namespace differently --yes
+```
+
+It installs the CRDs, the controller and the API server in
+`opensandbox-system`, with images from Docker Hub pinned by digest and a
+generated API key in Secret `opensandbox-api-key`, and copies that key to a
+Secret of the same name in namespace `differently` (created when missing).
+The key is never printed. Then skip to step 5 and install with
+`--set opensandbox.existingSecret=opensandbox-api-key --set opensandbox.lineEndings=kept`.
+A cluster `differently cloud apply` created with `runtime.opensandbox`
+already has the runtime; the command then only copies the key. This path
+runs on kind in CI ([the check](../../test/opensandbox/README.md#the-whole-path-in-one-cluster-on-kind)).
 To do it yourself, decide:
 
 - **Runtime.** Docker or Kubernetes for containers (they share the host

@@ -25,6 +25,23 @@ Fast Sandbox set `OPENSANDBOX_RUNTIME=fastsandbox` with
 is behind TLS, and `OPENSANDBOX_GATEWAY_HOST` (the gateway's host:port,
 which the recording replaces like the server's address).
 
+## The whole path in one cluster, on kind
+
+`cluster-check.sh` (`make opensandbox-cluster-check`, CI's `sandboxes on a
+kind cluster` job) creates a kind cluster and runs what a cluster on a cloud
+gets: `differently cloud opensandbox` installs OpenSandbox 1.2.0's
+Kubernetes runtime from the charts built into the CLI, the same install
+`differently cloud apply` runs with `runtime.opensandbox`, and copies its
+API key to the chart's namespace. The chart and the server image come from
+the checkout. It then checks that the `opensandbox` pool is healthy, that
+`differently run` returns a command's output byte for byte, that a sandbox
+on a pool with `egress: none` opens no connection out, and that a pod in
+another namespace with a key for one project starts a sandbox through the
+Service and is refused on an admin route. It needs docker (with buildx),
+kind, helm, kubectl, curl, jq and go, and passed on 2026-12-10 on kind
+(Kubernetes 1.37, arm64). It says nothing about a cloud's nodes, registries,
+storage or network policy engine.
+
 ## Recordings, replayed without a server
 
 Set `OPENSANDBOX_RECORD=<name>` and the run is saved to

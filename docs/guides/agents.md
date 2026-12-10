@@ -153,22 +153,6 @@ their own terminal, and keep it out of chat. An agent on another machine
 cannot open the person's window: tell the person to connect their own CLI
 and run `differently console` themselves.
 
-<!-- Remove this note in the release that ships `differently console show` (the first after v0.1.0-rc.10); do not bump its version. -->
-Version note: `differently console show` is newer than `v0.1.0-rc.10`. So
-is a second `differently console` that brings the running window forward.
-If `differently --version` prints that version or an older one:
-
-- Start `differently console` once and keep that command running. It opens
-  the console in a window of its own, or in a tab of the person's browser.
-  It prints the session link when it starts, so keep its output out of
-  chat.
-- Instead of `differently console show SCREEN`, tell the person which
-  screen to open, by the name the console's menu gives it.
-- Where a step checks with `differently console show ... -o json`, read
-  `differently console -o json` instead. It prints one status snapshot of
-  the server and exits. It does not say what the window shows, so ask the
-  person.
-
 ### Wait and read JSON instead of loops and words
 
 Do not poll in a loop with `sleep`, and do not read the words a command
@@ -186,8 +170,8 @@ differently wait update notes --since 10m # the updater ran since then, and did 
 
 It exits 1 when the condition cannot hold without a person, such as an
 update that failed, and 2 when `--timeout` passed first: waiting again may
-still see it hold. `apply`, `update`, `cloud apply`, `cloud ingress` and
-`setup install prepare` exit 3 when they stopped before changing anything
+still see it hold. `apply`, `update`, `cloud apply`, `cloud ingress`,
+`cloud opensandbox` and `setup install prepare` exit 3 when they stopped before changing anything
 because they need a yes: `--yes`, or `--accept-downtime` for a change that
 needs downtime. Exit 0 always means it was done. Each condition has a default timeout of 15 to 30
 minutes. It prints a line on standard error when the reading changes, and
@@ -420,7 +404,7 @@ TypeScript (Node.js 20 or newer). The package is not on npm yet, so install
 it from a checkout:
 
 ```bash
-git clone --depth 1 --branch v0.1.0-rc.10 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.11 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```
@@ -437,7 +421,7 @@ await sandbox.delete();
 Python (3.9 or newer). Use a fresh virtual environment and the same tag as the server. The distribution is `differently-sdk` and the import is `differently`. The PyPI project named `differently` belongs to another publisher.
 
 ```bash
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.10#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.11#subdirectory=sdk/python"
 ```
 
 ```python
@@ -1180,7 +1164,7 @@ branch, what to run before pushing, and where each part of the code lives.
 | Review, then change | `differently diff` and `apply` for the server and the stacks; `differently cloud diff` and `cloud apply --yes` for the targets; `differently cloud dns diff` and `cloud dns apply` for DNS |
 | Rights each command needs | [What each command needs](permissions.md): on a cluster, `edit` in the stack's namespace for `diff`, `apply`, `update` and `status` (not `view`, which excludes the Secrets Helm keeps releases in), and `cluster-admin` once for the in-cluster updater and the ingress |
 | Wait without a loop | `differently wait healthy`, `version`, `address`, `update` or `cluster`: exit 0 when it holds, 1 when it cannot, 2 at `--timeout` |
-| Planned, not applied | `apply`, `update`, `cloud apply`, `cloud ingress` and `setup install prepare` exit 3 when they need a yes (`--yes`, `--accept-downtime`) and changed nothing |
+| Planned, not applied | `apply`, `update`, `cloud apply`, `cloud ingress`, `cloud opensandbox` and `setup install prepare` exit 3 when they need a yes (`--yes`, `--accept-downtime`) and changed nothing |
 | One stack only | `differently diff --stack NAME` and `apply --stack NAME`: that stack's chart and needs, not every stack's |
 | Read as data | `-o json`: `ok`, `exit`, `reasons` (`code`, `text`, `subject`) and `next` (commands) beside each command's own fields |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT`, `DIFFERENTLY_SETUP_FILE` |

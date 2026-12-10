@@ -35,6 +35,24 @@ ones the [install wizard](install-wizard.md) uses. No Differently server is
 needed. Applying the same file again changes nothing, so it can run on
 every merge.
 
+**From the runtime to a first sandbox.** `runtime.opensandbox` gives the
+cluster the sandbox runtime; sandboxes also need Differently's server on
+the cluster, with the runtime as its pool. `cloud apply` does not install
+the server. On Google Cloud and Azure the
+[install wizard](install-wizard.md) does. On any cluster, AWS included:
+
+```bash
+differently cloud opensandbox --context CONTEXT --key-namespace differently --yes
+helm install dly deploy/helm/differently -n differently \
+  --set opensandbox.existingSecret=opensandbox-api-key --set opensandbox.lineEndings=kept
+```
+
+The first command finds the runtime `cloud apply` installed (or installs
+it on a cluster Differently did not create) and copies its API key, without
+printing it, to a Secret in the namespace the chart is installed in. Then
+[log in, create an organization and run a sandbox](../deploy/kubernetes.md#6-log-in-and-create-an-organization).
+This path runs on kind in CI and has not run on EKS or AKS.
+
 `--add-only` creates what is missing with the cloud CLIs directly instead,
 the same commands as the wizard's **Create a Kubernetes cluster** and
 **Install OpenSandbox** steps, and never changes what exists
@@ -740,7 +758,7 @@ kit](../../deploy/github-actions/README.md) already runs.
 
 | | Google Cloud | Azure | AWS |
 | --- | --- | --- | --- |
-| Resources | A VPC network named for the cluster with one subnet (`10.42.0.0/20`, pods `10.44.0.0/14`, services `10.43.0.0/20`); a service account for the nodes with `roles/container.defaultNodeServiceAccount`; a GKE cluster with no default node pool; a node pool named `differently` | A virtual network (`10.224.0.0/12`) with a `nodes` subnet and a `private-endpoints` subnet; the private DNS zones `privatelink.mysql.database.azure.com` and `privatelink.blob.core.windows.net`, linked to that network (a resource group holds one zone of a name, so the cluster owns them and every stack's managed MySQL and bucket uses them); a user-assigned identity with `Network Contributor` on that network; an AKS cluster with a `nodepool1` system pool, fixed node provisioning (no auto-provisioning) and the `stable` automatic upgrade channel, so Azure keeps its Kubernetes version supported. The resource group is not in the configuration || A VPC (`10.42.0.0/16`) with two public and two private subnets in two zones, an internet gateway and one NAT gateway; cluster and node IAM roles; the EKS cluster and its OIDC provider; the VPC CNI, Pod Identity agent, CoreDNS, kube-proxy and EBS CSI driver add-ons; Pod Identity roles for the EBS CSI driver and for the AWS Load Balancer Controller (the controller itself is not installed); a managed node group in the private subnets |
+| Resources | A VPC network named for the cluster with one subnet (`10.42.0.0/20`, pods `10.44.0.0/14`, services `10.43.0.0/20`); a service account for the nodes with `roles/container.defaultNodeServiceAccount`; a GKE cluster with no default node pool; a node pool named `differently` | A virtual network (`10.224.0.0/12`) with a `nodes` subnet and a `private-endpoints` subnet; the private DNS zones `privatelink.mysql.database.azure.com` and `privatelink.blob.core.windows.net`, linked to that network (a resource group holds one zone of a name, so the cluster owns them and every stack's managed MySQL and bucket uses them); a user-assigned identity with `Network Contributor` on that network; an AKS cluster with a `nodepool1` system pool, fixed node provisioning (no auto-provisioning) and the `stable` automatic upgrade channel, so Azure keeps its Kubernetes version supported. The resource group is not in the configuration || A VPC (`10.42.0.0/16`) with two public and two private subnets in two zones, an internet gateway and one NAT gateway; cluster and node IAM roles; the EKS cluster and its OIDC provider; the VPC CNI, Pod Identity agent, CoreDNS, kube-proxy and EBS CSI driver add-ons, with the driver's StorageClass `ebs-csi-default-sc` as the cluster's default; Pod Identity roles for the EBS CSI driver and for the AWS Load Balancer Controller (the controller itself is not installed); a managed node group in the private subnets |
 | Cluster settings | VPC-native, regular channel, Dataplane V2, Workload Identity, nodes as their own service account with the `cloud-platform` scope, Workload Identity metadata on nodes | Azure CNI overlay, Cilium dataplane and network policy, OIDC issuer and workload identity, its own identity, no SSH key | public and private API endpoint, API and ConfigMap access entries, VPC CNI network policy, Amazon Linux 2023 nodes at a fixed size |
 | Outputs | `cluster_id`, `connect` (the `gcloud container clusters get-credentials` command), `cluster` (name, id, endpoint, location, workload pool) and `network` (the network, subnet and region, which a stack's database or cache joins) | `cluster_id`, `connect` (the `az aks get-credentials` command), `cluster` (name, id, resource group, OIDC issuer) and `network` (the network and its two subnets; a stack's database or cache puts its private endpoint in `private-endpoints`; `private_dns_zones` gives the linked zones' IDs by zone name) | `cluster_id`, `connect` (the `aws eks update-kubeconfig` command), `cluster` (name, ARN, endpoint, OIDC provider) and `network` (the VPC, its private subnets and the nodes' security groups, which a stack's database or cache joins; without a cluster the VPC and its private and public subnets, and a stack's own security group on ECS takes the nodes' place) |
 | Removing it | [`differently cloud destroy`](#destroy-a-target). Differently always renders `deletion_protection = true` on the cluster, a field of Terraform's own: destroy turns it off in the state first | [`differently cloud destroy`](#destroy-a-target); the resource group is left. For a dedicated group, `az group delete` removes everything, the state included | [`differently cloud destroy`](#destroy-a-target) |
