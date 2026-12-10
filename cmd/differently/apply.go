@@ -1052,11 +1052,17 @@ changes (docs/stacks/render.md).`,
 			// alone to standard output, once apply has stopped.
 			stdout := cmd.OutOrStdout()
 			var items []planned
+			// open is where to open each stack apply deployed, and its
+			// first-run steps, once it has deployed them.
+			var open map[string]*stackNext
 			report := func(done int, code string, err error) error {
 				if flagOutput != "json" {
 					return err
 				}
 				a := applyOutcome(items, done, code, err, fileArgs(cmd, file))
+				if len(open) > 0 {
+					a.Open = open
+				}
 				if werr := writeJSON(stdout, a); werr != nil {
 					return werr
 				}
@@ -1111,6 +1117,7 @@ changes (docs/stacks/render.md).`,
 				fmt.Fprintf(out, ", apart from %d item(s) the file does not name", extra)
 			}
 			fmt.Fprintln(out, ".")
+			open = printAppliedNext(ctx(), out, items)
 			return report(done, "", nil)
 		},
 	}

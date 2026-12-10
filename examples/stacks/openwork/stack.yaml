@@ -76,6 +76,17 @@ addresses:
   web: {}
   api: {subdomain: api}
 
+# What a person does once OpenWork is installed. differently apply and
+# status say each step: the address as its URL, and the key as the
+# person's own command that reads it. Differently never reads or prints
+# the value.
+firstRun:
+  - text: Open administrator setup and create the first administrator with the email given as adminEmail.
+    address: web
+    path: /setup
+  - text: Setup asks for a one-time bootstrap code.
+    key: DEN_INITIAL_ADMIN_BOOTSTRAP_CODE
+
 values:
   secret.create: false
   # The chart names its Services after the Helm release, which is the name

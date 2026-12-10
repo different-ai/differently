@@ -44,6 +44,10 @@ type stackStatus struct {
 	// DNS is each DNS entry that names the stack: whether its provider
 	// still holds every record, read as cloud dns diff reads it.
 	DNS []dnsEntryState `json:"dns,omitempty"`
+	// Open is where to open the stack and the chart's first-run steps, as
+	// apply says them once it deploys (stack_next.go): nil when nothing
+	// is deployed.
+	Open *stackNext `json:"open,omitempty"`
 	// Waiting are the newer versions the last update or check left for a
 	// person, from the stack's update record: why, and what to do, as
 	// differently update -o json gives them. UpdateChecked is when that
@@ -92,6 +96,13 @@ For each DNS entry that names a stack, status reads the entry's provider as
 differently cloud dns diff does and says whether every record matches. A
 provider it cannot read, without its token or sign-in, is unknown, and never
 makes the stack fail.
+
+For each deployed stack, status says what next, as apply does once it
+deploys: the stack's addresses, each tried once over HTTPS with the first
+that answers marked, and the first-run steps its chart describes. A step
+that reads a Secret key gives the command that reads it with your own
+access; status never reads or prints the value. With -o json this is the
+"open" field. It never makes status fail.
 
 Status changes nothing. It exits 1 when a stack is not healthy or could not
 be read, or when a DNS entry's records differ.
@@ -174,6 +185,7 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 	}
 	s := readStackHealth(ctx, m, name, p, at, err, now)
 	if err == nil {
+		s.Open = readStackNext(ctx, m, file, name, p, at)
 		readStackWaiting(ctx, m, name, at, &s)
 		s.UpdaterCopyOlder, _ = updaterCopyOlder(ctx, m, file, name, at)
 	}
@@ -435,6 +447,13 @@ func printStatuses(w io.Writer, out []stackStatus) {
 				for _, n := range d.Notes {
 					fmt.Fprintf(w, "    not written: %s\n", n)
 				}
+			}
+		}
+		var next strings.Builder
+		printStackNext(&next, s.Stack, s.Open)
+		for _, line := range strings.Split(strings.TrimSuffix(next.String(), "\n"), "\n") {
+			if line != "" {
+				fmt.Fprintf(w, "  %s\n", line)
 			}
 		}
 	}

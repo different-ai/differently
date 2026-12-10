@@ -523,14 +523,29 @@ Network Load Balancer, Azure gets TCP health probes (Traefik answers 404 on
 `/` when no route matches, which Azure's HTTP probe reads as down), and
 Google Cloud needs none.
 
+A cloud gives the new load balancer its address a minute or two after the
+controller asks for one. `apply` waits for it, at most five minutes, saying
+so every 30 seconds, and names it when it comes:
+
+```text
+gcp:   Waiting for the load balancer's address (at most 5m0s)
+gcp:   Still waiting for the load balancer's address (30s)
+gcp:   The load balancer's address is 203.0.113.7
+```
+
+Having no address when the wait ends is not a failure: the cloud is still
+making it, and the next diff shows it.
+
 After ingress installation, diff reports the load balancer address for each target.
 Use a reviewed setup-file entry to write DNS in an existing authoritative zone.
-[Point a domain at an application](dns.md).
+[Point a domain at an application](dns.md). For a trial with no DNS of your
+own, a stack can take a [trial address](../stacks/deploy.md#a-trial-address-with-no-dns)
+instead.
 
 ```text
 gcp (gcp my-project): cluster differently present
   Nothing to do.
-  Ingress: IngressClass differently, ClusterIssuer differently (letsencrypt). Point each application's host name at 203.0.113.7 with an A record.
+  Ingress: IngressClass differently, ClusterIssuer differently (letsencrypt). Point each application's host name at 203.0.113.7 with an A record. Review a setup file DNS entry with differently cloud dns diff NAME. For a trial with no DNS of your own, give a stack inputs.address: trial.
 ```
 
 Point every host name an application answers on at that address: an A record

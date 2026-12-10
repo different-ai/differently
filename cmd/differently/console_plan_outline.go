@@ -331,7 +331,11 @@ func outlinePlan(p environmentPlan, m *manifest.Manifest, on platform.Name) *pla
 		reach = "It gets no public address, and it is reachable only inside the target's network."
 		app.Notes = []string{"No public endpoint. It is reachable only inside the target's network."}
 	}
-	if host != "" {
+	switch {
+	case s.AsksTrial():
+		reach = "It answers at a trial address under " + chart.TrialDomain + ", made from the address of the cluster's ingress controller, with no DNS of your own: for a trial only."
+		app.Notes = []string{"Its public address is a trial address, " + stack + ".ADDRESS." + chart.TrialDomain + ", where ADDRESS is the ingress controller's; differently diff shows it."}
+	case host != "":
 		reach = "It answers at https://" + host + " once DNS and TLS are in place."
 		app.Notes = []string{"Its public address is https://" + host + ", once DNS and TLS are in place."}
 	}

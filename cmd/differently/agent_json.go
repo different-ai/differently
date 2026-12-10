@@ -142,6 +142,10 @@ type applyAnswer struct {
 	// Applied is how many changes were made; left out with --from, which
 	// applies one rendered stack and says what it did in words.
 	Applied *int `json:"applied,omitempty"`
+	// Open is, by stack, where to open each stack apply deployed and its
+	// first-run steps: the "Next for stack" lines, as status -o json gives
+	// them in open.
+	Open map[string]*stackNext `json:"open,omitempty"`
 }
 
 // applyOutcome is apply's answer once it has stopped: failed with code when

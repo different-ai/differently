@@ -8,6 +8,49 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **A trial address, with no DNS.** A stack on a cluster may say
+  `inputs.address: trial`. `diff` and `apply` read the address of the
+  cluster's ingress controller and name the stack
+  `<stack>.<address>.sslip.io`, each address's subdomain in front, with
+  its certificate from the ClusterIssuer `differently`. An AWS load
+  balancer's host name is resolved to its lowest IPv4 address. It is
+  opt-in and for trials only: `diff` says sslip.io is a public DNS service
+  run by a third party. A cluster with no controller of Differently's, one
+  whose load balancer has no address yet, a local cluster on node ports, a
+  stack with its own ingress class, `profile: production` or the updater in
+  the cluster, and ECS, Cloud Run and Container Apps are refused, with the
+  reason. A context that may not read the controller's Service is told the
+  one permission the trial takes, `get` on Service `traefik` in namespace
+  `differently-ingress`. `remove` reads no trial address, so a trial stack
+  comes down after its controller is gone
+  ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
+  In both GKE runs, on 2026-12-04 and 2026-12-10, the person looked up the
+  load balancer's IP, typed sslip.io names into the setup file and applied
+  again.
+- **`apply` says what to do next.** Once it deploys a stack, `apply` lists
+  its addresses, each tried once over HTTPS with the first that answers
+  marked, and the chart's first-run steps. An address with a certificate
+  from a self-signed issuer is marked too, with the browser's warning
+  said; one whose certificate is not there yet gives the `kubectl … get
+  certificate` that shows why, and a 5xx is not ready. `differently status
+  -o json` gives the same in each stack's `open` field, from the hosts the
+  release's Ingresses answer on, with what differs from the setup file. A chart's description can
+  name the steps under the new optional `firstRun`: a line of text, and an
+  address to open or a Secret key to read
+  ([first-run steps](docs/stacks/chart-contract.md#first-run-steps)). A
+  key comes with the person's own command that reads it where the stack
+  runs (`kubectl`, `aws secretsmanager`, `gcloud secrets` or
+  `az keyvault`); Differently never reads or prints the value. OpenWork's
+  description names administrator setup and its one-time bootstrap code,
+  which the person on GKE had to find with `kubectl` and `base64` by hand.
+- **`cloud apply` waits for the load balancer's address.** Installing
+  the ingress on a cloud now waits, at most five minutes and saying so
+  every 30 seconds, for the cloud to give the controller's load balancer
+  its address, and names it: its IPv4 address when it has one of each. Having none by then is not a failure: the next
+  diff shows it ([the infrastructure file](docs/guides/infrastructure-file.md)).
+  The first apply on GKE on 2026-12-10 ran 13.6 minutes and ended with
+  "the load balancer has no address yet; run diff again in a minute".
+
 - **Every update report says why a newer version waits, and what to do.**
   `differently update`, `--check`, `--due` (and the updater's job log),
   `differently status` and the console's Updates section give each newer
@@ -157,6 +200,8 @@ All notable changes are recorded here. The format follows
     a reason with `update`'s code and its commands in `next`, and
     `doctor -o json` lists the setup file's sign-ins in `signIns`, each
     one that fails a `sign-in-failed` reason with its fix in `next`.
+    `apply -o json` gives what its "Next for stack" lines say, by stack,
+    in `open`, as `status -o json` does.
   - `differently version` prints what `--version` does, with the commit;
     `-o json` gives `{version, commit, go, os, arch}`. Agents try the
     command first.
