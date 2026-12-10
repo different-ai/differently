@@ -22,6 +22,8 @@ on:
         description: Open an issue when it fails (the nightly run asks for this)
         type: boolean
         default: false
+  pull_request:
+    branches: [pre-release]
   schedule:
     - cron: "17 5 * * *"
   push:
