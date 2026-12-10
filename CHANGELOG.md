@@ -6,6 +6,35 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **Every update report says why a newer version waits, and what to do.**
+  `differently update`, `--check`, `--due` (and the updater's job log),
+  `differently status` and the console's Updates section give each newer
+  version that waits for a person its reason and the steps and command
+  that move it on, in the same words, from the stack's update record.
+  `status` now reads that record on a cluster too. `differently update -o
+  json` and `differently status -o json` give the same under `waiting`
+  (`reason`, `why`, `do`, `command`), so an agent can act on it.
+  - A version whose `stack.yaml` changed the settings the stack gives says
+    what it dropped, what it asks for now and the setup file's change, read
+    by comparing the installed version's description with the new one.
+    OpenWork 0.18.79 traded its mail part's `mailHost`, `mailPort`,
+    `mailUser`, `mailSecure` and `SMTP_PASS` for one key, `EMAIL_URL`, and
+    the updater said only "the chart asks for no such input".
+  - A version that needs downtime says "0.18.79 is ready and needs your OK
+    because it stops the application for its migration (rolling: false)",
+    with `differently update --accept-downtime openwork`.
+  - `differently update --accept-downtime --in-window STACK` accepts that
+    downtime ahead of time: nothing changes now, and the updater takes that
+    version inside the window only while the version, its chart's sha256
+    in the signed feed and every reason still match. Anything else waits
+    for a person again, and the acceptance is spent by the update that uses
+    it.
+  - `differently update` takes the stack's name as an argument, as
+    `status` does; `--stack` still works.
+  Found on GKE on 2026-12-10 ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
+
 ### Fixed
 
 - **The local console shows what runs from a setup file no project owns.**

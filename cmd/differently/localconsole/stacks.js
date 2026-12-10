@@ -402,6 +402,7 @@ export function stacksEditor(box, hooks = {}) {
         <button type="button" data-act="update" data-version="${esc(s.update.version)}" ${busy ? "disabled" : ""}>Set the version and review</button>
         <span class="tag">Nothing is applied until you have reviewed it.</span></p>` : ""}
       ${s.deploys ? `<p class="stack-deploys">${esc(s.deploys)}</p>` : ""}
+      ${s.updates && !u.customize ? waitingBlock(s.updates) : ""}
       ${setup(s, u)}
       ${u.customize ? customize(s, u) : ""}
       ${todo(s, u)}
@@ -417,9 +418,24 @@ export function stacksEditor(box, hooks = {}) {
   // window updates may start in. It writes the stack's updates block.
   const weekDays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   const dayNames = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  // waitingBlock is each newer version the last update or check left for
+  // you, from the stack's update record: why, and the steps that move it
+  // on, as differently status says them. The setup file's change sits under
+  // the step that names it. It is on the stack's card, and in its Updates
+  // section once the settings are open.
+  function waitingBlock(up) {
+    const rows = (up.waiting || []).map((h) => `<li class="stack-waiting-item"><p><strong>${esc(h.why)}</strong></p>
+      ${(h.do || []).length ? `<ol class="tag">${h.do.map((d, i) => `<li>${esc(d).replace(/(^|: )(differently .*)$/, "$1<code>$2</code>")}${i === 0 && (h.edit || []).length ? `<pre>${esc(h.edit.join("\n"))}</pre>` : ""}</li>`).join("")}</ol>` : ""}
+      ${(h.problems || []).length ? `<ul class="tag">${h.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</li>`).join("");
+    return (rows ? `<div class="notice stack-waiting" data-waiting><strong>Waiting for you</strong>${up.checked ? ` <span class="tag">as the last update or check left it, ${esc(up.checked)}</span>` : ""}<ul>${rows}</ul></div>` : "")
+      + (up.accepted ? `<p class="tag" data-accepted>${esc(up.accepted)}</p>` : "")
+      + (up.last ? `<p class="tag">${esc(up.last)}</p>` : "");
+  }
+
   function updatesSection(s) {
     const up = s.updates;
     if (!up) return "";
+    const waiting = waitingBlock(up);
     const signed = up.feed
       ? `Its author publishes a signed update feed${up.pinned ? ", checked against the keys in the setup file" : ""}. Each new version is checked against that signature, and against the chart's sha256, before anything is installed.`
       : "Its chart publishes no signed update feed, so it cannot update without a person. Ask its author for one. Until then, change the version above and review.";
@@ -430,20 +446,20 @@ export function stacksEditor(box, hooks = {}) {
       : exact ? `Turning this on writes the version as <code>^${esc(exact)}</code>, which takes newer ${esc(upTo)} releases and never the next major version.` : "";
     if (!up.auto && up.off) {
       // Its repository deploys it: the loader takes one or the other.
-      return `<section class="stack-updates"><h3>Updates</h3>
+      return `<section class="stack-updates"><h3>Updates</h3>${waiting}
         <label class="check"><input type="checkbox" data-updates="auto" disabled> Keep it up to date</label>
         <p class="tag">Not for this stack. ${esc(up.off)}</p></section>`;
     }
     if (!up.auto) {
       // On a container service nothing runs the updater in a cluster.
       const who = up.service ? `<p class="tag">On ${esc(up.service)} this also writes <code>updates.runner: external</code>: a person, or a schedule of yours, runs <code>differently update --due</code>.</p>` : "";
-      return `<section class="stack-updates"><h3>Updates</h3>
+      return `<section class="stack-updates"><h3>Updates</h3>${waiting}
         <label class="check"><input type="checkbox" data-updates="auto" ${up.feed ? "" : "disabled"}> Keep it up to date</label>
         <p class="tag">${esc(signed)}</p><p class="tag">${off}</p>${up.feed ? who : ""}</section>`;
     }
     const hours = [1, 2, 3, 4, 6, 8, 12, 24];
     const channels = ["stable", "beta"].includes(up.channel) ? ["stable", "beta"] : ["stable", "beta", up.channel];
-    return `<section class="stack-updates"><h3>Updates</h3>
+    return `<section class="stack-updates"><h3>Updates</h3>${waiting}
       <label class="check"><input type="checkbox" data-updates="auto" checked> Keep it up to date</label>
       <p>New versions in <code>${esc(s.version)}</code> are installed in this window: <strong>${esc(up.window)}</strong>.${up.next ? ` It next opens ${esc(up.next)}.` : ""}</p>
       ${up.breaking ? `<div class="notice">The range <code>${esc(s.version)}</code> also takes <code>${esc(up.breaking)}</code> and later. A <code>^</code> range stops before <code>${esc(up.breaking)}</code> because it may change how the application works; this one installs it without you whenever its chart allows the update.

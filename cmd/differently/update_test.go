@@ -324,7 +324,8 @@ func TestAnUpdateThatDoesNotStayHealthy(t *testing.T) {
 			if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "last: 1.4.2 → 1.5.0 rolled back") || !strings.Contains(out, "by a person, with differently update") {
 				t.Fatalf("the last result in --check:\n%s", out)
 			}
-			if out := mustCLI(t, "update", "-f", file); !strings.Contains(out, "1.5.0: held") || !strings.Contains(out, "differently update --retry tries it again") || f.version != "1.4.2" {
+			if out := mustCLI(t, "update", "-f", file); !strings.Contains(out, "1.5.0 is held: the update to it on 5 Dec 2026 02:30 UTC did not stay healthy and was rolled back") ||
+				!strings.Contains(out, "When it is fixed, or its author says it is safe: differently update --retry notes") || f.version != "1.4.2" {
 				t.Fatalf("held again:\n%s", out)
 			}
 			if _, _, err := runCLI(t, "", "update", "-f", file, "--due", "--retry"); err == nil {
@@ -359,12 +360,13 @@ func TestAVersionThatAsksForMoreWaitsForAPerson(t *testing.T) {
 	})
 	p.release("1.5.0", asks)
 	out := mustCLI(t, "update", "-f", file, "--due")
-	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 asks for key SMTP_PASSWORD") || !strings.Contains(out, "then run differently update --check and differently update") {
+	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 is ready and asks for Secret key SMTP_PASSWORD, optional and left empty until you give it, which the installed version did not") ||
+		!strings.Contains(out, "2. Read what the update does: differently update --check notes") || !strings.Contains(out, "3. Take it: differently update notes") {
 		t.Fatalf("a new key waits for a person:\n%s", out)
 	}
 	// The person: --check shows what it asks, and update takes it, with the
 	// range and the switch left as they are.
-	if out := mustCLI(t, "update", "-f", file, "--check"); f.version != "1.4.2" || !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "asks for key SMTP_PASSWORD") {
+	if out := mustCLI(t, "update", "-f", file, "--check"); f.version != "1.4.2" || !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "1.5.0 asks for Secret key SMTP_PASSWORD, optional and left empty until you give it") {
 		t.Fatalf("check:\n%s", out)
 	}
 	if out := mustCLI(t, "update", "-f", file); f.version != "1.5.0" {
@@ -550,5 +552,119 @@ func TestUntarChartStaysInside(t *testing.T) {
 	gz.Close()
 	if err := untarChart(buf.Bytes(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// mailPart is the notes chart with a mail part, written as a version
+// whose author later traded the part's host and user inputs and its
+// password for one URL, as OpenWork's 0.18.79 did.
+func mailPart(t *testing.T, version string, url bool) []byte {
+	t.Helper()
+	part := "  mail:\n    description: The mail server that sends sign-in email.\n    values: {mail.enabled: true}\n" +
+		"    inputs:\n      mailHost: {description: The mail server's host name., example: smtp.example.com}\n" +
+		"      mailUser: {description: The user name notes signs in with., example: notes}\n" +
+		"    keys:\n      SMTP_HOST: {input: mailHost}\n      SMTP_USER: {input: mailUser}\n      SMTP_PASS: {description: The password of the mail server.}\n"
+	read := `"SMTP_HOST" "SMTP_USER" "SMTP_PASS"`
+	if url {
+		part = "  mail:\n    description: The mail server that sends sign-in email.\n    values: {mail.enabled: true}\n" +
+			"    keys:\n      EMAIL_URL: {description: \"The mail server as a URL, such as smtp://user:password@smtp.example.com:587. It holds the password.\"}\n"
+		read = `"EMAIL_URL"`
+	}
+	// The part's keys are read only when the part turns mail on.
+	env := "{{- with .Values.mail }}{{- if .enabled }}\n{{- range $key := list " + read + " }}\n- name: {{ $key }}\n  valueFrom:\n    secretKeyRef:\n" +
+		"      name: {{ include \"notes.secret\" $ }}\n      key: {{ $key }}\n{{- end }}\n{{- end }}{{- end }}\n"
+	archive, err := packageChart("../../examples/stacks/notes", version, func(name string, b []byte) []byte {
+		switch name {
+		case "stack.yaml":
+			return bytes.Replace(b, []byte("\nparts:\n"), []byte("\nparts:\n"+part), 1)
+		case filepath.Join("templates", "_helpers.tpl"):
+			at := bytes.Index(b, []byte(`{{- define "notes.secretEnv" -}}`))
+			end := at + bytes.Index(b[at:], []byte("{{- end }}\n{{- end -}}")) + len("{{- end }}\n")
+			return append(append(append([]byte(nil), b[:end]...), env...), b[end:]...)
+		}
+		return b
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return archive
+}
+
+// A newer version whose description changed the settings the stack gives
+// says, from the two descriptions, what it dropped, what it asks for now
+// and the exact change to the setup file: in the updater's run, in
+// --check, in -o json, in the record and in differently status. Once the
+// file says it, a person's update takes the version.
+func TestAVersionWhoseSettingsChangedSaysTheSetupFileChange(t *testing.T) {
+	needHelm(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	t.Setenv("SMTP_PASS", "a-test-password")
+	t.Setenv("EMAIL_URL", "smtp://notes:a-test-password@smtp.example.com:587")
+	f := newFakeCluster(t, "lab")
+	p := newPublisher(t, f, testRef)
+	p.release("1.4.2", mailPart(t, "1.4.2", false))
+	mail := "    parts: [mail]\n    inputs: {address: notes.acme.com, mailHost: smtp.example.com, mailUser: notes}\n    secrets: {SMTP_PASS: \"env:SMTP_PASS\"}\n"
+	stackWith := func(entry string) string {
+		return "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: " + testRef + "\n    version: \"^1.4.0\"\n    profile: evaluation\n" + entry +
+			p.updatesBlock("      auto: true\n      runner: external\n")
+	}
+	file := setup(t, stackWith(mail))
+	mustCLI(t, "apply", "-f", file)
+	p.release("1.5.0", mailPart(t, "1.5.0", true))
+
+	out := mustCLI(t, "update", "-f", file, "--due")
+	for _, want := range []string{
+		"1.5.0 is ready, and its description changes the settings stack notes gives, so the setup file must change before it can be installed: 1.5.0 no longer asks for inputs mailHost and mailUser, Secret key SMTP_PASS; 1.5.0 now asks for Secret key EMAIL_URL.",
+		"1. In the setup file's entry for stack notes, remove inputs.mailHost, inputs.mailUser and secrets.SMTP_PASS, and add secrets.EMAIL_URL (a key as a credential reference",
+		"stacks:\n", "  notes:\n", "-       mailHost: …\n", "-       mailUser: …\n", "-       SMTP_PASS: …\n",
+		"+       EMAIL_URL: env:EMAIL_URL   # The mail server as a URL, such as smtp://user:password@smtp.example.com:587.\n",
+		"2. Read what the update does: differently update --check notes",
+		"3. Take it: differently update notes",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the updater's run lacks %q:\n%s", want, out)
+		}
+	}
+	if f.version != "1.4.2" || strings.Contains(out, "a-test-password") || strings.Contains(out, "smtp.example.com\n") {
+		t.Fatalf("the updater changed nothing and showed no value, at %s:\n%s", f.version, out)
+	}
+	st := f.record(t)
+	if st.Next != "1.5.0" || len(st.Waiting) != 1 {
+		t.Fatalf("the record keeps the hold: %+v", st)
+	}
+	h := st.Waiting[0]
+	if h.Reason != holdSettings || h.Setup == nil || h.Setup.From != "1.4.2" || h.Setup.To != "1.5.0" || h.Command != "differently update notes" || len(h.Problems) != 0 {
+		t.Fatalf("the hold: %+v", h)
+	}
+	var dropped, give []string
+	for _, s := range h.Setup.Dropped {
+		dropped = append(dropped, s.Path)
+	}
+	for _, s := range h.Setup.Give {
+		give = append(give, s.Path)
+	}
+	if !slices.Equal(dropped, []string{"inputs.mailHost", "inputs.mailUser", "secrets.SMTP_PASS"}) || !slices.Equal(give, []string{"secrets.EMAIL_URL"}) {
+		t.Errorf("dropped %v, give %v", dropped, give)
+	}
+
+	// --check -o json gives an agent the same, and changes nothing.
+	raw := mustCLI(t, "update", "notes", "-f", file, "--check", "-o", "json")
+	var outcomes []updateOutcome
+	if err := json.Unmarshal([]byte(raw), &outcomes); err != nil || len(outcomes) != 1 || outcomes[0].Result != "stays" || len(outcomes[0].Waiting) != 1 ||
+		outcomes[0].Waiting[0].Reason != holdSettings || len(outcomes[0].Waiting[0].Edit) == 0 || outcomes[0].Installed != "1.4.2" {
+		t.Errorf("update --check -o json: %v\n%s", err, raw)
+	}
+	// differently status says it too.
+	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); !strings.Contains(status, "1.5.0 is ready, and its description changes the settings stack notes gives") || !strings.Contains(status, "+       EMAIL_URL: env:EMAIL_URL") {
+		t.Errorf("status:\n%s", status)
+	}
+
+	// The person changes the file as it says; a person's update takes 1.5.0.
+	file = setup(t, stackWith("    parts: [mail]\n    inputs: {address: notes.acme.com}\n    secrets: {EMAIL_URL: \"env:EMAIL_URL\"}\n"))
+	if out := mustCLI(t, "update", "notes", "-f", file); f.version != "1.5.0" {
+		t.Fatalf("after the change, a person's update takes 1.5.0, at %s:\n%s", f.version, out)
+	}
+	if st := f.record(t); len(st.Waiting) != 0 || st.Next != "" {
+		t.Errorf("nothing waits after the update: %+v", st)
 	}
 }

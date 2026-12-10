@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -39,6 +40,11 @@ func TestTheUpdatesSwitchWritesTheUpdatesBlock(t *testing.T) {
 	}
 	if up := st.Stacks[0].Updates; !up.Auto || !up.Ranged {
 		t.Errorf("updates after turning on = %+v", up)
+	}
+	// The sample makes up a version that waits for an OK, to try the view.
+	if up := st.Stacks[0].Updates; len(up.Waiting) != 1 || up.Waiting[0].Reason != holdDowntime || up.Waiting[0].Version != "0.18.47" ||
+		up.Waiting[0].Command != "differently update --accept-downtime openwork" || up.Checked == "" {
+		t.Errorf("the sample's waiting version = %+v", up.Waiting)
 	}
 
 	for _, step := range []struct {
@@ -126,5 +132,55 @@ func TestTheUpdatesSwitchWritesTheUpdatesBlock(t *testing.T) {
 	c, base, _ = stackConsole(t, strings.Replace(stackSetup, "oci://ghcr.io/different-ai/charts/openwork-ee", "./charts/openwork", 1), &sampleStackEngine{})
 	if st, _ := getStacks(t, c, base); st.Stacks[0].Updates != nil {
 		t.Errorf("a folder chart has updates: %+v", st.Stacks[0].Updates)
+	}
+}
+
+// The page's update view says what the stack's update record says waits
+// for a person, read where the stack runs, in the words and with the
+// commands differently status and differently update give. A version whose
+// downtime a person accepted for the updater is said as accepted.
+func TestTheUpdatesViewSaysWhatWaitsAndWhatToDo(t *testing.T) {
+	needHelm(t)
+	t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+	f := newFakeCluster(t, "lab")
+	p := newPublisher(t, f, testRef)
+	p.release("1.4.2", nil)
+	c, base, file := stackConsole(t, rangedStack("^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n")), nil)
+
+	// Before anything is deployed the record cannot be read: nothing waits.
+	st, _ := getStacks(t, c, base)
+	if up := st.Stacks[0].Updates; up == nil || len(up.Waiting) != 0 || up.Last != "" {
+		t.Fatalf("before the first deployment: %+v", up)
+	}
+	mustCLI(t, "apply", "-f", file)
+	archive, _ := packageChart("../../examples/stacks/notes", "1.5.0", func(name string, b []byte) []byte {
+		if name == "stack.yaml" {
+			return bytes.Replace(b, []byte("rolling: true"), []byte("rolling: false"), 1)
+		}
+		return b
+	})
+	p.release("1.5.0", archive)
+	mustCLI(t, "update", "-f", file, "--due")
+
+	st, raw := getStacks(t, c, base)
+	up := st.Stacks[0].Updates
+	if up == nil || len(up.Waiting) != 1 {
+		t.Fatalf("the view says nothing waits:\n%s", raw)
+	}
+	h := up.Waiting[0]
+	if h.Reason != holdDowntime || h.Why != "1.5.0 is ready and needs your OK because it stops the application for its migration (rolling: false)." ||
+		h.Command != "differently update --accept-downtime notes" || h.InWindow != "differently update --accept-downtime --in-window notes" ||
+		len(h.Do) != 2 || !strings.Contains(h.Do[1], "Or let the updater take it inside its window (every day, 02:00 for 3 hours, UTC)") || up.Checked == "" || !strings.Contains(up.Last, "1.4.2 applied") {
+		t.Errorf("the waiting version on the page = %+v, checked %q, last %q", h, up.Checked, up.Last)
+	}
+	if !strings.Contains(raw, `"waiting":[{"version":"1.5.0","reason":"downtime"`) {
+		t.Errorf("the page's data names the reason for an agent:\n%s", raw)
+	}
+
+	// Accepted for the window: the page says so, and asks no more.
+	mustCLI(t, "update", "notes", "-f", file, "--accept-downtime", "--in-window")
+	st, _ = getStacks(t, c, base)
+	if up := st.Stacks[0].Updates; len(up.Waiting) != 0 || !strings.HasPrefix(up.Accepted, "The downtime of 1.5.0 was accepted on") {
+		t.Errorf("after the acceptance = %+v", up)
 	}
 }

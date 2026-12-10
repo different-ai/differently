@@ -134,10 +134,12 @@ func TestCandidates(t *testing.T) {
 	if got := versionsOf(take); !slices.Equal(got, []string{"1.5.0"}) {
 		t.Fatalf("stable in ^1.4.0: %v (skipped %v)", got, skipped)
 	}
-	if !slices.ContainsFunc(skipped, func(s string) bool { return strings.HasPrefix(s, "2.0.0: outside the range") }) {
+	if !slices.ContainsFunc(skipped, func(s Skip) bool {
+		return s.Reason == SkipRange && strings.HasPrefix(s.Text, "2.0.0: outside the range")
+	}) {
 		t.Errorf("2.0.0 should be named as outside the range: %v", skipped)
 	}
-	if !slices.Contains(skipped, "1.4.3: yanked by its author") {
+	if !slices.Contains(skipped, Skip{"1.4.3", SkipYanked, "1.4.3: yanked by its author"}) {
 		t.Errorf("1.4.3 is newer than 1.4.2 and yanked, and should be named: %v", skipped)
 	}
 

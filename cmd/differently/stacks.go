@@ -470,10 +470,21 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	w.dep = d.Plan(name, s, on)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
-		return nil, errors.New(strings.Join(problems, "\n"))
+		return nil, &errPlanProblems{problems: problems, desc: d, version: w.chartVersion}
 	}
 	return w, nil
 }
+
+// errPlanProblems is a chart version the stack's entry cannot deploy as
+// written: the planner's problems, one per line, and the description that
+// gave them, so an update can say how the entry must change.
+type errPlanProblems struct {
+	problems []string
+	desc     *chart.Description
+	version  string
+}
+
+func (e *errPlanProblems) Error() string { return strings.Join(e.problems, "\n") }
 
 // Diff is what readStack does on a cluster once it has the chart: the way
 // in, the needs, the pull Secret, the release and the Secrets as the

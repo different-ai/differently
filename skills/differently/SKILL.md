@@ -197,7 +197,9 @@ access as `apply`. That job needs the CLI, `helm`, `tofu` or `terraform`,
 a sign-in with `apply`'s rights and every `env:` value the stack
 references; `--due` does nothing outside the window, so running it every
 15 minutes is fine. `differently update --check` says what would happen and
-why a version waits. A version that asks for something new, needs
+why a version waits; with `-o json`, each waiting version has a `reason`,
+the steps in `do` and the `command` that takes it. A version whose
+`stack.yaml` changed the entry's settings, asks for something new, needs
 downtime, or failed waits for a person.
 
 ## DNS for a stack's domain (Task G)

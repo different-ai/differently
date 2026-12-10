@@ -99,8 +99,15 @@ type updateStore struct {
 	// Next is the newest version the feed allowed at the last check, "" when
 	// the stack was current.
 	Next string `json:"next,omitempty"`
-	// Notes are why newer versions were not taken at the last check.
+	// Notes are why newer versions were not taken at the last check, one
+	// line each.
 	Notes []string `json:"notes,omitempty"`
+	// Waiting are the newer versions the last check left for a person:
+	// why, and what to do (update_holds.go).
+	Waiting []updateHold `json:"waiting,omitempty"`
+	// DowntimeAccepted is downtime a person accepted for the updater to
+	// take inside the window, nil when none is.
+	DowntimeAccepted *downtimeAcceptance `json:"downtimeAccepted,omitempty"`
 }
 
 // updateResult is one update's outcome.
@@ -120,6 +127,9 @@ func (r *updateResult) line() string {
 		result = r.Result
 	}
 	s := fmt.Sprintf("last: %s → %s %s, %s", r.From, r.To, result, r.At.Format("2 Jan 2006 15:04 MST"))
+	if r.From == "" {
+		s = fmt.Sprintf("last: %s %s, %s", r.To, result, r.At.Format("2 Jan 2006 15:04 MST"))
+	}
 	if r.By != "" {
 		s += ", by " + r.By
 	}
@@ -547,7 +557,10 @@ func recordApplied(ctx context.Context, m *manifest.Manifest, w *stackWork) erro
 	st.Asks = asksOf(w)
 	st.Held = slices.DeleteFunc(st.Held, func(v string) bool { return v == w.chartVersion })
 	st.Last = &updateResult{At: timeNow().UTC(), From: w.installed, To: w.chartVersion, Result: "applied", By: "a person, with differently apply"}
-	st.Next = ""
+	// What the last check left for a person is about the version that ran
+	// before: a version this one reaches or passes no longer waits.
+	st.Next, st.Notes = "", nil
+	st.Waiting = slices.DeleteFunc(st.Waiting, func(h updateHold) bool { return !chart.VersionBefore(w.chartVersion, h.Version) })
 	return rec.write(ctx, st)
 }
 

@@ -156,6 +156,13 @@ func (a *localConsole) stackView(ctx context.Context, f *consoleStackFile, e con
 			chartVersion = v.Chart.Version
 		}
 		u := consoleUpdatesOf(e, v.Feed, chartVersion)
+		// What waits for a person, where the stack runs. A record that
+		// cannot be reached, before the first deployment say, adds nothing.
+		if reader, ok := a.stackEngine().(stackUpdateReader); ok && e.Problem == "" && (u.Ranged || e.Stack.Updates != nil) {
+			if st, err := reader.updateRecord(ctx, m, e, choice); err == nil {
+				u.withRecord(st, time.Now())
+			}
+		}
 		v.Updates = &u
 	}
 	// What deploys it, when its repository does: diff's own line.

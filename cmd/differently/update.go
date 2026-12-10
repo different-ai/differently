@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,9 +25,9 @@ import (
 
 func updateCmd() *cobra.Command {
 	var file, stack string
-	var due, check, retry, inCluster, acceptDowntime bool
+	var due, check, retry, inCluster, acceptDowntime, inWindow bool
 	cmd := &cobra.Command{
-		Use:   "update",
+		Use:   "update [STACK]",
 		Short: "Move stacks to the newest version their range and signed feed allow",
 		Long: `Moves each stack whose version is a range, such as ^1.4.0, to the newest
 version the range allows. It takes the same steps as differently apply: the
@@ -41,6 +42,11 @@ something the installed one did not: a need, an input or a Secret key you
 supply. Run by a person, update takes such a version once the setup file
 gives what it asks for. The updater leaves it for a person.
 
+For each newer version it does not take, update says why and what to do:
+the change to the setup file when the new version's description changed
+its settings, the command that accepts its downtime, or the one that tries
+a held version again. -o json gives the same as data, under "waiting".
+
 With --due the command is the updater. It acts only on stacks with
 updates.auto, only inside their window, and only from a signed feed. The
 CronJob that differently apply installs in the cluster runs it. For a stack
@@ -54,11 +60,19 @@ Without --retry that version is held.
 A version that needs downtime waits for a person. That is a migration the
 chart says the old version cannot run on, or a rollout that cannot keep the
 application serving. --due leaves such a version. A person accepts it at a
-terminal or with --accept-downtime.
+terminal or with --accept-downtime. With --accept-downtime --in-window the
+person accepts it for the updater instead: nothing changes now, and the
+updater takes that version, for those reasons only, inside the window.
 
 ` + docsBase + `stacks/updates/`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				if stack != "" && stack != args[0] {
+					return fmt.Errorf("name one stack: %s or %s", args[0], stack)
+				}
+				stack = args[0]
+			}
 			if inCluster {
 				if err := writeInClusterKubeconfig(); err != nil {
 					return err
@@ -88,18 +102,29 @@ terminal or with --accept-downtime.
 			if acceptDowntime && due {
 				return errors.New("--accept-downtime is for a person: the updater never takes downtime on its own")
 			}
-			o := updateOptions{due: due, check: check, retry: retry, runner: runner, out: cmd.OutOrStdout(),
-				acceptDowntime: acceptDowntime, ask: func(q string) (bool, bool) { return askAtTerminal(cmd, q) }}
+			switch {
+			case inWindow && !acceptDowntime:
+				return errors.New("--in-window goes with --accept-downtime: it accepts a version's downtime for the updater to take inside the window")
+			case inWindow && (check || retry):
+				return errors.New("--in-window accepts downtime for the updater, which neither checks only nor retries a held version: leave out --check and --retry")
+			}
+			o := updateOptions{due: due, check: check, retry: retry, runner: runner, out: cmd.OutOrStdout(), json: flagOutput == "json",
+				acceptDowntime: acceptDowntime, inWindow: inWindow, ask: func(q string) (bool, bool) { return askAtTerminal(cmd, q) }}
+			if o.json {
+				// A question would break the JSON: there is no terminal to ask at.
+				o.ask = nil
+			}
 			srv := &stackServer{c: cli(), pools: map[string]string{}, templates: map[string]bool{}}
 			return runUpdates(ctx(), d.manifest, file, stack, srv, o)
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
-	cmd.Flags().StringVar(&stack, "stack", "", "update only this stack")
+	cmd.Flags().StringVar(&stack, "stack", "", "update only this stack (the same as naming it)")
 	cmd.Flags().BoolVar(&due, "due", false, "act as the updater: only stacks with updates.auto, inside their window, from a signed feed")
 	cmd.Flags().BoolVar(&check, "check", false, "say what would be updated, and change nothing")
 	cmd.Flags().BoolVar(&retry, "retry", false, "try again a version an earlier update failed on")
 	cmd.Flags().BoolVar(&acceptDowntime, "accept-downtime", false, "take a version that needs downtime without asking; without a terminal it is required (never with --due)")
+	cmd.Flags().BoolVar(&inWindow, "in-window", false, "with --accept-downtime: change nothing now, and let the stack's updater take that version, for those reasons only, inside its window")
 	cmd.Flags().BoolVar(&inCluster, "in-cluster", false, "reach the cluster with the pod's own service account (the updater's CronJob passes it)")
 	_ = cmd.Flags().MarkHidden("in-cluster")
 	return cmd
@@ -118,6 +143,29 @@ type updateOptions struct {
 	// none. The updater (--due) takes neither.
 	acceptDowntime bool
 	ask            func(question string) (asked, yes bool)
+	// inWindow records the downtime acceptance for the updater, and
+	// changes nothing else.
+	inWindow bool
+	// json prints each stack's outcome as data.
+	json bool
+}
+
+// updateOutcome is what update did, or would do, to one stack: what -o json
+// prints, and the lines the text says.
+type updateOutcome struct {
+	Stack     string `json:"stack"`
+	Installed string `json:"installed,omitempty"`
+	// Result is updated, up-to-date, would-update, stays (newer versions
+	// wait), accepted (downtime accepted for the updater), left (outside
+	// the window, another runner's, or one version) or failed.
+	Result string `json:"result"`
+	// To is the version updated to, or that would be.
+	To    string   `json:"to,omitempty"`
+	Lines []string `json:"lines"`
+	// Waiting are the newer versions not taken that a person can move on:
+	// why, and what to do.
+	Waiting []updateHold `json:"waiting,omitempty"`
+	Error   string       `json:"error,omitempty"`
 }
 
 // runUpdates updates every stack it is asked to, and fails when one failed.
@@ -148,15 +196,34 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		return nil
 	}
 	var failed []string
+	var all []updateOutcome
 	for _, name := range names {
-		lines, err := updateStack(ctx, m, file, name, srv, o)
+		out, err := updateStack(ctx, m, file, name, srv, o)
+		out.Stack = name
+		if out.Lines == nil {
+			out.Lines = []string{}
+		}
+		if err != nil {
+			out.Result, out.Error = "failed", err.Error()
+			failed = append(failed, name)
+		}
+		if o.json {
+			all = append(all, out)
+			continue
+		}
 		fmt.Fprintf(o.out, "stack/%s\n", name)
-		for _, l := range lines {
+		for _, l := range out.Lines {
 			fmt.Fprintf(o.out, "    %s\n", l)
 		}
 		if err != nil {
 			fmt.Fprintf(o.out, "    failed: %v\n", err)
-			failed = append(failed, name)
+		}
+	}
+	if o.json {
+		enc := json.NewEncoder(o.out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(all); err != nil {
+			return err
 		}
 	}
 	if len(failed) > 0 {
@@ -172,68 +239,84 @@ type candidate struct{ version, digest string }
 // cannot be taken from the installed one.
 const maxTried = 5
 
-// updateStack updates one stack and says what it did, line by line.
-func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, o updateOptions) ([]string, error) {
+// updateStack updates one stack and says what it did, line by line, and
+// each newer version it did not take with what a person does about it.
+func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, o updateOptions) (updateOutcome, error) {
 	s := m.Stacks[name]
+	out := updateOutcome{Result: "left"}
 	if !chart.IsRange(s.Version) {
-		return []string{fmt.Sprintf("version %s is one version, so there is nothing to choose; write a range such as ^%s to update", s.Version, strings.TrimPrefix(s.Version, "v"))}, nil
+		out.Lines = []string{fmt.Sprintf("version %s is one version, so there is nothing to choose; write a range such as ^%s to update", s.Version, strings.TrimPrefix(s.Version, "v"))}
+		return out, nil
 	}
 	r, err := chart.ParseRange(s.Version)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
+	hw := holdWordsOf(name, s, timeNow())
 	by := "a person, with differently update"
 	if o.due {
 		if s.Updates.RunnerOf() != o.runner {
-			return []string{fmt.Sprintf("left to the %s runner (updates.runner)", s.Updates.RunnerOf())}, nil
+			out.Lines = []string{fmt.Sprintf("left to the %s runner (updates.runner)", s.Updates.RunnerOf())}
+			return out, nil
 		}
 		win, err := updates.ParseWindow(s.Updates.Window)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		if open, _ := win.Open(timeNow()); !open {
-			return []string{fmt.Sprintf("outside its window (%s); it next opens at %s", win, win.Next(timeNow()).Format("Mon 2 Jan 15:04 MST"))}, nil
+			out.Lines = []string{fmt.Sprintf("outside its window (%s); it next opens at %s", win, win.Next(timeNow()).Format("Mon 2 Jan 15:04 MST"))}
+			return out, nil
 		}
 		by = "the updater in the cluster"
 		if o.runner == chart.RunnerExternal {
 			by = "an external runner, with differently update --due"
 		}
 	}
+	// --in-window accepts what the updater would take, so its rules apply:
+	// what it leaves for a person cannot be accepted for it.
+	unattended, rules := o.due, o.runner
+	if o.inWindow {
+		if s.Updates == nil || !s.Updates.Auto {
+			return out, fmt.Errorf("stack %s has no updates.auto, so no updater would take it inside a window: %s takes it now", name, hw.command("--accept-downtime"))
+		}
+		unattended, rules = true, s.Updates.RunnerOf()
+	}
 	// The record of updates is kept where the stack runs: in its
 	// namespace on a cluster, beside its state on a container service.
 	p, at, err := locateStack(ctx, m, file, name)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	rec, err := updateRecordAt(m, at)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	rel, err := p.Installed(ctx, at, "")
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	if rel == nil || rel.version == "" {
-		return nil, errors.New("it is not installed: differently apply installs it, and updates follow")
+		return out, errors.New("it is not installed: differently apply installs it, and updates follow")
 	}
 	if rel.status != "deployed" && rel.status != "failed" {
 		says := "Helm says the release is"
 		if p.Name() != platform.Cluster {
 			says = "its record on " + p.Name().Title() + " says it is"
 		}
-		return nil, fmt.Errorf("%s %s: another install or update has not finished", says, rel.status)
+		return out, fmt.Errorf("%s %s: another install or update has not finished", says, rel.status)
 	}
 	installed := rel.version
+	out.Installed = installed
 	st, err := rec.read(ctx)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	if st == nil {
 		st = &updateStore{}
 	}
 	now := timeNow().UTC()
 	save := func() error {
-		if o.check {
+		if o.check || o.inWindow {
 			return nil
 		}
 		st.Checked = &now
@@ -242,11 +325,24 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 
 	feed, err := readFeed(ctx, s, st)
 	if err != nil {
-		st.Notes = []string{err.Error()}
+		st.Notes, st.Waiting = []string{err.Error()}, nil
 		_ = save()
-		return nil, err
+		return out, err
 	}
-	var lines, notes []string
+	// notes are one line each, as the record keeps them; shown is what the
+	// text prints after the result, a hold with its steps.
+	var lines, notes, shown []string
+	note := func(n string) { notes, shown = append(notes, n), append(shown, n) }
+	hold := func(h updateHold) {
+		out.Waiting = append(out.Waiting, h)
+		notes, shown = append(notes, h.line()), append(shown, h.lines()...)
+	}
+	keep := func() { st.Notes, st.Waiting = notes, out.Waiting }
+	done := func(result string, more ...string) updateOutcome {
+		out.Result = result
+		out.Lines = append(append(lines, more...), shown...)
+		return out
+	}
 	if o.check && st.Last != nil {
 		lines = append(lines, st.Last.line())
 	}
@@ -255,12 +351,12 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 	}
 	var cands []candidate
 	if feed == nil {
-		if o.due {
-			return nil, errors.New("an update without a person needs a signed feed, and this stack trusts none: the installed chart names no update.feed, and the setup file gives no updates.feed and updates.keys")
+		if unattended {
+			return out, errors.New("an update without a person needs a signed feed, and this stack trusts none: the installed chart names no update.feed, and the setup file gives no updates.feed and updates.keys")
 		}
 		tags, err := registryVersions(ctx, s)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		for _, v := range r.Filter(tags) {
 			if chart.VersionBefore(installed, v) {
@@ -275,7 +371,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		}
 		seed, err := rec.seed(ctx)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		channel := ""
 		if s.Updates != nil {
@@ -287,84 +383,121 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		}
 		take, skipped := feed.Candidates(updates.Want{Range: r, Channel: channel, Installed: installed,
 			Held: held, Seed: seed})
-		if !o.due && !o.retry {
-			for i, s := range skipped {
-				if strings.HasSuffix(s, ": held, an earlier update to it failed") {
-					skipped[i] = s + ": differently update --retry tries it again"
-				}
+		for _, sk := range skipped {
+			if sk.Reason == updates.SkipHeld {
+				hold(failedHold(hw, sk.Version, st.Last))
+				continue
 			}
+			note(sk.Text)
 		}
-		notes = append(notes, skipped...)
 		for _, t := range take {
 			cands = append(cands, candidate{version: strings.TrimPrefix(t.Version, "v"), digest: t.Digest})
 		}
 	}
 	if len(cands) == 0 {
-		st.Next, st.Notes = "", notes
+		st.Next = ""
+		keep()
 		if err := save(); err != nil {
-			return nil, err
+			return out, err
 		}
-		return append(append(lines, fmt.Sprintf("up to date: %s is the newest version it may take", installed)), notes...), nil
+		return done("up-to-date", fmt.Sprintf("up to date: %s is the newest version it may take", installed)), nil
 	}
 
+	// The installed version's description, read once and only when a
+	// newer one refuses the stack's entry: it says what that one dropped.
+	var was *chart.Description
+	wasRead := false
 	for i, c := range cands {
 		if i == maxTried {
-			notes = append(notes, fmt.Sprintf("%d older versions were not tried in this run", len(cands)-maxTried))
+			note(fmt.Sprintf("%d older versions were not tried in this run", len(cands)-maxTried))
 			break
 		}
 		w, details, err := readStackAt(ctx, m, file, name, srv, &stackPin{version: c.version, digest: c.digest})
 		var from errUpdateFrom
+		var refused *errPlanProblems
 		switch {
 		case errors.As(err, &from):
-			notes = append(notes, fmt.Sprintf("%s: takes updates from %s on, and %s is installed", c.version, from.oldest, installed))
+			note(fmt.Sprintf("%s: takes updates from %s on, and %s is installed", c.version, from.oldest, installed))
+			continue
+		case errors.As(err, &refused):
+			if !wasRead {
+				was, wasRead = installedDescription(ctx, file, name, s, installed, feed), true
+			}
+			hold(settingsHold(hw, s, c.version, installed, was, refused))
 			continue
 		case err != nil:
-			notes = append(notes, fmt.Sprintf("%s: %s", c.version, firstLine(err.Error())))
+			hold(refusedHold(hw, c.version, err))
 			continue
 		}
-		if o.runner == chart.RunnerCluster {
+		if rules == chart.RunnerCluster {
 			if why := inClusterRefusal(w); why != "" {
-				notes = append(notes, fmt.Sprintf("%s: %s", c.version, why))
+				hold(updaterHold(hw, c.version, why))
 				continue
 			}
 		}
 		asks := asksOf(w)
 		switch extra := newAsks(st.Asks, asks); {
-		case st.Asks == nil && o.due:
-			notes = append(notes, fmt.Sprintf("%s: there is no record of what the installed version asks; differently apply records it, and updates follow", c.version))
-			st.Next, st.Notes = c.version, notes
+		case st.Asks == nil && unattended:
+			hold(recordHold(c.version))
+			st.Next = c.version
+			keep()
 			_ = save()
-			return append(lines, notes...), nil
-		case len(extra) > 0 && st.Asks != nil && o.due:
-			notes = append(notes, fmt.Sprintf("%s asks for %s, which a person decides: give it in the setup file if it needs a value, then run differently update --check and differently update", c.version, strings.Join(extra, "; ")))
+			return done("stays"), nil
+		case len(extra) > 0 && st.Asks != nil && unattended:
+			hold(asksHold(hw, c.version, extra))
 			continue
 		case len(extra) > 0 && st.Asks != nil:
-			lines = append(lines, fmt.Sprintf("%s asks for %s, which the installed version did not", c.version, strings.Join(extra, "; ")))
+			words := make([]string, len(extra))
+			for i, a := range extra {
+				words[i] = askWords(a)
+			}
+			lines = append(lines, fmt.Sprintf("%s asks for %s, which the installed version did not", c.version, strings.Join(words, "; ")))
 		}
+		out.To = c.version
 		// Downtime is a person's to accept: such a version waits for one.
 		if len(w.downtime) > 0 && !o.check {
-			why := make([]string, len(w.downtime))
-			for i, r := range w.downtime {
-				why[i] = r.Why
-			}
-			needs := fmt.Sprintf("%s needs downtime (%s)", c.version, strings.Join(why, "; "))
+			h := downtimeHold(hw, c.version, w.downtime)
 			switch {
+			case o.inWindow:
+				if c.digest == "" {
+					return done("left"), fmt.Errorf("%s comes from no signed feed, so there is no chart to hold an acceptance to: %s takes it now", c.version, h.Command)
+				}
+				reasons := make([]string, len(w.downtime))
+				for i, r := range w.downtime {
+					reasons[i] = r.Why
+				}
+				st.DowntimeAccepted = &downtimeAcceptance{Version: c.version, Digest: c.digest, Reasons: reasons, At: now,
+					By: "a person, with differently update --accept-downtime --in-window"}
+				if err := rec.write(ctx, st); err != nil {
+					return done("left"), err
+				}
+				when := "in its next window"
+				if hw.next != "" {
+					when += ", " + hw.next
+				}
+				return done("accepted", fmt.Sprintf("accepted the downtime of %s (%s): nothing changed now, and the updater takes %s %s. A newer version, another chart or another reason waits for a person again", c.version, strings.Join(reasons, "; "), c.version, when)), nil
+			case o.due && st.DowntimeAccepted.covers(c, w.downtime):
+				by += ", taking the downtime a person accepted on " + st.DowntimeAccepted.At.Format("2 Jan 2006 15:04 MST")
 			case o.due:
-				notes = append(notes, needs+", which a person decides: differently update --accept-downtime takes it")
+				hold(h)
 				continue
 			case o.acceptDowntime:
 			default:
 				asked, yes := false, false
 				if o.ask != nil {
-					asked, yes = o.ask(needs + ". Update anyway? [y/N] ")
+					asked, yes = o.ask(fmt.Sprintf("%s needs downtime (%s). Update anyway? [y/N] ", c.version, downtimeWhy(w.downtime)))
 				}
 				if !asked {
-					return append(lines, notes...), fmt.Errorf("%s, and there is no terminal to ask at: nothing was changed. differently update --accept-downtime takes it", needs)
+					out.Waiting = append(out.Waiting, h)
+					return done("stays"), fmt.Errorf("%s needs downtime (%s), and there is no terminal to ask at: nothing was changed. %s takes it", c.version, downtimeWhy(w.downtime), h.Command)
 				}
 				if !yes {
-					return append(lines, notes...), errors.New("the downtime was not accepted: nothing was changed")
+					return done("stays"), errors.New("the downtime was not accepted: nothing was changed")
 				}
 			}
+		}
+		if o.inWindow {
+			return done("left", fmt.Sprintf("%s needs no downtime, so there is nothing to accept: the updater takes it inside its window", c.version)), nil
 		}
 
 		if o.check {
@@ -379,25 +512,29 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 				lines = append(lines, "  "+l)
 			}
 			if len(w.downtime) > 0 {
-				lines = append(lines, "  the updater leaves it for a person: differently update --accept-downtime takes it")
+				// The updater leaves it, and a person accepts it.
+				hold(downtimeHold(hw, c.version, w.downtime))
 			}
-			return append(lines, notes...), nil
+			return done("would-update"), nil
 		}
 
 		// The images must still be the ones read: a tag that moved stops
 		// the update before anything changes, and holds nothing.
 		if err := w.checkImages(ctx); err != nil {
-			st.Notes = notes
+			keep()
 			_ = save()
-			return lines, fmt.Errorf("to %s: %w", c.version, err)
+			return done("stays"), fmt.Errorf("to %s: %w", c.version, err)
 		}
+		// An acceptance is for one try: whatever happens, the next
+		// version that needs downtime waits for a person again.
+		st.DowntimeAccepted = nil
 		fmt.Fprintf(stackProgress, "Updating %s from %s to %s\n", name, installed, c.version)
 		if err := w.platform.Apply(ctx, w); err != nil {
 			st.Held = appendNew(st.Held, c.version)
 			st.Last = &updateResult{At: now, From: installed, To: c.version, Result: "failed", Detail: firstLine(err.Error()), By: by}
-			st.Notes = notes
+			keep()
 			_ = save()
-			return lines, fmt.Errorf("to %s: %w. %s is held: it is not tried again, and a person decides", c.version, err, c.version)
+			return done("failed"), fmt.Errorf("to %s: %w. %s is held: it is not tried again, and a person decides", c.version, err, c.version)
 		}
 		watch := manifest.WatchOf(s.Updates)
 		fmt.Fprintf(stackProgress, "Watching %s for %s\n", name, watch)
@@ -418,9 +555,10 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 				result.Result, result.Detail = "failed", err.Error()+"; its migration cannot be undone, so it was not rolled back"
 				outcome = fmt.Errorf("%s did not stay healthy (%v). Its migration cannot be undone, so it was left in place and is held: a person decides", c.version, err)
 			}
-			st.Last, st.Notes = result, notes
+			st.Last = result
+			keep()
 			_ = save()
-			return lines, outcome
+			return done("failed"), outcome
 		}
 		// The version that is now installed was checked against the feed:
 		// its keys are the ones trusted from here on.
@@ -430,17 +568,37 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		st.Asks = asks
 		st.Held = slices.DeleteFunc(st.Held, func(v string) bool { return v == c.version })
 		st.Last = &updateResult{At: now, From: installed, To: c.version, Result: "updated", By: by}
-		st.Next, st.Notes = "", notes
+		st.Next = ""
+		keep()
 		if err := save(); err != nil {
-			return nil, err
+			return out, err
 		}
-		return append(append(lines, fmt.Sprintf("updated %s → %s, and it stayed healthy for %s", installed, c.version, watch)), notes...), nil
+		return done("updated", fmt.Sprintf("updated %s → %s, and it stayed healthy for %s", installed, c.version, watch)), nil
 	}
-	st.Next, st.Notes = "", notes
+	out.To = ""
+	// The newest version that waits is what the stack would move to once
+	// a person acts.
+	st.Next = ""
+	if len(out.Waiting) > 0 {
+		st.Next = out.Waiting[0].Version
+	}
+	keep()
 	if err := save(); err != nil {
-		return nil, err
+		return out, err
 	}
-	return append(append(lines, fmt.Sprintf("%s stays: no newer version can be taken now", installed)), notes...), nil
+	if o.inWindow {
+		return done("left", fmt.Sprintf("nothing accepted: no newer version is one the updater may take now, so %s stays", installed)), nil
+	}
+	return done("stays", fmt.Sprintf("%s stays: no newer version can be taken now", installed)), nil
+}
+
+// downtimeWhy is the reasons for downtime, in diff's words, on one line.
+func downtimeWhy(reasons []downtimeReason) string {
+	why := make([]string, len(reasons))
+	for i, r := range reasons {
+		why[i] = r.Why
+	}
+	return strings.Join(why, "; ")
 }
 
 // reversible says whether rolling a chart back is safe: its migration can
