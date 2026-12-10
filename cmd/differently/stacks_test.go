@@ -63,8 +63,9 @@ type fakeCluster struct {
 	// version; a version not here is the example chart packaged.
 	archives map[string][]byte
 	// notReady makes the release's workloads report no ready pod.
-	notReady  bool
-	rollbacks int
+	notReady   bool
+	rollbacks  int
+	uninstalls int
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
@@ -93,6 +94,21 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
+	case name == "kubectl" && strings.Contains(command, " get ") && strings.HasSuffix(command, " --ignore-not-found -o name") && strings.Contains(command, "/"):
+		// Objects named as kind/name: those that exist, as -o name prints them.
+		var out []string
+		for _, a := range args {
+			short, objectName, found := strings.Cut(a, "/")
+			if !found {
+				continue
+			}
+			for kind, printed := range fakeKubectlNames {
+				if _, ok := f.labels[kind+" "+flag(args, "--namespace")+"/"+objectName]; ok && strings.ToLower(kind) == short {
+					out = append(out, printed+"/"+objectName)
+				}
+			}
+		}
+		return strings.Join(out, "\n"), nil
 	case command == "kubectl config get-contexts -o name":
 		return strings.Join(f.contexts, "\n"), nil
 	case name == "helm" && args[0] == "list":
@@ -233,6 +249,10 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
 			f.labels[it.Kind+" "+id] = it.Metadata.Labels
+			if it.Kind == "StatefulSet" {
+				// The claim of its one pod's disk.
+				f.labels["PersistentVolumeClaim "+it.Metadata.Namespace+"/data-"+it.Metadata.Name+"-0"] = map[string]string{}
+			}
 			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" || it.Kind == "Deployment" {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
@@ -275,6 +295,12 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			}
 		}
 		return os.WriteFile(filepath.Join(flag(args, "--destination"), "notes-"+v+".tgz"), archive, 0o644)
+	case name == "helm" && args[0] == "uninstall":
+		f.release, f.version, f.uninstalls = nil, "", f.uninstalls+1
+		return nil
+	case name == "gcloud" && f.cloud != nil:
+		_, err := f.cloud(command)
+		return err
 	case name == "helm" && args[0] == "rollback":
 		f.rollbacks++
 		f.version = f.previous
@@ -357,7 +383,8 @@ var (
 	fakeKinds = map[string]string{"deployment": "Deployment", "service": "Service", "networkpolicy": "NetworkPolicy",
 		"serviceaccount": "ServiceAccount", "secret": "Secret"}
 	fakeKubectlNames = map[string]string{"Deployment": "deployment.apps", "Service": "service",
-		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret"}
+		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret",
+		"StatefulSet": "statefulset.apps", "PersistentVolumeClaim": "persistentvolumeclaim"}
 )
 
 func copyDir(from, to string) error {

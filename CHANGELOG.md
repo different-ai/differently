@@ -6,6 +6,35 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **A trial comes down in two reviewed steps.** `differently remove STACK`
+  takes a stack away: a snapshot of each managed need whose recipe has
+  one, then the updater, the Helm release or the container-service
+  deployment, the stack's Secrets, the needs it runs as containers, and
+  its managed needs with the stack identity. `differently cloud destroy
+  TARGET` then destroys what the target's stacks shared; deletes the
+  cluster's namespaces with LoadBalancer Services or volume claims, with
+  each volume set to `Delete`, so the cloud removes the load balancers and
+  disks before the cluster goes; destroys the cluster and network in the
+  target's state; and deletes the state bucket unless `--keep-state-bucket`
+  is given. On Google Cloud it first turns off Terraform's deletion
+  protection on the GKE cluster in the state. Like `cloud dns apply`, each
+  prints what it deletes, what data is lost and what it keeps, with a
+  review value, and runs only that plan with `--review VALUE`; `-o json`
+  prints the same. `remove` refuses while the state says a need has
+  deletion protection on, and says how to lift it; it keeps Cloud SQL's
+  final backup (30 days) unless `--no-final-backup` turns it off first;
+  it deletes Cloud Run secrets older charts left; it never deletes an
+  `existing:` need and names each DNS entry that still points at the
+  stack. `cloud destroy` refuses while a stack is deployed on the target
+  or the cluster cannot be read. When the cloud says a resource in the
+  state is gone, or the tool could not save a state, the error gives the
+  `state rm`, `force-unlock` and `state push` commands filled in.
+  Neither edits the setup file. Tested against fakes only
+  ([remove a stack](docs/stacks/deploy.md#remove-a-stack),
+  [destroy a target](docs/guides/infrastructure-file.md#destroy-a-target)).
+
 ### Fixed
 
 - **The local console shows what runs from a setup file no project owns.**

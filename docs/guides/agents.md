@@ -121,7 +121,8 @@ can have a DNS entry, and either automatic updates or GitHub Actions.
 | Have new releases of that application install themselves | Automatic updates from the chart's signed update feed, inside a window | [F](#task-f-keep-a-stack-up-to-date-automatically) |
 | Reach the application at their own domain | A DNS entry that names the stack | [G](#task-g-point-a-domain-at-a-stack) |
 | Review each change on a pull request and deploy it on merge | The GitHub Actions workflow `differently setup ci github` writes | [H](#task-h-deploy-stacks-from-github-actions) |
-| Change Differently itself | | [I](#task-i-change-differently-itself) |
+| Take a trial or a test install down: a stack, then the target's cluster and network | `differently remove`, then `differently cloud destroy`, each one reviewed step | [I](#task-i-take-a-stack-or-a-target-down) |
+| Change Differently itself | | [J](#task-j-change-differently-itself) |
 
 Questions that decide between options:
 
@@ -149,7 +150,9 @@ in `~/.differently/cache`), and may run without asking:
 `differently --version`, `doctor`, `tools`, `discover`, `installation`,
 `open`, `init`, `fmt`, `chart check`, `diff`, `diff --offline`,
 `cloud diff`, `cloud render`, `cloud estimate`, `cloud inventory`,
-`render`, `status`, `update --check`, `cloud dns diff`,
+`render`, `status`, `update --check`, `cloud dns diff`, `remove` and
+`cloud destroy` without `--review` (they print the plan and the review
+value),
 `cloud bootstrap` (it writes files and a link, and creates nothing until
 someone approves the link), `console` and `console --practice`.
 
@@ -158,7 +161,9 @@ Ask first for each of these:
 | Command | What it does |
 |---|---|
 | `differently cloud apply --yes` | Creates or changes each target's network, NAT gateway, state bucket and, when one is needed, a cluster with its nodes. Billable. Show `differently cloud diff` first, and `differently cloud estimate`, which prices what each target gets: a cluster's nodes, or without one the NAT gateway on AWS and each stack's services and load balancer. |
-| `differently apply` | Deploys each stack: load balancers, running services, managed databases, caches and buckets, and on a container service the health job. Billable, and no command removes a stack afterwards: taking it out of the file removes nothing. It also writes the stack's secrets into the cloud's secret store, and changes the server's pools, policy and templates when the file names them. Show `differently diff` first. |
+| `differently apply` | Deploys each stack: load balancers, running services, managed databases, caches and buckets, and on a container service the health job. Billable. Taking a stack out of the file removes nothing: `differently remove` does. It also writes the stack's secrets into the cloud's secret store, and changes the server's pools, policy and templates when the file names them. Show `differently diff` first. |
+| `differently remove STACK --review VALUE` | Deletes a stack: its deployment, its Secrets and the generated keys in them, its managed databases, caches and buckets after a snapshot of each the recipe can take, and the needs it runs as containers. What a database gets after its snapshot, and everything in a need with no snapshot, is lost. Show the plan `differently remove STACK` prints first, with what it says is lost. |
+| `differently cloud destroy TARGET --review VALUE` | Destroys a target's cluster with everything on it, its network, what the stacks shared, what `remove` kept on ECS, and the state bucket. It cannot be undone. Show the plan `differently cloud destroy TARGET` prints first. |
 | `differently update` | Moves a stack to a newer version: a database snapshot, the migration, then the new version. |
 | `differently cloud dns apply NAME --review VALUE` | Writes public DNS records in the person's zone. |
 | `differently setup ci github --create` | Creates identities in each target's cloud (IAM roles, a workload identity pool and service accounts, managed identities). Not billed, but it changes who may sign in to the account. |
@@ -896,7 +901,72 @@ workflow is checked with golden files and actionlint; it has not run on
 GitHub or signed in to a real cloud account yet. Details: [deploy stacks
 from GitHub Actions](../stacks/ci.md).
 
-### Task I: change Differently itself
+### Task I: take a stack or a target down
+
+Use it to clean up a trial or a test install. Ask first: which stacks, and
+whether the target's cluster and network go too. Everything here deletes
+things that cannot be brought back: show each plan and wait for a clear yes
+for it.
+
+1. Read what removing each stack deletes, loses and keeps, with its review
+   value:
+
+   ```bash
+   differently remove notes
+   ```
+
+   Report the snapshots it takes, each `data lost:` line, each `kept:` line
+   (volumes billed until deleted, the namespace, a Cloud SQL final backup
+   kept 30 days) and each `dns:` line. A line starting with `!` is a
+   refusal: deletion protection on a managed need, as `small` and
+   `production` set it. Lifting it is the person's decision: they set
+   `deletionProtection: false` under `stacks.notes.needs.ROLE`, then
+   `differently apply`, then the plan again. Keeping Cloud SQL's final
+   backup is the default; ask before planning with `--no-final-backup`,
+   which drops it.
+
+2. After a yes for that plan:
+
+   ```bash
+   differently remove notes --review VALUE
+   ```
+
+   A value from an older plan is refused: plan again. When a step fails it
+   says what was done; the next plan lists only what is left. An error that
+   names a `tofu ... state rm`, `force-unlock` or `state push` command
+   gives it filled in: show it to the person and run it only on a yes,
+   since it changes the state. Then take
+   `stacks.notes` out of the setup file, or the next `apply` deploys it
+   again, and delete the records each `dns:` line names with the DNS
+   provider's own tools.
+
+3. Once no stack is left on the target, read what destroying it deletes:
+
+   ```bash
+   differently cloud destroy aws
+   ```
+
+   It refuses while a stack is deployed there, and names it: go back to
+   step 1. It also refuses a cluster it cannot read: run `differently
+   cloud connect --target aws`, then plan again. Before the cluster it
+   deletes its volumes' disks and its load balancers, listed as data lost;
+   `--keep-state-bucket` keeps the state bucket. After a yes for the plan:
+
+   ```bash
+   differently cloud destroy aws --review VALUE
+   ```
+
+   It waits until the cluster and the network are gone, which can take
+   many minutes: run it in the background. Check: `differently cloud
+   destroy aws` again says `Nothing to destroy`. A `kept:` line names what
+   stays, such as the kubectl context and, on Azure, the resource group.
+
+`-o json` prints each plan with `deletes`, `dataLost`, `kept`, `refused`
+and `review`. Neither command changes the setup file. Both are tested
+against fakes only. Details: [remove a stack](../stacks/deploy.md#remove-a-stack)
+and [destroy a target](infrastructure-file.md#destroy-a-target).
+
+### Task J: change Differently itself
 
 Read [`AGENTS.md`](../../AGENTS.md) in the repository. It says where to
 branch, what to run before pushing, and where each part of the code lives.

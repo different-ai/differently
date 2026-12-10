@@ -364,8 +364,10 @@ is the cloud's answer to one read-only call (`aws eks describe-cluster`,
 that has one keeps it, though no rule needs it, and its stacks stay on it
 unless their `runsOn` says otherwise. A plan that would remove a cluster
 the target's state holds, as one for a renamed `cluster.name` would, is
-refused and nothing is applied. Removing a cluster is yours to do, once
-nothing runs on it; the next apply then gives the target its network alone.
+refused and nothing is applied. Removing a cluster alone is yours to do,
+once nothing runs on it; the next apply then gives the target its network
+alone. [`differently cloud destroy`](#destroy-a-target) takes the whole
+target.
 The same holds for anything else the state holds and the network's files do
 not declare, such as a network made under other fields or a resource added
 to the state by hand: the plan is refused, naming it, and you put the fields
@@ -694,7 +696,7 @@ kit](../../deploy/github-actions/README.md) already runs.
 | Resources | A VPC network named for the cluster with one subnet (`10.42.0.0/20`, pods `10.44.0.0/14`, services `10.43.0.0/20`); a service account for the nodes with `roles/container.defaultNodeServiceAccount`; a GKE cluster with no default node pool; a node pool named `differently` | A virtual network (`10.224.0.0/12`) with a `nodes` subnet and a `private-endpoints` subnet; the private DNS zones `privatelink.mysql.database.azure.com` and `privatelink.blob.core.windows.net`, linked to that network (a resource group holds one zone of a name, so the cluster owns them and every stack's managed MySQL and bucket uses them); a user-assigned identity with `Network Contributor` on that network; an AKS cluster with a `nodepool1` system pool, fixed node provisioning (no auto-provisioning) and the `stable` automatic upgrade channel, so Azure keeps its Kubernetes version supported. The resource group is not in the configuration || A VPC (`10.42.0.0/16`) with two public and two private subnets in two zones, an internet gateway and one NAT gateway; cluster and node IAM roles; the EKS cluster and its OIDC provider; the VPC CNI, Pod Identity agent, CoreDNS, kube-proxy and EBS CSI driver add-ons; Pod Identity roles for the EBS CSI driver and for the AWS Load Balancer Controller (the controller itself is not installed); a managed node group in the private subnets |
 | Cluster settings | VPC-native, regular channel, Dataplane V2, Workload Identity, nodes as their own service account with the `cloud-platform` scope, Workload Identity metadata on nodes | Azure CNI overlay, Cilium dataplane and network policy, OIDC issuer and workload identity, its own identity, no SSH key | public and private API endpoint, API and ConfigMap access entries, VPC CNI network policy, Amazon Linux 2023 nodes at a fixed size |
 | Outputs | `cluster_id`, `connect` (the `gcloud container clusters get-credentials` command), `cluster` (name, id, endpoint, location, workload pool) and `network` (the network, subnet and region, which a stack's database or cache joins) | `cluster_id`, `connect` (the `az aks get-credentials` command), `cluster` (name, id, resource group, OIDC issuer) and `network` (the network and its two subnets; a stack's database or cache puts its private endpoint in `private-endpoints`; `private_dns_zones` gives the linked zones' IDs by zone name) | `cluster_id`, `connect` (the `aws eks update-kubeconfig` command), `cluster` (name, ARN, endpoint, OIDC provider) and `network` (the VPC, its private subnets and the nodes' security groups, which a stack's database or cache joins; without a cluster the VPC and its private and public subnets, and a stack's own security group on ECS takes the nodes' place) |
-| Removing it | `deletion_protection = true` on the cluster, which Differently always renders: delete the cluster with `gcloud container clusters delete`, then `tofu destroy -var differently_tool=tofu` (or `terraform`) in the target's rendered folder for the network and service account; the state bucket is left | `tofu destroy -var differently_tool=tofu` (or `terraform`) in the target's rendered folder, after `init -backend-config=backend.hcl`; the resource group and its storage account are left. For a dedicated group, `az group delete` removes everything, the state included | `tofu destroy -var differently_tool=tofu` (or `terraform`, whichever wrote the state) in the target's rendered folder, after `init -backend-config=backend.hcl`; the state bucket is left, and Differently has no destroy command yet |
+| Removing it | [`differently cloud destroy`](#destroy-a-target). Differently always renders `deletion_protection = true` on the cluster, a field of Terraform's own: destroy turns it off in the state first | [`differently cloud destroy`](#destroy-a-target); the resource group is left. For a dedicated group, `az group delete` removes everything, the state included | [`differently cloud destroy`](#destroy-a-target) |
 
 ### Determinism and ownership
 
@@ -723,6 +725,66 @@ serve both tools.
 
 **The files own what they create.** Applying them again updates resources
 to match, which `apply --add-only` never does. Review the plan.
+
+## Destroy a target
+
+`differently cloud destroy TARGET` undoes what `cloud apply` made for one
+target, in one reviewed step, as `differently remove` takes a stack away:
+
+```bash
+differently cloud destroy aws
+differently cloud destroy aws --review VALUE
+```
+
+Without `--review` it reads every state in the target's state bucket and
+prints what it would destroy, with a review value. It changes nothing.
+With the value it reads everything again and runs only a plan with the same
+value. `-o json` prints the same plan. In order, it destroys:
+
+1. what `differently remove` kept of a stack on ECS (its volume, its
+   logs, its security group and certificates, and its backup vault after
+   every recovery point in it, which AWS refuses to delete the vault
+   with), and what the target's stacks shared once none is left (the
+   health job, the Container Apps environment), each from its own state
+   with a configuration that declares only the provider;
+2. on the cluster, what makes things on the cloud that no state holds and
+   that a cluster deleted under them leaves behind, still billed: it sets
+   every volume to reclaim policy `Delete`, deletes the namespaces that
+   hold the claims of volumes or LoadBalancer Services (the ingress
+   controller's and the stacks' namespaces) with everything in them, and
+   waits until each volume is gone. The cloud then deletes the disks and
+   the load balancers with their forwarding rules itself. The plan lists
+   each volume as data lost; a volume bound to no claim is never released,
+   so the plan names it on a `kept:` line instead;
+3. on Google Cloud, Terraform's deletion protection on the GKE cluster,
+   turned off in the state first: the destroy that follows must be the one
+   reviewed, or it stops;
+4. the cluster, the network and everything else in the target's state,
+   with the installed OpenTofu or Terraform;
+5. the state bucket with every version of every state in it, or on Azure
+   the state's storage account. `--keep-state-bucket` keeps it, with its
+   emptied states, and the plan says so on a `kept:` line.
+
+When the tool cannot save a state half way, as when a sign-in expires, the
+error says what to run before anything else, filled in: `tofu -chdir=DIR
+force-unlock ID` when the run left the state locked, then `tofu -chdir=DIR
+state push errored.tfstate`.
+
+It refuses, and destroys nothing, while a stack is deployed on the target:
+a stack of the setup file whose platform has it, a stack's needs state that
+still holds resources, or a stack's state that still runs a service, a job,
+an app or a load balancer. It names the stack and says to run `differently
+remove` first. It also refuses a state in the bucket that it does not know,
+and a cluster it cannot read through the target's kubectl context, since
+what that cluster made would outlive it: connect kubectl with `differently
+cloud connect`, or, for a cluster that cannot be reached at all, pass
+`--skip-cluster-cleanup`, and the plan says what may be left.
+The plan lists as data lost what `remove` kept on ECS. It keeps the
+existing network a target names, the Azure resource group, a cluster the
+state does not hold (made by `--add-only`, say) and the kubectl context.
+On Cloud Run and Container Apps what `remove` kept left the state, so it
+stays in the account. Tested against a fake tool and fake cloud CLIs;
+nothing has been destroyed on a cloud.
 
 ## Install a target from a browser
 
@@ -837,15 +899,15 @@ labels, and `--compare` reports drift against a saved copy.
 
 - On-premises and VM layouts such as [Azure VMs](../deploy/azure-vms.md),
   [Google Cloud VMs](../deploy/gcp-vms.md) and [AWS VMs](../deploy/aws-vms.md).
-- `differently cloud destroy`: remove a cluster with the tool, as above.
 - Arm node groups on AWS: the node group's image is x86_64.
 - KVM node pools for Fast Sandbox microVMs.
 - Managed databases, registries and secret stores. The default control plane
   uses SQLite on a persistent volume and needs none of them.
 - An automatic redirect from HTTP to HTTPS and
   certificates for a name that does not resolve publicly (the DNS challenge).
-- Deleting what `apply` created: use the tool's `destroy`, as the table
-  above says.
+- Destroying a cluster alone and keeping the target's network:
+  [`cloud destroy`](#destroy-a-target) takes the whole target. Use the
+  tool's `destroy -target` in the rendered folder, as the table above says.
 - In an [existing network](#an-existing-network), what the checks cannot
   see: whether another cluster already uses a Google Cloud Service range;
   whether an Azure virtual network is already linked to a private DNS zone

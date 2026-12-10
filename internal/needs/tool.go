@@ -126,6 +126,9 @@ type Change struct {
 	// Removed marks a need's own resource whose need the request no longer
 	// has as a managed one: it would be deleted because it left the file.
 	Removed bool
+	// FinalBackupDays is how long Cloud SQL keeps the backup it takes of
+	// an instance this change deletes; 0 when it takes none.
+	FinalBackupDays int
 }
 
 // Plan is what applying would do.
@@ -144,6 +147,10 @@ type Plan struct {
 	// could not look for what an earlier apply may have left: why it could
 	// not. Nothing is planned, and nothing is deleted.
 	Unchecked string
+	// Protected says, for each resource the plan would delete that its
+	// cloud refuses to delete as it is now, why: read from the state, not
+	// from the setup file, which may say otherwise until it is applied.
+	Protected []string
 	saved     []byte
 }
 
@@ -155,6 +162,10 @@ type PlanOptions struct {
 	CreateState bool
 	// NoLock plans without taking the state's lock (tfrun.PlanOptions).
 	NoLock bool
+	// Destroy plans deleting everything the state holds (the tool's
+	// -destroy): differently remove. It never creates the state bucket;
+	// with none, nothing was applied and the plan is empty.
+	Destroy bool
 }
 
 // Empty reports whether applying would change nothing.
@@ -218,12 +229,18 @@ func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir st
 	if err != nil {
 		return Plan{}, err
 	}
+	if opts.Destroy && opts.CreateState {
+		return Plan{}, errors.New("a plan that destroys may not create the state bucket")
+	}
 	exists, err := e.stateBucketExists(ctx, req)
 	if err != nil {
 		return Plan{}, err
 	}
 	preview := ""
 	switch {
+	case !exists && opts.Destroy:
+		// No bucket, so no state: nothing to destroy.
+		return Plan{Tool: tool, Dir: dir}, nil
 	case exists:
 	case opts.CreateState:
 		if err := e.createStateBucket(ctx, req); err != nil {
@@ -252,6 +269,9 @@ func (e *Engine) planDir(ctx context.Context, req Request, tool ToolInfo, dir st
 	defer cleanup()
 	args := append(append([]string{"plan", "-input=false"}, tfrun.LockArgs(noLock)...), "-out="+planFile, "-var", "differently_tool="+tool.Name)
 	args = append(args, extra...)
+	if opts.Destroy {
+		args = append(args, "-destroy")
+	}
 	_, stderr, err := e.tool(ctx, req, tool, dir, args...)
 	if err != nil {
 		return Plan{}, toolProblem(req, tool, dir, "plan", stderr, err)
@@ -328,7 +348,11 @@ func (e *Engine) Apply(ctx context.Context, req Request, plan Plan) error {
 	defer cleanup()
 	_, stderr, err := e.tool(ctx, req, plan.Tool, plan.Dir, "apply", "-input=false", "-lock-timeout=20s", planFile)
 	if err != nil {
-		return toolProblem(req, plan.Tool, plan.Dir, "apply", stderr, err)
+		problem := toolProblem(req, plan.Tool, plan.Dir, "apply", stderr, err)
+		if hint := tfrun.RecoveryHint(plan.Tool.Name, plan.Dir, stderr); hint != "" {
+			return fmt.Errorf("%w. %s", problem, hint)
+		}
+		return problem
 	}
 	return nil
 }
@@ -681,9 +705,35 @@ func (e *Engine) Outputs(ctx context.Context, req Request) (map[string]Connectio
 // its name once it is complete. Restoring is never automatic: RestoreHelp
 // says how.
 func (e *Engine) Snapshot(ctx context.Context, req Request, role, stamp string) (string, error) {
-	res, err := e.Resolve(req)
+	name, commands, err := e.snapshotCommands(req, role, stamp)
 	if err != nil {
 		return "", err
+	}
+	for _, cmd := range commands {
+		args := cmd[1:]
+		if req.Target.CLIProfile != "" && cmd[0] == "aws" {
+			args = append(append([]string{}, args...), "--profile", req.Target.CLIProfile)
+		}
+		if _, stderr, err := e.runner().Run(ctx, Command{Name: cmd[0], Args: args, Progress: e.Progress}); err != nil {
+			return "", cliProblem(req, string(stderr), err)
+		}
+	}
+	return name, nil
+}
+
+// CanSnapshot says whether Snapshot can take a snapshot of a need: nil
+// when it can, else why not. It runs nothing.
+func (e *Engine) CanSnapshot(req Request, role string) error {
+	_, _, err := e.snapshotCommands(req, role, "check")
+	return err
+}
+
+// snapshotCommands are the commands that take a snapshot of a need, and
+// the snapshot's name.
+func (e *Engine) snapshotCommands(req Request, role, stamp string) (string, [][]string, error) {
+	res, err := e.Resolve(req)
+	if err != nil {
+		return "", nil, err
 	}
 	for _, n := range res.Needs {
 		if n.Role != role {
@@ -691,32 +741,23 @@ func (e *Engine) Snapshot(ctx context.Context, req Request, role, stamp string) 
 		}
 		switch n.Provider {
 		case ProviderExisting:
-			return "", refuse("Confirm that a backup exists before updating.", "Differently cannot snapshot the %s of stack %s: it is one you run (`existing:`).", role, req.Stack)
+			return "", nil, refuse("Confirm that a backup exists before updating.", "Differently cannot snapshot the %s of stack %s: it is one you run (`existing:`).", role, req.Stack)
 		case ProviderContainer:
-			return "", refuse("", "The bundled %s of stack %s has no snapshot yet.", role, req.Stack)
+			return "", nil, refuse("", "The bundled %s of stack %s has no snapshot yet.", role, req.Stack)
 		}
 		r := findRecipe(n.Type, req.Target.Cloud)
 		if r.snapshot == nil {
-			return "", refuse("", "The %s recipe on %s has no snapshot.", n.Type, req.Target.Cloud)
+			return "", nil, refuse("", "The %s recipe on %s has no snapshot.", n.Type, req.Target.Cloud)
 		}
 		c := renderContext{req: req, role: role, need: n, name: r.nameOf(req, role), recipe: r, version: n.Version}
 		name := shorten(c.name+"-"+snapshotPart(req.StackVersion)+"-"+snapshotPart(stamp), 63)
 		commands := r.snapshot(c, name)
 		if len(commands) == 0 {
-			return "", refuse("", "The %s of stack %s has no snapshot at this size on %s.", role, req.Stack, req.Target.Cloud)
+			return "", nil, refuse("", "The %s of stack %s has no snapshot at this size on %s.", role, req.Stack, req.Target.Cloud)
 		}
-		for _, cmd := range commands {
-			args := cmd[1:]
-			if req.Target.CLIProfile != "" && cmd[0] == "aws" {
-				args = append(append([]string{}, args...), "--profile", req.Target.CLIProfile)
-			}
-			if _, stderr, err := e.runner().Run(ctx, Command{Name: cmd[0], Args: args, Progress: e.Progress}); err != nil {
-				return "", cliProblem(req, string(stderr), err)
-			}
-		}
-		return name, nil
+		return name, commands, nil
 	}
-	return "", refuse("", "Stack %s has no need named %s.", req.Stack, role)
+	return "", nil, refuse("", "Stack %s has no need named %s.", req.Stack, role)
 }
 
 // RestoreHelp is what a person is told when data must go back: the recipe's

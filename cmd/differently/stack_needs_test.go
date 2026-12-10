@@ -42,6 +42,18 @@ type fakeCloud struct {
 	identity        bool
 	identityPlanned string
 	identityApplies int
+	// destroying says the last plan of the needs was asked to destroy;
+	// protected is the database's deletion protection as the state holds
+	// it.
+	destroying bool
+	protected  bool
+	// finalBackup gives the needs' state a Cloud SQL instance that takes a
+	// final backup when deleted; finalBackupOff is set once gcloud turned
+	// it off.
+	finalBackup, finalBackupOff bool
+	// goneOnDestroy makes the destroy of the needs fail as Cloud SQL does
+	// for a user and a database whose instance is already gone.
+	goneOnDestroy bool
 }
 
 func (c *fakeCloud) cloudName() string {
@@ -136,6 +148,9 @@ func newFakeCloud(t *testing.T, f *fakeCluster) *fakeCloud {
 		case strings.Contains(command, "ec2 describe-instances"):
 			// A node group with its own launch template carries its own group.
 			return `["sg-0nodes","sg-0cluster","sg-0nodes"]`, nil
+		case strings.HasPrefix(command, "gcloud sql instances patch acme-notes-sql --no-final-backup "):
+			c.finalBackupOff = true
+			return "", nil
 		}
 		return "", fmt.Errorf("the fake cloud does not answer %q", command)
 	}
@@ -256,6 +271,7 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 			return nil, []byte(err.Error()), err
 		}
 		c.planned = string(b)
+		c.destroying = slices.Contains(cmd.Args, "-destroy")
 		for _, arg := range cmd.Args {
 			if path, ok := strings.CutPrefix(arg, "-out="); ok {
 				return nil, nil, os.WriteFile(path, []byte("plan"), 0o600)
@@ -264,6 +280,16 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 		return nil, nil, errors.New("plan has no -out file")
 	case has("tofu show -json"):
 		switch {
+		case c.destroying && !c.applied:
+			return []byte(`{"resource_changes":[]}`), nil, nil
+		case c.destroying:
+			sql := ""
+			if c.finalBackup {
+				sql = fmt.Sprintf(`,{"address":"module.database.google_sql_database_instance.this","mode":"managed","type":"google_sql_database_instance","name":"this","change":{"actions":["delete"],"before":{"name":"acme-notes-sql","settings":[{"final_backup_config":[{"enabled":%v,"retention_days":30}]}]}}}`, !c.finalBackupOff)
+			}
+			return []byte(fmt.Sprintf(`{"resource_changes":[
+				{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","change":{"actions":["delete"],"before":{"identifier":"acme-notes-database","deletion_protection":%v}}},
+				{"address":"aws_security_group.database","mode":"managed","type":"aws_security_group","name":"database","change":{"actions":["delete"],"before":{"name":"acme-notes-database"}}}%s]}`, c.protected, sql)), nil, nil
 		case c.replace:
 			return []byte(`{"resource_changes":[{"address":"module.database.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this",
 				"change":{"actions":["delete","create"],"before":{"identifier":"acme-notes-database","engine_version":"8.4"},"after":{"identifier":"acme-notes-database","engine_version":"9.0"}}}]}`), nil, nil
@@ -290,6 +316,13 @@ func (c *fakeCloud) Run(_ context.Context, cmd needs.Command) ([]byte, []byte, e
 	case has("tofu apply"):
 		if !c.bucket {
 			return nil, []byte("no state bucket"), errors.New("exit status 1")
+		}
+		if c.destroying && c.goneOnDestroy {
+			return nil, []byte("Error: Error when reading or editing SQL User \"notes\" in instance \"acme-notes-sql\": googleapi: Error 404: The Cloud SQL instance does not exist., instanceDoesNotExist\n\n  with google_sql_user.database,\n  on main.tf line 80, in resource \"google_sql_user\" \"database\":\n\nError: Error when reading or editing Database: googleapi: Error 404: Not Found\n\n  with module.database.google_sql_database.default[0],\n  on .terraform/modules/database/main.tf line 12:\n"), errors.New("exit status 1")
+		}
+		if c.destroying {
+			c.applied, c.destroying = false, false
+			return nil, nil, nil
 		}
 		c.applied, c.resize = true, false
 		return nil, nil, nil
