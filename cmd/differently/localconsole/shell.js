@@ -4,8 +4,10 @@
 import { createNavigation } from "/dashboard/navigation.js";
 
 import { registerScreenTools } from "/dashboard/webmcp.js";
+import { connectWindow } from "/window-link.js";
 
 registerScreenTools(document, "Local console");
+connectWindow();
 const navigation = createNavigation(true);
 const page = document.body.dataset.page;
 navigation.update([]);

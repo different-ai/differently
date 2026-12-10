@@ -129,6 +129,7 @@ column appears in the docs, on a screen or in the CLI's help
 |---|---|---|---|
 | **Dashboard** | The pages built into the server. | `/dashboard/` on the server | UI |
 | **Local console** | The dashboard run by the CLI on your machine, with extra pages that use your own cloud sign-ins and your setup file. Its first page is the *installation summary*, which `differently console -o json` prints. | `differently console` | local admin, local management console, deployment summary, `differently summary` |
+| **Console window** | The window of its own that `differently console` opens: an installed Chrome, Edge, Brave or Chromium in app mode, with a profile made for that run, closed when the command stops. To *show* a screen is to move the window there with `differently console show`; to *highlight* is to outline one thing on it. | `differently console`, `differently console show` | popup, kiosk |
 | **Admin console** | The separate app with sign-in that a team opens at its own address. | `console.url` in the chart | console (alone) |
 | **Practice mode** | The local console with every cloud, cluster and tool answered by a simulation, to go through setup and deployment with nothing created or billed. What it shows is *simulated*; its files are in the *practice folder*. | `differently console --practice` | mock mode, test mode, demo mode, dry run (a dry run reads the real cloud) |
 | **Install wizard** | The guided pages that put Differently on a cloud. | `differently setup install` | setup wizard, installation wizard |

@@ -70,7 +70,16 @@ and offer to install the newest release.
   `diff`, `cloud diff`, `cloud estimate`, `cloud dns diff`, `remove` and
   `cloud destroy` without `--review`, `chart check`, `status`, `wait`,
   `update --check`, `version`, `discover`, `tools`, `init`, `open`,
-  `render`, `console`, `console --practice`.
+  `render`, `console`, `console show`, `console --practice`.
+- **Work in the CLI, show the person in the console.** Start
+  `differently console` once, in the background: it opens its own window
+  on the person's machine and keeps running, and running it again brings
+  that window forward. When the person asks what is connected, what is
+  deployed or where to change something, run
+  `differently console show SCREEN [PROJECT] [--highlight WORDS] -o json`
+  (screens such as `machine`, `projects`, `deployments`, `configuration`,
+  `costs`; a project by name or ID) and read `answered` and `found`. Never
+  open the console's address in a browser of your own.
 - **Wait with one command, read JSON.** Never poll with `sleep` in a loop
   or read words meant for a person. `differently wait cluster TARGET`,
   `wait healthy STACK`, `wait version STACK VERSION`,

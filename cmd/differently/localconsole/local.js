@@ -8,6 +8,7 @@ import { mountHome } from "./home.js";
 import { mountStartTour, tourDismissed } from "./tour.js";
 import { fromHash, onVisit, paths, screen, visit } from "./routes.js";
 import { registerScreenTools } from "/dashboard/webmcp.js";
+import { connectWindow } from "./window-link.js";
 
 registerScreenTools(document, "Local console");
 const navigation = createNavigation(true);
@@ -233,6 +234,7 @@ document.addEventListener("click", event => {
 window.addEventListener("popstate", navigate);
 onVisit(navigate);
 navigate();
+connectWindow();
 if (page !== "summary" && page !== "start") {
   get("/v1/me").then(me => { navigation.update(me.scopes || []); navigation.select(page); }).catch(() => {});
 }
