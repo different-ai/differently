@@ -19,7 +19,10 @@ All notable changes are recorded here. The format follows
   whose load balancer has no address yet, a local cluster on node ports, a
   stack with its own ingress class, `profile: production` or the updater in
   the cluster, and ECS, Cloud Run and Container Apps are refused, with the
-  reason
+  reason. A context that may not read the controller's Service is told the
+  one permission the trial takes, `get` on Service `traefik` in namespace
+  `differently-ingress`. `remove` reads no trial address, so a trial stack
+  comes down after its controller is gone
   ([a trial address](docs/stacks/deploy.md#a-trial-address-with-no-dns)).
   In both GKE runs, on 2026-12-04 and 2026-12-10, the person looked up the
   load balancer's IP, typed sslip.io names into the setup file and applied

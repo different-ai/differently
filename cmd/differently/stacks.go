@@ -110,7 +110,8 @@ type stackWork struct {
 	// apply, which writes them, refuses.
 	secretsDenied bool
 	// trial is the trial address the stack was given, nil when it asks
-	// for none (stack_trial.go). dep is planned with it.
+	// for none or nothing deploys it (stack_trial.go). dep is planned
+	// with it.
 	trial *trialAddress
 	// ingressUnchecked says the kubectl context may not read the
 	// IngressClass the stack's Ingress names, so diff could not check
@@ -348,6 +349,9 @@ func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, s
 		return nil, nil, err
 	}
 	w.kube = w.at.Kube
+	if err := planTrial(ctx, w); err != nil {
+		return nil, nil, err
+	}
 	// Every image, by digest, before the platform compares anything.
 	if err := readStackImages(ctx, w); err != nil {
 		return nil, nil, err
@@ -498,21 +502,10 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	if p != nil {
 		on = p.Name()
 	}
-	planned := s
-	// A trial address is read from where the stack runs, once that is
-	// known; asked before, the planner names the address it stands for,
-	// and off a cluster it refuses it.
-	if s.AsksTrial() && on == platform.Cluster && p != nil && locate != nil && len(d.With(s.Parts).Addresses) > 0 && chart.TrialRefusal(on, s) == "" {
-		at, err := locate()
-		if err != nil {
-			return nil, err
-		}
-		if w.trial, err = readTrialAddress(ctx, name, at.Kube); err != nil {
-			return nil, err
-		}
-		planned = s.WithAddress(w.trial.Base)
-	}
-	w.dep = d.Plan(name, planned, on)
+	// A trial address is planned with the placeholder the planner names
+	// it by, and off a cluster refused; what deploys reads the real one
+	// (planTrial).
+	w.dep = d.Plan(name, s, on)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
 		return nil, errors.New(strings.Join(problems, "\n"))

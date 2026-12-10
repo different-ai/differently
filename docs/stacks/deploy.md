@@ -1049,6 +1049,7 @@ does. A load balancer with an IPv4 and an IPv6 address gives the IPv4 one.
 |---|---|
 | The cluster has no ingress controller of Differently's | There is no address to read. Add `runtime.ingress` and run `differently cloud apply`, or `differently cloud ingress --context` on a cluster Differently did not create. |
 | Its load balancer has no address yet | Run `diff` again in a minute. |
+| The kubectl context may not read Service `traefik` in namespace `differently-ingress` | The refusal names the one permission the trial takes, `get` on that Service, as a Role with its name and a RoleBinding for a cluster admin to make. Nothing else in that namespace is asked for. |
 | A local cluster whose controller listens on node ports | There is no address of its own. |
 | The stack names its own `ingress.class` | Differently reads only its own controller's address. |
 | `profile: production` | A trial address is for a trial: its names change with the load balancer's address and resolve through a third party's DNS. Choose `evaluation` or `small` for the trial. |
@@ -1056,6 +1057,9 @@ does. A load balancer with an IPv4 and an IPv6 address gives the IPv4 one.
 | Amazon ECS | Its certificate comes from ACM, which waits for a validation record that a name under sslip.io cannot carry. |
 | Cloud Run | The load balancer whose address the name would carry is made by the stack's own `apply`, after the chart's values name the address. The services' own `run.app` addresses take traffic only through that load balancer, so they cannot stand in. |
 | Container Apps | A name is bound to an app only after an `asuid` TXT record proves it. Giving the chart each app's own `azurecontainerapps.io` address instead is not built. |
+
+`differently remove` reads no trial address: it takes a trial stack away
+even after its ingress controller is gone.
 
 ### After apply
 

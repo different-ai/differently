@@ -350,6 +350,68 @@ func TestATrialAddressNeedsTheIngressAddress(t *testing.T) {
 	if !strings.Contains(out, "has none of Differently's (no Service differently-ingress/traefik of type LoadBalancer). Add runtime.ingress to the setup file and run differently cloud apply") {
 		t.Errorf("diff with no ingress controller:\n%s", out)
 	}
+
+	// The controller's Service is refused. The trial needs only get on
+	// that one Service, in a namespace that is not the stack's: that is
+	// all a cluster admin is asked for, never a role in the controller's
+	// namespace, whether the command reads (diff) or deploys (apply).
+	f.balancer, f.serviceRefused = "203.0.113.7", "alice"
+	for _, command := range []string{"diff", "apply"} {
+		out, _, err := runCLI(t, "", command, "-f", file)
+		if command == "apply" && err == nil {
+			t.Errorf("apply deployed a stack whose trial address it could not read")
+		}
+		for _, want := range []string{
+			"inputs.address: trial names the stack after the address of the cluster's ingress controller, and Kubernetes user alice may not get services in namespace differently-ingress. It is not the stack's namespace notes, so the commands allow only that: get on services traefik.",
+			"kubectl create role differently-get-services-traefik --verb=get --resource=services --resource-name=traefik --namespace=differently-ingress",
+			"kubectl create rolebinding differently-alice-get-services-traefik --role=differently-get-services-traefik --user=alice --namespace=differently-ingress",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s with the Service refused lacks %q:\n%s", command, want, out)
+			}
+		}
+		if strings.Contains(out, "--clusterrole=") {
+			t.Errorf("%s with the Service refused suggests a built-in role:\n%s", command, out)
+		}
+	}
+	if f.release != nil {
+		t.Error("apply deployed the stack")
+	}
+}
+
+// remove reads no trial address: it plans with the placeholder, so a
+// trial stack comes down when its ingress controller is gone.
+func TestRemoveReadsNoTrialAddress(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesChart(t), trialStack))
+	mustCLI(t, "apply", "-f", file)
+	if f.release == nil {
+		t.Fatal("apply did not deploy the trial stack")
+	}
+
+	f.balancer = "none"
+	f.mu.Lock()
+	f.ran = nil
+	f.mu.Unlock()
+	out := mustCLI(t, "remove", "notes", "-f", file)
+	if !strings.Contains(out, "- Helm release notes (notes ") || strings.Contains(out, "INGRESS-ADDRESS") {
+		t.Errorf("the plan of a trial stack with no ingress controller:\n%s", out)
+	}
+	review := reviewValue.FindStringSubmatch(out)
+	if review == nil {
+		t.Fatalf("no review value:\n%s", out)
+	}
+	mustCLI(t, "remove", "notes", "-f", file, "--review", review[1])
+	if f.release != nil || f.secrets["notes/notes"] != nil {
+		t.Error("the release or its Secret is still there")
+	}
+	for _, line := range f.ran {
+		if strings.Contains(line, "get service traefik") {
+			t.Errorf("remove read the ingress controller: %s", line)
+		}
+	}
 }
 
 // Off a cluster the way in is the platform's own, and the stack is

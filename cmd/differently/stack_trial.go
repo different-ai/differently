@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/platform"
 )
 
 // A trial address lets a person reach a stack on a cluster before they have
@@ -81,6 +83,36 @@ func readTrialAddress(ctx context.Context, stack, kube string) (*trialAddress, e
 	}
 	t.Base = chart.TrialBase(stack, t.IP)
 	return t, nil
+}
+
+// planTrial gives a stack on a cluster that asks for a trial address the
+// address of the cluster's ingress controller, and plans it with that.
+// Only what deploys calls it (diff, apply, update, through readStackAt):
+// remove plans with the placeholder, so a stack comes down whether or not
+// the controller is still there. A refusal to read the controller's
+// Service is said with the one permission it takes, get on that Service
+// (kubeAccess), never a role in the controller's namespace.
+func planTrial(ctx context.Context, w *stackWork) error {
+	s := w.stack
+	if !s.AsksTrial() || !w.onCluster() || len(w.desc.With(s.Parts).Addresses) == 0 || chart.TrialRefusal(platform.Cluster, s) != "" {
+		return nil
+	}
+	t, err := readTrialAddress(ctx, w.name, w.at.Kube)
+	if err != nil {
+		if refused := asSignIn(kubeAccess(ctx, err, kubeUse{Namespace: w.dep.Namespace, Writes: kubeWrites(ctx)})); refused != nil {
+			refused.Problem = "inputs.address: trial names the stack after the address of the cluster's ingress controller, and " + refused.Problem
+			return refused
+		}
+		return err
+	}
+	w.trial = t
+	w.dep = w.desc.Plan(w.name, s.WithAddress(t.Base), platform.Cluster)
+	problems, files := stackProblems(w.dep, s, w.root)
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "\n"))
+	}
+	w.files = files
+	return nil
 }
 
 // lowestAddress is the lowest IPv4 address, or the lowest IPv6 address when

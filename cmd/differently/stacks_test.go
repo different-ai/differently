@@ -50,8 +50,12 @@ type fakeCluster struct {
 	// nodePorts says the ingress controller listens on node ports.
 	nodePorts bool
 	// balancer is the address the ingress controller's load balancer
-	// was given: an IP address, a host name, or "" for none yet.
+	// was given: an IP address, a host name, or "" for none yet; "none"
+	// for no Service at all.
 	balancer string
+	// serviceRefused is the Kubernetes user the API server refuses the
+	// ingress controller's Service to, "" when it reads it.
+	serviceRefused string
 	// ingressClasses are the IngressClasses the cluster has.
 	ingressClasses []string
 	// manifest is what helm get manifest prints.
@@ -259,6 +263,8 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		// and the node ports at once; ingressOnNodePorts for the type.
 		full := strings.Contains(command, "loadBalancer.ingress")
 		switch {
+		case f.serviceRefused != "":
+			return "", fmt.Errorf(`Error from server (Forbidden): services "traefik" is forbidden: User %q cannot get resource "services" in API group "" in the namespace "differently-ingress"`, f.serviceRefused)
 		case f.nodePorts && full:
 			return fmt.Sprintf("NodePort||%d|%d", clusterIngressHTTPPort, clusterIngressHTTPSPort), nil
 		case f.nodePorts:
