@@ -46,18 +46,6 @@ mode when the running one is not in it (or the reverse). When port 7878 is
 taken by another program and no `--port` is given, the console picks a free
 port.
 
-<!-- Remove this note in the release that ships `differently console show` (the first after v0.1.0-rc.10); do not bump its version. -->
-Version note: `differently console show`, one console per machine and the
-window's own profile folder are newer than `v0.1.0-rc.10`. If
-`differently --version` prints that version or an older one:
-
-- `differently console show` is not there. Open the screen from the
-  console's menu.
-- A second `differently console` starts a second console. When port 7878
-  is taken it stops and asks for another, so give it `--port 0`.
-- The window uses your browser's own profile.
-- The command prints the session link every time it starts.
-
 The console serves a web app manifest and icons with the Differently name
 and mark, which the window and a browser's own "install this site as an app"
 use. The window that `differently console` opens is the browser's: on macOS
