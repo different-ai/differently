@@ -17,6 +17,8 @@ name: deep
 # run that passes closes it.
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [pre-release]
   schedule:
     - cron: "17 5 * * *"
   push:
