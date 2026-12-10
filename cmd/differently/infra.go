@@ -44,6 +44,11 @@ type infraFile struct {
 	// offCluster says what to write so that a target needs no cluster,
 	// when only what its stacks ask needs one: "" otherwise.
 	offCluster func(ctx context.Context, t infraTarget) string
+	// serviceParts prices what the stacks on a target's cloud's container
+	// service add to the month, and says what each service bills by use
+	// (cloud_estimate.go). nil for the older infrastructure.yaml, which
+	// holds no stacks.
+	serviceParts func(ctx context.Context, t infraTarget) ([]estimatePart, []string)
 }
 
 // needsCluster is whether the rules give a target a cluster, and why.

@@ -700,8 +700,12 @@ instances of its services, and the managed needs. A trial of OpenWork at
 its smallest is expected to cost well under a dollar an hour on each
 cloud.
 
-What is priced today: `differently cloud estimate` prices a cluster's
-nodes at public reference rates. The console's project page prices a
+What is priced today: `differently cloud estimate` prices each target as
+`cloud apply` places it, at public reference rates: a cluster's nodes, or
+for a target with no cluster the NAT gateway of the network Differently
+creates on AWS, and for each stack on a container service its services and
+load balancer, with the project page's own code described below. The
+console's project page prices a
 cluster's nodes and each managed need as `diff` resolves it, for the
 platform the stack runs on. On ECS it also prices the Fargate tasks
 from the chart as Helm renders it for the stack, each service's task size
