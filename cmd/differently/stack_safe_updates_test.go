@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -289,17 +290,25 @@ func TestDowntimeIsShownAndApplyAsksForIt(t *testing.T) {
 		t.Errorf("diff -o json lacks the downtime:\n%s", out)
 	}
 
-	// In CI there is no terminal to ask at: the flag is required.
+	// In CI there is no terminal to ask at: the flag is required, and
+	// apply exits 3, having changed nothing.
 	out, _, err := runCLI(t, "", "apply", "-f", file)
-	if err == nil || !strings.Contains(err.Error(), "stack/notes needs downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it") {
+	if exitCodeOf(err) != exitNotApplied || !strings.Contains(err.Error(), "stack/notes needs downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it") {
 		t.Fatalf("apply without the flag: %v\n%s", err, out)
 	}
 	if !strings.Contains(out, "downtime: the chart says its migration is not rolling") || f.version != "1.4.2" || f.upgrades != 1 {
 		t.Errorf("apply refused, and showed the plan, at %s after %d upgrades:\n%s", f.version, f.upgrades, out)
 	}
+	// With -o json the answer says so too.
+	out, _, err = runCLI(t, "", "apply", "-f", file, "-o", "json")
+	var refused applyAnswer
+	if jerr := json.Unmarshal([]byte(out), &refused); exitCodeOf(err) != exitNotApplied || jerr != nil || refused.OK || refused.Exit != exitNotApplied ||
+		len(refused.Reasons) == 0 || refused.Reasons[len(refused.Reasons)-1].Code != "downtime-not-accepted" || f.version != "1.4.2" {
+		t.Fatalf("apply -o json without the flag: %v %v\n%s", err, jerr, out)
+	}
 	// A person who says no.
 	asked := answer(t, false)
-	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || !strings.Contains(err.Error(), "the downtime was not accepted") || f.version != "1.4.2" {
+	if _, _, err := runCLI(t, "", "apply", "-f", file); exitCodeOf(err) != exitNotApplied || !strings.Contains(err.Error(), "the downtime was not accepted") || f.version != "1.4.2" {
 		t.Fatalf("a person said no: %v, at %s", err, f.version)
 	}
 	if len(*asked) != 1 || !strings.Contains((*asked)[0], "stack/notes needs downtime, for the reasons above. Apply anyway? [y/N]") {
@@ -451,6 +460,15 @@ func TestTheUpdaterLeavesDowntimeToAPerson(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &statuses); err != nil || len(statuses) != 1 || len(statuses[0].Waiting) != 1 || statuses[0].Waiting[0].Command != "differently update --accept-downtime notes" || statuses[0].UpdateChecked == "" {
 		t.Errorf("status -o json: %v\n%s", err, raw)
 	}
+	// An agent reads the hold as a reason with update's code, and the
+	// commands that take it as next steps; the running version stays ok.
+	var answers []statusAnswer
+	if err := json.Unmarshal([]byte(raw), &answers); err != nil || len(answers) != 1 || !answers[0].OK ||
+		!slices.ContainsFunc(answers[0].Reasons, func(r agentReason) bool { return r.Code == "downtime-not-accepted" && r.Subject == "notes" }) ||
+		!slices.Contains(answers[0].Next, "differently update --accept-downtime notes") {
+		t.Errorf("status -o json agent fields: %v\n%s", err, raw)
+	}
+	checkNextCommands(t, answers[0].Next)
 
 	// --check shows the downtime lines, and the same hold.
 	out = mustCLI(t, "update", "-f", file, "--check")
@@ -468,9 +486,14 @@ func TestTheUpdaterLeavesDowntimeToAPerson(t *testing.T) {
 	// A person without a terminal gives the flag.
 	if out, _, err := runCLI(t, "", "update", "-f", file); err == nil || !strings.Contains(out, "1.5.0 needs downtime (the chart says its migration is not rolling") || !strings.Contains(out, "no terminal to ask at: nothing was changed. differently update --accept-downtime notes takes it") || f.version != "1.4.2" {
 		t.Fatalf("update without the flag: %v, at %s:\n%s", err, f.version, out)
+	} else if exitCodeOf(err) != exitNotApplied {
+		t.Errorf("update that waits for a yes exits %d, want %d", exitCodeOf(err), exitNotApplied)
 	}
 	// -o json never asks, and says so rather than blaming a terminal.
-	raw, _, _ = runCLI(t, "", "update", "notes", "-f", file, "-o", "json")
+	raw, _, err := runCLI(t, "", "update", "notes", "-f", file, "-o", "json")
+	if exitCodeOf(err) != exitNotApplied {
+		t.Errorf("update -o json that waits for a yes exits %d, want %d", exitCodeOf(err), exitNotApplied)
+	}
 	if err := json.Unmarshal([]byte(raw), &outcomes); err != nil || len(outcomes) != 1 || !strings.Contains(outcomes[0].Error, "and -o json does not ask: nothing was changed") || f.version != "1.4.2" {
 		t.Errorf("update -o json with downtime: %v\n%s", err, raw)
 	}

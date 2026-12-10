@@ -1264,7 +1264,7 @@ installed OpenTofu or Terraform in plain words.`,
 				plan = planInfraFiles(cmd.Context(), f, plan, infraFilesOptions{Dir: dir, Source: source})
 			}
 			if flagOutput == "json" {
-				return cloudJSON(cmd.OutOrStdout(), plan)
+				return cloudJSON(cmd.OutOrStdout(), cloudDiffAnswer(plan, target, fileArgs(cmd, "")))
 			}
 			writeInfraPlan(cmd.OutOrStdout(), plan)
 			return nil
@@ -1296,7 +1296,9 @@ It never changes the group's tags.
 
 Before anything is deployed, apply shows the tool's plan in plain words,
 with and without --yes. A target whose plan fails is not deployed, and
-apply runs exactly the plan it showed.
+apply runs exactly the plan it showed. Without --yes it changes nothing
+and exits 3 when there was something to apply, so a script never takes the
+plan for a change.
 
 With --add-only, apply creates what is missing with the cloud CLIs directly
 instead, and only adds. It never resizes, replaces or deletes, and never
@@ -1314,6 +1316,21 @@ node group.`,
 				return err
 			}
 			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+			// With -o json the words go to standard error and the answer
+			// alone to standard output, once apply has stopped.
+			applied := false
+			report := func(plan infraPlan, err error) error {
+				if flagOutput != "json" {
+					return err
+				}
+				if werr := cloudJSON(cmd.OutOrStdout(), cloudApplyAnswer(plan, applied, err, target, fileArgs(cmd, ""))); werr != nil {
+					return werr
+				}
+				return err
+			}
+			if flagOutput == "json" {
+				out = errOut
+			}
 			files := !addOnly
 			if files {
 				if err := infraRequireTerraform(cmd, f, target); err != nil {
@@ -1347,9 +1364,9 @@ node group.`,
 			writeInfraPlan(out, plan)
 			if !slices.ContainsFunc(plan.Targets, func(t infraTargetPlan) bool { return len(t.Actions) > 0 }) {
 				if plan.pending() {
-					return errors.New("nothing can be applied until the problems above are fixed")
+					return report(plan, errors.New("nothing can be applied until the problems above are fixed"))
 				}
-				return nil
+				return report(plan, nil)
 			}
 			clusters := slices.ContainsFunc(plan.Targets, func(t infraTargetPlan) bool { return len(t.Actions) > 0 && !t.clusterless })
 			if files && clusters {
@@ -1360,9 +1377,11 @@ node group.`,
 				if !clusters {
 					billed = "What they create is billed by the cloud."
 				}
-				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes. "+billed)
-				return nil
+				// Exit 3: a script that checks the status never takes the
+				// plan for a change.
+				return report(plan, notApplied(errors.New("nothing was applied: review the steps above, then run again with --yes. "+billed)))
 			}
+			applied = true
 			run, cancel := context.WithTimeout(cmd.Context(), time.Duration(len(plan.Targets))*45*time.Minute)
 			defer cancel()
 			progress := func(step string) { fmt.Fprintln(errOut, step) }
@@ -1374,7 +1393,7 @@ node group.`,
 			}
 			after, err := read(cmd)
 			if err != nil {
-				return errors.Join(applyErr, err)
+				return report(plan, errors.Join(applyErr, err))
 			}
 			if files {
 				// What only the rendered files create is not left to do.
@@ -1386,7 +1405,7 @@ node group.`,
 			if applyErr == nil && after.pending() {
 				applyErr = errors.New("some targets still list problems or steps above. Fix the problems, or run diff again in a few minutes if the cloud is still catching up")
 			}
-			return applyErr
+			return report(after, applyErr)
 		}}
 	estimate := cloudEstimateCmd(load, &target)
 	addFlags(estimate)

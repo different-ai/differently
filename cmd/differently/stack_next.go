@@ -459,13 +459,19 @@ func printStackNext(out io.Writer, stack string, n *stackNext) {
 }
 
 // printAppliedNext says what next for each stack apply deployed, after
-// everything else apply says.
-func printAppliedNext(ctx context.Context, out io.Writer, items []planned) {
+// everything else apply says, and returns it by stack for apply -o json.
+func printAppliedNext(ctx context.Context, out io.Writer, items []planned) map[string]*stackNext {
+	open := map[string]*stackNext{}
 	for _, it := range items {
 		w := it.work
 		if it.Kind != "stack" || w == nil || w.desc == nil || w.dep == nil || (it.Action != actCreate && it.Action != actChange) {
 			continue
 		}
-		printStackNext(out, it.Name, nextFor(ctx, w.m, w.at, w.desc, w.dep, w.trial != nil))
+		n := nextFor(ctx, w.m, w.at, w.desc, w.dep, w.trial != nil)
+		printStackNext(out, it.Name, n)
+		if n != nil {
+			open[it.Name] = n
+		}
 	}
+	return open
 }

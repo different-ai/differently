@@ -105,6 +105,66 @@ Rules that always apply:
   the machine running the console. For a remote agent, tell the operator
   how to connect their own CLI and run the console on their machine.
 
+### Wait and read JSON instead of loops and words
+
+Do not poll in a loop with `sleep`, and do not read the words a command
+prints for a person. Run one command that blocks, and read its JSON.
+
+`differently wait` blocks until a condition holds, then exits 0:
+
+```bash
+differently wait cluster prod             # the target's cluster answers kubectl
+differently wait healthy notes            # every service of the stack is ready
+differently wait version notes 1.5.0      # the stack runs that version
+differently wait address notes.acme.com   # HTTPS answers with a valid certificate
+differently wait update notes --since 10m # the updater ran since then, and did not fail
+```
+
+It exits 1 when the condition cannot hold without a person, such as an
+update that failed, and 2 when `--timeout` passed first: waiting again may
+still see it hold. `apply`, `update`, `cloud apply`, `cloud ingress` and
+`setup install prepare` exit 3 when they stopped before changing anything
+because they need a yes: `--yes`, or `--accept-downtime` for a change that
+needs downtime. Exit 0 always means it was done. Each condition has a default timeout of 15 to 30
+minutes. It prints a line on standard error when the reading changes, and
+the reason it stopped as its last line there. `differently wait --help`
+lists each condition's states. A session that may not poll
+can still run it, because it is one command.
+
+With `-o json`, `wait`, `status`, `diff`, `apply`, `chart check`,
+`doctor`, `cloud diff`, `cloud apply` and `cloud estimate` print one JSON
+document on standard output, with the words on standard error. Beside its
+own fields each answer has:
+
+| Field | What it holds |
+|---|---|
+| `ok` | true exactly when `exit` is 0 |
+| `exit` | the status the command exits with |
+| `reasons` | `{code, text, subject}`: a code that stays the same between releases, the words, and the stack, target, item or tool it is about |
+| `next` | the commands to run next, ready to paste |
+
+`status` and `cloud estimate` print an array, so each element has `ok`,
+`reasons` and `next`, and the exit status is the whole command's. In
+`status`, each newer version that waits for a person is a reason with the
+code `update -o json` gives it, such as `downtime-not-accepted`, and the
+commands that take it are in `next`; the stack stays `ok` while the version
+it runs is healthy. `doctor` lists the setup file's sign-ins in `signIns`,
+and each one that fails is a `sign-in-failed` reason, with the commands
+that fix it in `next` when the caller runs them, not a cluster admin.
+`differently version -o json` gives the CLI's version and commit. A
+command in `next` that costs money, such as `differently cloud apply --yes`,
+still needs the person's yes first. In a checkout of the repository,
+`scripts/e2e/gcp-stack.sh PROJECT REGION` runs Task E on Google Cloud the
+same way and asks before each billable step (`aws-stack.sh` and
+`azure-stack.sh` too).
+
+To check or change one stack, name it: `differently diff --stack NAME`
+and `differently apply --stack NAME` read that stack's chart and plan that
+stack's managed needs only, and leave the server's pools and policy alone.
+Without `--stack`, each run pulls every stack's chart again and plans every
+stack's managed needs with `tofu`, which takes minutes once there are
+several.
+
 ### Choose what to set up
 
 Ask what the person wants to do, then pick the row. Rows combine: a stack
@@ -147,10 +207,10 @@ Questions that decide between options:
 
 These only read, or write only on this machine (the setup file, the cache
 in `~/.differently/cache`), and may run without asking:
-`differently --version`, `doctor`, `tools`, `discover`, `installation`,
+`differently --version`, `version`, `doctor`, `tools`, `discover`, `installation`,
 `open`, `init`, `fmt`, `chart check`, `diff`, `diff --offline`,
 `cloud diff`, `cloud render`, `cloud estimate`, `cloud inventory`,
-`render`, `status`, `update --check`, `cloud dns diff`, `remove` and
+`render`, `status`, `wait`, `update --check`, `cloud dns diff`, `remove` and
 `cloud destroy` without `--review` (they print the plan and the review
 value),
 `cloud bootstrap` (it writes files and a link, and creates nothing until
@@ -640,25 +700,28 @@ billable resources.
    ```
 
    Check: it ends without an error, and a second `differently cloud diff`
-   says `Nothing to do.` for the target.
+   says `Nothing to do.` for the target. When the target gets a cluster,
+   `differently wait cluster prod` exits 0 once kubectl reaches it.
 
 5. Deploy the stack:
 
    ```bash
-   differently diff
+   differently diff --stack notes
    ```
 
+   Name the stack with `--stack` whenever the file has more than one: only
+   that stack is read, and `apply --stack` changes only what was shown.
    Report the `runs on:` line and its rule, each need and how it is met,
    each `downtime:` line, and on a container service the health job and the
    rights its identity gets. After a yes:
 
    ```bash
-   differently apply
+   differently apply --stack notes
    ```
 
    Without a terminal, `apply` refuses a change that needs downtime unless
-   it has `--accept-downtime`: add it only when the person accepts that
-   downtime. On ECS on Fargate, `apply` waits up to 40 minutes for ACM to
+   it has `--accept-downtime`, and exits 3 having changed nothing: add the
+   flag only when the person accepts that downtime. On ECS on Fargate, `apply` waits up to 40 minutes for ACM to
    issue the certificate, until its validation record exists: run it in the
    background or in a second terminal, and while it waits write the records
    (Task G, or by hand from the lines `apply` prints). Each record it waits
@@ -670,10 +733,18 @@ billable resources.
    the person the URL and each step. A step that reads a Secret key, such
    as a first administrator's code, comes with the command that reads it:
    give the person that command to run themselves, and do not run it and
-   paste the value into the conversation. `differently status` exits 0;
-   `differently status -o json` has the same in each stack's `open` field,
-   with each address's `state` and `first`, and a `problem` when what is
-   deployed differs from the setup file. `self-signed` means the cluster's
+   paste the value into the conversation. `apply -o json` has the same by
+   stack in `open`. Then these exit 0:
+
+   ```bash
+   differently wait healthy notes
+   differently status
+   ```
+
+   `wait healthy` reads the services where they run, as `update` does after
+   an update. `differently status -o json` has the addresses and steps in
+   each stack's `open` field, with each address's `state` and `first`, and
+   a `problem` when what is deployed differs from the setup file. `self-signed` means the cluster's
    issuer signs its own certificates: the address is the one to open, and
    the person's browser warns first. `untrusted` means the certificate may
    still be on its way: the address's `text` has the `kubectl … get
@@ -686,6 +757,9 @@ billable resources.
    ([Task G](#task-g-point-a-domain-at-a-stack)). On Container Apps, run
    `differently apply` again once the records exist, to add the host with
    its certificate. A trial address needs none of this.
+
+   Check: `differently wait address notes.acme.com` exits 0 once the
+   address answers over HTTPS with a valid certificate.
 
 The same steps are in the local console: open a project, then
 **Configuration**. Details: [deploy with no
@@ -748,7 +822,11 @@ signed update feed. A stack that has `ci` cannot have it (Task H).
    it skips each newer version. Under `waiting` is each newer version that
    waits for a person: its `reason`, `why`, the steps in `do` and the
    `command` that takes it. `differently status -o json` reads the same from
-   the stack's update record.
+   the stack's update record. To wait for the updater's next run inside the
+   window instead of checking again and again, run
+   `differently wait update notes --since 1m`. It exits 1 when that update
+   failed or was rolled back, and `differently wait version notes 1.5.0`
+   waits for one version.
 
 What waits for a person: a version whose `stack.yaml` changed the settings
 the stack's entry gives (`reason: settings`, with the setup file's change
@@ -1035,6 +1113,10 @@ branch, what to run before pushing, and where each part of the code lives.
 | Setup file | `differently.yaml`, found as git finds a repository: the nearest one above the current folder. `-f` names another |
 | Review, then change | `differently diff` and `apply` for the server and the stacks; `differently cloud diff` and `cloud apply --yes` for the targets; `differently cloud dns diff` and `cloud dns apply` for DNS |
 | Rights each command needs | [What each command needs](permissions.md): on a cluster, `edit` in the stack's namespace for `diff`, `apply`, `update` and `status` (not `view`, which excludes the Secrets Helm keeps releases in), and `cluster-admin` once for the in-cluster updater and the ingress |
+| Wait without a loop | `differently wait healthy`, `version`, `address`, `update` or `cluster`: exit 0 when it holds, 1 when it cannot, 2 at `--timeout` |
+| Planned, not applied | `apply`, `update`, `cloud apply`, `cloud ingress` and `setup install prepare` exit 3 when they need a yes (`--yes`, `--accept-downtime`) and changed nothing |
+| One stack only | `differently diff --stack NAME` and `apply --stack NAME`: that stack's chart and needs, not every stack's |
+| Read as data | `-o json`: `ok`, `exit`, `reasons` (`code`, `text`, `subject`) and `next` (commands) beside each command's own fields |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT`, `DIFFERENTLY_SETUP_FILE` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |
 | Default placement | private pools only (`external: never`) |

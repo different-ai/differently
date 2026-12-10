@@ -405,8 +405,8 @@ func installFixCmd() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), strings.Join(command, " "))
 			}
 			if !yes {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Review the commands above, then run again with --yes to run them.")
-				return nil
+				// Exit 3: nothing ran, which a script must not take for done.
+				return notApplied(errors.New("nothing was run: review the commands above, then run again with --yes to run them"))
 			}
 			run, cancel := context.WithTimeout(cmd.Context(), installFixTimeout(req.Fix))
 			defer cancel()

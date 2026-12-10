@@ -221,7 +221,7 @@ func cloudEstimateCmd(load func(*cobra.Command) (infraFile, error), target *stri
 				return fmt.Errorf("no target named %s in the file", *target)
 			}
 			if flagOutput == "json" {
-				return cloudJSON(cmd.OutOrStdout(), rows)
+				return cloudJSON(cmd.OutOrStdout(), estimateAnswers(rows, fileArgs(cmd, "")))
 			}
 			out := cmd.OutOrStdout()
 			for _, r := range rows {

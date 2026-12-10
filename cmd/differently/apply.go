@@ -899,6 +899,8 @@ while an apply is writing the state can then be stale.`,
 				if stacks := secrets.notCompared(); len(stacks) > 0 {
 					answer["secretsNotCompared"] = stacks
 				}
+				o := diffOutcome(items, stacks, fileArgs(cmd, file), exitCode)
+				answer["ok"], answer["exit"], answer["reasons"], answer["next"] = o.OK, o.Exit, o.Reasons, o.Next
 				if err := enc.Encode(answer); err != nil {
 					return err
 				}
@@ -951,8 +953,10 @@ func checkApplyFile(out io.Writer, path string) error {
 		stacks = len(d.manifest.Stacks)
 	}
 	if flagOutput == "json" {
+		o := outcome(false, nil, []string{commandLine("diff")})
 		return writeJSON(out, map[string]any{"file": path, "valid": true, "pools": len(d.Pools), "templates": len(d.Templates),
-			"policy": d.Policy != nil, "organizations": orgs, "projects": projects, "stacks": stacks})
+			"policy": d.Policy != nil, "organizations": orgs, "projects": projects, "stacks": stacks,
+			"ok": o.OK, "exit": o.Exit, "reasons": o.Reasons, "next": o.Next})
 	}
 	// A stack's chart and cluster are read only by diff and apply.
 	more := ""
@@ -1027,7 +1031,8 @@ registry that cannot be reached, or a tag that moved stops apply with the
 image named. A stack change that stops the application for a while is
 applied only when a person accepts it. diff marks such a change with
 "downtime:" and the reason. apply asks at a terminal. Elsewhere, such as in
-CI, it needs --accept-downtime.
+CI, it needs --accept-downtime. Refused or not accepted, it changes nothing
+and exits 3.
 
 With --from DIR it applies one stack from a folder "differently render"
 wrote, edited or not. It is the same apply, in the same order and with the
@@ -1043,10 +1048,32 @@ changes (docs/stacks/render.md).`,
 				return err
 			}
 			noteOldForm(cmd.ErrOrStderr(), file)
-			if from != "" {
-				return applyFrom(cmd, file, from, acceptDowntime)
-			}
+			// With -o json the words go to standard error and the answer
+			// alone to standard output, once apply has stopped.
+			stdout := cmd.OutOrStdout()
 			var items []planned
+			// open is where to open each stack apply deployed, and its
+			// first-run steps, once it has deployed them.
+			var open map[string]*stackNext
+			report := func(done int, code string, err error) error {
+				if flagOutput != "json" {
+					return err
+				}
+				a := applyOutcome(items, done, code, err, fileArgs(cmd, file))
+				if len(open) > 0 {
+					a.Open = open
+				}
+				if werr := writeJSON(stdout, a); werr != nil {
+					return werr
+				}
+				return err
+			}
+			if flagOutput == "json" {
+				cmd.SetOut(cmd.ErrOrStderr())
+			}
+			if from != "" {
+				return report(-1, "apply-failed", applyFrom(cmd, file, from, acceptDowntime))
+			}
 			// A refusal while planning says what deploying takes.
 			planning := withKubeWrites(ctx())
 			if len(stacks) > 0 {
@@ -1055,28 +1082,28 @@ changes (docs/stacks/render.md).`,
 				items, err = loadPlan(planning, c, file, prune)
 			}
 			if err != nil {
-				return err
+				return report(0, "plan-failed", err)
 			}
 			out := cmd.OutOrStdout()
 			if err := ciApplyProblems(items); err != nil {
-				return err
+				return report(0, "not-for-ci", err)
 			}
 			todo, blocked, _ := pending(items)
 			if blocked > 0 {
 				printPlan(out, items)
-				return fmt.Errorf("%d item(s) in %s cannot be applied; nothing was changed", blocked, file)
+				return report(0, "blocked", fmt.Errorf("%d item(s) in %s cannot be applied; nothing was changed", blocked, file))
 			}
 			if todo == 0 {
 				printPlan(out, items)
 				fmt.Fprintln(out, summary(items, file, prune))
-				return nil
+				return report(0, "", nil)
 			}
 			if err := acceptItemsDowntime(cmd, items, acceptDowntime); err != nil {
-				return err
+				return report(0, "downtime-not-accepted", err)
 			}
 			done, err := runPlan(ctx(), c, items, func(it planned) { printPlan(out, []planned{it}) })
 			if err != nil {
-				return err
+				return report(done, "apply-failed", err)
 			}
 			// What the file does not name, last, so it is not lost among
 			// the changes.
@@ -1090,8 +1117,8 @@ changes (docs/stacks/render.md).`,
 				fmt.Fprintf(out, ", apart from %d item(s) the file does not name", extra)
 			}
 			fmt.Fprintln(out, ".")
-			printAppliedNext(ctx(), out, items)
-			return nil
+			open = printAppliedNext(ctx(), out, items)
+			return report(done, "", nil)
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file (default: the installation's differently.yaml)")
@@ -1119,9 +1146,9 @@ func acceptItemsDowntime(cmd *cobra.Command, items []planned, accept bool) error
 		question := fmt.Sprintf("%s %s downtime, for the reasons above. Apply anyway? [y/N] ", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
 		switch asked, yes := askAtTerminal(cmd, question); {
 		case !asked:
-			return fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
+			return notApplied(fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1]))
 		case !yes:
-			return errors.New("the downtime was not accepted: nothing was changed")
+			return notApplied(errors.New("the downtime was not accepted: nothing was changed"))
 		}
 	}
 	for i := range items {
