@@ -101,7 +101,11 @@ module "eks" {
       before_compute       = true
       configuration_values = jsonencode({ enableNetworkPolicy = "true" })
     }
+    # The driver's own StorageClass, ebs-csi-default-sc, is the cluster's
+    # default: a new EKS cluster marks none, and a claim that names no class
+    # (Differently's data volume, a stack's database) would never bind.
     aws-ebs-csi-driver = {
+      configuration_values = jsonencode({ defaultStorageClass = { enabled = true } })
       pod_identity_association = [{
         role_arn        = module.ebs_csi_identity.iam_role_arn
         service_account = "ebs-csi-controller-sa"

@@ -194,6 +194,10 @@ func TestInstallRenderBothCloudsAndHostedModes(t *testing.T) {
 				!bytes.Contains(render, []byte("name: pilot-operator")) {
 				t.Fatalf("render missing control deployment, volume or Secret reference")
 			}
+			// The private pool reads execd release-1.2.0's output as it is.
+			if private := spec.provider == "opensandbox"; private != bytes.Contains(render, []byte("lineEndings: kept")) {
+				t.Fatalf("lineEndings: kept in the rendered pool is %v, want %v", !private, private)
+			}
 		})
 	}
 	bad := wizardExample("gcp", "opensandbox")

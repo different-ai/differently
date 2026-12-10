@@ -55,6 +55,22 @@ All notable changes are recorded here. The format follows
   now `join("", [azurerm_key_vault.stack.vault_uri, "secrets/NAME/VERSION"])`,
   with the literal written by the function that escapes every other value.
   The address it evaluates to is the same.
+- **A private pool from the install wizard returns output as it is.** The
+  wizard's pool on OpenSandbox's Kubernetes runtime now sets
+  `lineEndings: kept`, which the `execd` its **Install OpenSandbox** step
+  installs (release 1.2.0) needs. Without it, output that ended without a
+  newline came back with one added (`printf ok` gave `ok\n`); seen on a
+  kind cluster.
+- **A new EKS cluster has a default StorageClass.** The EKS configuration
+  `differently cloud apply` renders turns on the EBS CSI add-on's own
+  StorageClass (`ebs-csi-default-sc`) as the cluster's default. A new EKS
+  cluster marks no class as the default, so a claim that names none, which
+  is what Differently's chart and a stack's database in a container write,
+  would never bind. The rendered files pass `validate`; they have not been
+  applied to an AWS account.
+- **The refusal of a `sandboxes` need on an installation with no pool** no
+  longer says `differently cloud apply` registers the pool: it installs
+  OpenSandbox, and the installation's chart registers it.
 
 ## [0.1.0-rc.10] — release candidate
 
