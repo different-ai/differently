@@ -266,6 +266,14 @@ For a cluster made some other way, `diff` asks the cloud's CLI whether the
 cluster has it. One that does not keeps the refusal, with the command that
 turns it on and `runner: external` as the other way.
 
+On Google Cloud, `diff` names the binding that lets the updater take its
+account by its role and member: `roles/iam.workloadIdentityUser for
+serviceAccount:PROJECT.svc.id.goog[namespace/<stack>-updater]`, "the
+Workload Identity binding". When that binding is gone, GKE's metadata
+server refuses the updater a token. The updater then records that it could
+not take its Google service account through Workload Identity, and that
+`differently diff` shows the binding and `apply` puts it back.
+
 The identity may do what one update needs, on this stack's own resources,
 and nothing else:
 

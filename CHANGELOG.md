@@ -72,6 +72,11 @@ All notable changes are recorded here. The format follows
     the permission the cloud quoted, and gives the roles on that one
     bucket and the command the project's owner runs. The old advice to
     remove the bucket is gone: it holds the target's state.
+  - The updater in a GKE cluster whose Workload Identity binding is gone
+    records that it could not take its Google service account, and that
+    `diff` and `apply` put the binding back, instead of "gcloud crashed
+    (MetadataServerException)". `diff` names that binding, and every
+    other IAM binding a plan makes, by its role and member.
   - `differently cloud inventory` with an account that sees no Google
     Cloud project says that listing one needs `roles/browser` and
     searching it `roles/cloudasset.viewer`, instead of "No accessible

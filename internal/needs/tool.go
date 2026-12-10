@@ -126,6 +126,10 @@ type Change struct {
 	// Removed marks a need's own resource whose need the request no longer
 	// has as a managed one: it would be deleted because it left the file.
 	Removed bool
+	// What says what a resource is for, when its type and name do not: the
+	// Workload Identity binding that lets a Kubernetes service account take
+	// a Google service account.
+	What string
 }
 
 // Plan is what applying would do.

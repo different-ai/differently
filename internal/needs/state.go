@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
@@ -240,8 +241,27 @@ func gcpProblem(req Request, stderr string, err error) error {
 		return refuse("Run `gcloud auth application-default login`, then try again.", "Terraform has no Google Cloud sign-in for project %s.", req.Target.Account)
 	case strings.Contains(stderr, "executable file not found") || strings.Contains(err.Error(), "executable file not found"):
 		return refuse("Install it: https://cloud.google.com/sdk/docs/install", "The `gcloud` CLI is not installed.")
+	case strings.Contains(stderr, "MetadataServerException") || strings.Contains(stderr, "metadata server"):
+		return metadataServerRefusal(req)
 	}
 	return fmt.Errorf("gcloud: %s", lastLines(stderr, err))
+}
+
+// metadataServerRefusal is what a refused token from the metadata server
+// means. In a GKE cluster, where the updater runs, it is the updater's
+// Kubernetes service account failing to take its Google service account
+// through Workload Identity: most often the roles/iam.workloadIdentityUser
+// binding on that account is gone, which diff shows and apply puts back.
+func metadataServerRefusal(req Request) *Refusal {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
+		return refuse("Run `gcloud auth login`, then try again.", "gcloud has no sign-in of its own here, and this machine's metadata server refused it a token for project %s.", req.Target.Account)
+	}
+	who := "the updater's Kubernetes service account"
+	if u := req.Updater; u != nil && u.Pool != "" {
+		who = "serviceAccount:" + u.Pool + "[" + u.Namespace + "/" + u.ServiceAccount + "]"
+	}
+	return refuse("A person runs differently diff, which shows that binding among the updater's changes, and differently apply, which puts it back.",
+		"The updater could not take its Google service account %s through Workload Identity: GKE's metadata server refused it a token. The usual cause is that the service account no longer gives roles/iam.workloadIdentityUser to %s.", gcpAccountEmail(req), who)
 }
 
 const azureStateContainer = "tfstate"
