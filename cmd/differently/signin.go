@@ -418,7 +418,7 @@ func refFromGH(ref, gh string) []string {
 	return nil
 }
 
-// shellQuote quotes a path for a POSIX shell when it needs it.
+// shellQuote quotes an argument for a POSIX shell when it needs it.
 func shellQuote(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
 		return s

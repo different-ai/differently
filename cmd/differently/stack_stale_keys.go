@@ -197,7 +197,8 @@ func (w *stackWork) sayUnread(secret chart.SecretUse, have map[string][]byte, no
 }
 
 // unreadHint says how to take keys out of a Secret by hand on the stack's
-// platform, "" where there is nothing short to say.
+// platform, "" where there is nothing short to say. Every argument of a
+// command it gives is quoted for a POSIX shell.
 func (w *stackWork) unreadHint(secret string, keys []string) string {
 	switch w.at.Platform {
 	case platform.Cluster:
@@ -205,7 +206,8 @@ func (w *stackWork) unreadHint(secret string, keys []string) string {
 		if err != nil {
 			return ""
 		}
-		return fmt.Sprintf("take them out with: kubectl --context %s --namespace %s patch secret %s --type merge -p '%s'", w.kube, w.dep.Namespace, secret, patch)
+		return fmt.Sprintf("take them out with: kubectl --context %s --namespace %s patch secret %s --type merge -p %s",
+			shellQuote(w.kube), shellQuote(w.dep.Namespace), shellQuote(secret), shellQuote(patch))
 	case platform.ECS:
 		named := make([]string, len(keys))
 		for i, k := range keys {
@@ -215,7 +217,7 @@ func (w *stackWork) unreadHint(secret string, keys []string) string {
 	case platform.CloudRun:
 		commands := make([]string, len(keys))
 		for i, k := range keys {
-			commands[i] = fmt.Sprintf("gcloud secrets delete %s --project=%s", cloudrun.SecretID(w.name, secret, k), w.at.Cloud.Target.Account)
+			commands[i] = fmt.Sprintf("gcloud secrets delete %s --project=%s", shellQuote(cloudrun.SecretID(w.name, secret, k)), shellQuote(w.at.Cloud.Target.Account))
 		}
 		return "take them out, every version for good, with: " + strings.Join(commands, "; ")
 	}
