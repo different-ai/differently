@@ -34,6 +34,17 @@ fail() {
 	printf 'FAIL: %s\n' "$*" >&2
 	exit 1
 }
+# review runs cloud ingress without --yes when a step is pending: it lists the
+# step, installs nothing and exits 3. Any other status fails, 0 included,
+# because 0 would mean it was done. Its output goes to the file $1.
+review() {
+	review_file=$1
+	shift
+	review_status=0
+	"$differently" cloud ingress "$@" >"$review_file" 2>&1 || review_status=$?
+	cat "$review_file"
+	[ "$review_status" -eq 3 ] || fail "cloud ingress $* exited $review_status, not 3: a review with a step pending changes nothing and exits 3"
+}
 cleanup() {
 	[ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
 	if [ -z "${KEEP:-}" ]; then
@@ -73,7 +84,7 @@ until kubectl --context "$context" --request-timeout=5s get ingressclass >/dev/n
 done
 
 step "the cluster has no ingress: the command lists the steps and changes nothing"
-"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports | tee "$work/review"
+review "$work/review" --context "$context" --certificates self-signed --node-ports
 grep -q "helm upgrade --install traefik" "$work/review" || fail "the review does not list the Traefik install"
 [ -z "$(kubectl --context "$context" get ingressclass -o name)" ] || fail "a review installed something"
 
@@ -82,14 +93,15 @@ step "install the ingress"
 grep -q "IngressClass differently, ClusterIssuer differently (self-signed)" "$work/installed" || fail "the command did not report the class and the issuer"
 
 step "a second run finds it and does nothing"
-"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports | tee "$work/again"
+"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports >"$work/again" || fail "a run with nothing to install did not exit 0"
+cat "$work/again"
 grep -q "^Ingress: IngressClass differently, ClusterIssuer differently (self-signed), on every node's ports" "$work/again" || fail "the second run did not find the ingress"
 grep -q "helm upgrade" "$work/again" && fail "the second run wants to install again"
 
 step "a release at another chart version is a step again"
 helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version 42.0.0 --set service.spec.type=NodePort \
 	--kube-context "$context" --namespace differently-ingress --wait --timeout 5m >/dev/null
-"$differently" cloud ingress --context "$context" --certificates self-signed --node-ports >"$work/stale" 2>&1
+review "$work/stale" --context "$context" --certificates self-signed --node-ports >/dev/null
 grep -q "helm upgrade --install traefik" "$work/stale" || fail "an older Traefik chart reads as done"
 "$differently" cloud ingress --context "$context" --certificates self-signed --node-ports --yes >/dev/null
 "$differently" cloud ingress --context "$context" --certificates self-signed --node-ports | grep -q "^Ingress: IngressClass differently" || fail "the pinned chart was not put back"
