@@ -150,6 +150,11 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 	var failed []string
 	for _, name := range names {
 		lines, err := updateStack(ctx, m, file, name, srv, o)
+		use := kubeUse{Namespace: stackNamespace(name, m.Stacks[name]), Writes: !o.check}
+		if o.runner == chart.RunnerCluster {
+			use.Updater = name
+		}
+		err = kubeAccess(ctx, err, use)
 		fmt.Fprintf(o.out, "stack/%s\n", name)
 		for _, l := range lines {
 			fmt.Fprintf(o.out, "    %s\n", l)
@@ -198,6 +203,10 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if o.runner == chart.RunnerExternal {
 			by = "an external runner, with differently update --due"
 		}
+	}
+	// The target's cloud sign-in, before the stack is looked for there.
+	if err := stackSignIn(ctx, m, name); err != nil {
+		return nil, err
 	}
 	// The record of updates is kept where the stack runs: in its
 	// namespace on a cluster, beside its state on a container service.
@@ -258,7 +267,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if o.due {
 			return nil, errors.New("an update without a person needs a signed feed, and this stack trusts none: the installed chart names no update.feed, and the setup file gives no updates.feed and updates.keys")
 		}
-		tags, err := registryVersions(ctx, s)
+		tags, err := registryVersions(ctx, name, s)
 		if err != nil {
 			return nil, err
 		}

@@ -476,6 +476,9 @@ func (w *stackWork) registryLines(ctx context.Context, installed bool, kept func
 		return nil, nil
 	}
 	written := []string{fmt.Sprintf("registry sign-in: written for %s from registry.username and registry.password", w.stack.RegistryHost())}
+	if line := ghcrOAuthToken(w.name, w.stack, "the stack's registry secret"); line != "" {
+		written = append(written, line)
+	}
 	if !installed {
 		return written, nil
 	}
@@ -492,7 +495,11 @@ func (w *stackWork) registryLines(ctx context.Context, installed bool, kept func
 	case !found:
 		return written, nil
 	case hadPassword != password || (hadUser != "" && hadUser != user):
-		return []string{fmt.Sprintf("registry sign-in: the sign-in to %s changed", host)}, nil
+		changed := []string{fmt.Sprintf("registry sign-in: the sign-in to %s changed", host)}
+		if line := ghcrOAuthToken(w.name, w.stack, "the stack's registry secret"); line != "" {
+			changed = append(changed, line)
+		}
+		return changed, nil
 	}
 	return nil, nil
 }

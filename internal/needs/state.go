@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
@@ -138,8 +139,8 @@ func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, erro
 		case strings.Contains(text, "not found") || strings.Contains(text, "404"):
 			return false, nil
 		case strings.Contains(text, "403") || strings.Contains(text, "does not have"):
-			return false, refuse("Sign in as someone who may use it, or remove it if it is not yours to keep.",
-				"The state bucket %s exists and this sign-in may not use it, or it belongs to another project.", bucket)
+			message, fix := tfrun.StateBucketRefusal("gcp", bucket, req.Target.Account, text)
+			return false, refuse(fix, "%s", message)
 		}
 		return false, gcpProblem(req, text, err)
 	default:
@@ -154,8 +155,8 @@ func (e *Engine) stateBucketExists(ctx context.Context, req Request) (bool, erro
 	case strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "NoSuchBucket"):
 		return false, nil
 	case strings.Contains(text, "403") || strings.Contains(text, "Forbidden"):
-		return false, refuse("Sign in to the account that owns it, or remove it if it is not yours to keep.",
-			"The state bucket %s exists and this sign-in may not use it, or it belongs to another account.", bucket)
+		message, fix := tfrun.StateBucketRefusal("aws", bucket, req.Target.Account, text)
+		return false, refuse(fix, "%s", message)
 	}
 	return false, awsProblem(req, text, err)
 }
@@ -240,8 +241,27 @@ func gcpProblem(req Request, stderr string, err error) error {
 		return refuse("Run `gcloud auth application-default login`, then try again.", "Terraform has no Google Cloud sign-in for project %s.", req.Target.Account)
 	case strings.Contains(stderr, "executable file not found") || strings.Contains(err.Error(), "executable file not found"):
 		return refuse("Install it: https://cloud.google.com/sdk/docs/install", "The `gcloud` CLI is not installed.")
+	case strings.Contains(stderr, "MetadataServerException") || strings.Contains(stderr, "metadata server"):
+		return metadataServerRefusal(req)
 	}
 	return fmt.Errorf("gcloud: %s", lastLines(stderr, err))
+}
+
+// metadataServerRefusal is what a refused token from the metadata server
+// means. In a GKE cluster, where the updater runs, it is the updater's
+// Kubernetes service account failing to take its Google service account
+// through Workload Identity: most often the roles/iam.workloadIdentityUser
+// binding on that account is gone, which diff shows and apply puts back.
+func metadataServerRefusal(req Request) *Refusal {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
+		return refuse("Run `gcloud auth login`, then try again.", "gcloud has no sign-in of its own here, and this machine's metadata server refused it a token for project %s.", req.Target.Account)
+	}
+	who := "the updater's Kubernetes service account"
+	if u := req.Updater; u != nil && u.Pool != "" {
+		who = "serviceAccount:" + u.Pool + "[" + u.Namespace + "/" + u.ServiceAccount + "]"
+	}
+	return refuse("A person runs differently diff, which shows that binding among the updater's changes, and differently apply, which puts it back.",
+		"The updater could not take its Google service account %s through Workload Identity: GKE's metadata server refused it a token. The usual cause is that the service account no longer gives roles/iam.workloadIdentityUser to %s.", gcpAccountEmail(req), who)
 }
 
 const azureStateContainer = "tfstate"

@@ -2,7 +2,7 @@
 // deploying creates or reuses, whether what is saved is what runs, what it
 // costs and what happened.
 // The server works all of it out (console_project_page.go); this file draws.
-import { button, iconMark, link, mark, planHref, signInButton, status } from "./cards.js";
+import { button, iconMark, link, mark, planHref, signInButton, signInCommand, status } from "./cards.js";
 import { el, json } from "./local-dom.js";
 import { health } from "./project-health.js";
 import { projectPath } from "./routes.js";
@@ -175,7 +175,7 @@ function overview(page, ctx) {
   if (st.signIn) {
     const alert = el("div", "", "plan-alert");
     alert.setAttribute("role", "status");
-    alert.append(el("p", st.platform ? `Sign in to read what runs on ${st.platform}.` : "Sign in to read this cluster."), signInButton(st.signIn, ctx.redraw));
+    alert.append(el("p", st.platform ? `Sign in to read what runs on ${st.platform}.` : "Sign in to read this cluster."), signInButton(st.signIn, ctx.redraw), signInCommand(st.signIn));
     box.append(alert);
   }
   // The status already says it failed; the alert is for the way to its

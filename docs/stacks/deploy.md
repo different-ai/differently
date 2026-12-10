@@ -1184,11 +1184,162 @@ For GitHub's registry, the username is a GitHub login and the password a
 token that may read packages. With the GitHub CLI signed in:
 
 ```bash
+gh auth refresh -h github.com -s read:packages
 export REGISTRY_USERNAME=$(gh api user --jq .login) REGISTRY_TOKEN=$(gh auth token)
 ```
 
-`gh auth status` lists the token's scopes; `gh auth refresh -s read:packages`
-adds the one it needs.
+`gh auth status` lists the token's scopes. That is the quickest way to try
+a private chart, but `apply` keeps the token where the stack runs: in the
+image pull Secret `<stack>-pull` and, for a stack that updates itself,
+`<stack>-updater` on a cluster, or in the stack's registry secret on a
+container service. gh's own token (`gho_…`) reaches whatever your gh
+sign-in can, so for a stack that stays deployed give it a [token with only
+`read:packages`](https://github.com/settings/tokens/new?scopes=read:packages&description=differently),
+read without echoing it:
+
+```bash
+read -rs REGISTRY_TOKEN && export REGISTRY_TOKEN
+```
+
+When the password `diff` is about to write for `ghcr.io` is a GitHub OAuth
+token, the stack's lines say so, with that page and command. Only the
+token's prefix is looked at, and the token is never shown.
+
+Every chart pull, with a `registry` or without one, reads a registry file
+made for that pull, and Docker's sign-ins are not read either
+(`DOCKER_CONFIG` points at the same folder). A sign-in saved on your
+machine for the same registry is never sent, even a stale one: before this,
+a refused `ghcr.io` sign-in in Helm's registry file broke the pull of a
+public chart until `HELM_REGISTRY_CONFIG` was emptied by hand.
+
+## When a sign-in stops a command
+
+`differently diff`, `apply`, `update`, `status` and the local console say
+which sign-in is missing, expired or too narrow, and give the commands that
+fix it, instead of a tool's raw error.
+
+**The target's cloud.** Before a stack is read, its target's cloud CLI is
+asked for a token (`gcloud auth print-access-token`, `az account
+get-access-token`, `aws sts get-caller-identity`), with the target's
+`identity`, `tenant` or `profile`. An expired or missing sign-in stops that
+stack there, before any chart pull, Helm call or OpenTofu plan:
+
+```text
+! stack/openwork
+    The gcloud sign-in has expired, so target gcp-prod (project openwork-rnd) cannot be read.
+    To fix it, run:
+      gcloud auth login
+    Then run the command again.
+```
+
+A CLI that could not reach the cloud (a DNS or proxy failure, "Max retries
+exceeded", "Could not connect to the endpoint URL") is not a sign-in to
+renew: the stack stops with the CLI's own first line, whole, and no login
+is suggested. A sign-in that worked is not asked again for two minutes. A workflow that
+signed in with GitHub's OIDC token (`DIFFERENTLY_CLOUD_SIGN_IN`), or that
+sets a cloud's credentials in the environment (`GOOGLE_OAUTH_ACCESS_TOKEN`,
+`GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_ID`, `AWS_ACCESS_KEY_ID`), is
+not checked this way.
+
+**The chart's registry.** A 401 or 403 from the registry, to the chart
+pull, the tag list of a version range or an image, says which of these it
+is:
+
+- no `registry` is given and the chart is private, or nothing is at that
+  address (`ghcr.io` and Docker Hub answer a misspelled repository the same
+  way): on `ghcr.io`, the `gh`
+  commands that make a token with `read:packages`, and the `registry`
+  entry to add, with variables named after the stack
+  (`OPENWORK_REGISTRY_USERNAME`, `OPENWORK_REGISTRY_TOKEN`);
+- the sign-in given was not accepted (401): it is wrong, expired or
+  revoked;
+- the sign-in was accepted and may not read the package (403): on
+  `ghcr.io` the token lacks `read:packages`, or its account has no access
+  to that package.
+
+Each names the references the setup file gives, never their values, and
+says how to fill them from `gh`: `export NAME=…` for `env:NAME`, a file
+only you can read for `file:/path`. A reference that reads nothing (an
+unset variable, a missing file) is said the same way.
+
+```text
+! stack/openwork
+    ghcr.io refused to let the chart oci://ghcr.io/different-ai/charts/openwork-ee 0.18.79 be read without a sign-in (403): it is private, or nothing is at that address, and stack openwork gives no registry sign-in for it.
+    To fix it, run:
+      gh auth refresh -h github.com -s read:packages
+      export OPENWORK_REGISTRY_USERNAME="$(gh api user --jq .login)"
+      export OPENWORK_REGISTRY_TOKEN="$(gh auth token)"
+    Then give stack openwork, in the setup file, registry: {username: env:OPENWORK_REGISTRY_USERNAME, password: env:OPENWORK_REGISTRY_TOKEN}, and run the command again from this shell.
+```
+
+**The cluster's roles.** When the Kubernetes API server refuses the
+stack's kubectl context, the refusal is said as who may not do what in
+which namespace, with what a cluster admin runs to allow it. Only a
+command that changes the stack is told to ask for the built-in `edit`
+role, and only in the stack's own namespace:
+
+- `apply` and `update` need `edit` in the stack's namespace;
+- `diff`, `status` and `update --check` only read. They need to read
+  Helm's releases, which Helm keeps as Secrets in that namespace. The
+  built-in `view` role reads no Secrets, so a viewer is given a Role with
+  `get` and `list` on Secrets, which also reads the stack's own Secrets;
+  any other refused read is given `view`;
+- in any other namespace (the ingress controller's, which a trial address
+  reads), only the refused verb on the refused object is given, as a Role
+  with that object's name. When the refusal names no object, no binding is
+  suggested: it is a cluster admin's decision;
+- an object that belongs to no namespace (a ClusterRole, a
+  CustomResourceDefinition, an IngressClass) is a cluster admin's step:
+  no role in a namespace allows it;
+- the updater in the cluster is never given a person's role. Its own Role
+  or binding is missing or changed: `differently diff` names it, and
+  `differently apply --stack STACK` puts it back;
+- a refused Role or RoleBinding gets no role suggestion: the built-in
+  `view` and `edit` roles hold none, and making one grants rights, which
+  only someone who holds them may do. The step's own words
+  stay, such as the updater's "a cluster admin applies this stack once".
+
+A step of `apply` that fails on a refusal keeps its own words ("create the
+namespace notes: …") and gets the same fix.
+
+The stack's namespace itself is then looked for with the same context. When it
+does not exist, the commands start with `kubectl create namespace`. A
+person whose role is bound in another namespace is usually refused that
+read too, whether or not the namespace is there. The message then says it
+cannot tell, and the first command makes the namespace only if it is
+missing.
+
+```text
+! stack/notes
+    Kubernetes user bob may not list secrets in namespace team-c. Helm keeps each release in a Secret there, and apply also reads and writes the stack's Secrets. Deploying a stack takes the built-in edit role in team-c.
+    To fix it, a cluster admin runs:
+      kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=team-c
+    Then run the command again.
+```
+
+When the chart, rendered with the stack's values (`helm template`), holds
+objects that belong to no namespace, `diff` asks the cluster whether the
+stack's context may create them (`kubectl auth can-i`, and `patch` too
+when the stack is installed). If it may not, the stack is refused there,
+before `apply` writes its Secrets and needs and stops at `helm upgrade`.
+A value that a need fills is a placeholder in that rendering, and only the
+kinds Kubernetes and cert-manager define are checked: a cluster-wide kind
+from another CustomResourceDefinition is left to Helm to refuse.
+`differently cloud ingress` says the same for the ingress, which belongs
+to the whole cluster.
+
+With `-o json`, `diff` gives each such stack a `signIn` object
+(`problem`, `commands`, `who`, `then`, `note`), and `status` gives each stack it
+could not read the same, so an agent can run the commands without parsing
+the text. The local console shows the problem and the commands apart, in a
+stack's review and on its chart. It reads `env:` references from the shell
+it was started in: after exporting a variable elsewhere, start it again
+from there with `differently console`.
+
+`differently doctor` checks the same sign-ins for the setup file without
+deploying: each target's cloud sign-in, and whether each stack's registry
+references read. Whether a token may read a chart is known only once the
+chart is pulled, which `diff` does.
 
 ## Updates
 

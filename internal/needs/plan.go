@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -58,6 +59,14 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 			if s, ok := rc.Change.Before[key].(string); ok && s != "" {
 				c.Name = s
 				break
+			}
+		}
+		// A role binding is named by its role and member, which is what
+		// tells one from another.
+		if role, member := iamMember(rc.Change.Before, rc.Change.After); role != "" && member != "" {
+			c.Name = role + " for " + member
+			if m := workloadMemberRE.FindStringSubmatch(member); m != nil && role == "roles/iam.workloadIdentityUser" {
+				c.What = fmt.Sprintf("the Workload Identity binding: Kubernetes service account %s/%s takes this Google service account through it", m[1], m[2])
 			}
 		}
 		if n, ok := managed[c.Role]; ok {
@@ -272,6 +281,23 @@ func sortedRoles(m map[string]bool) []string {
 	return roles
 }
 
+// iamMember is a role binding's role and member, after the change or, for
+// one being removed, before it.
+func iamMember(before, after map[string]any) (role, member string) {
+	for _, values := range []map[string]any{after, before} {
+		role, _ = values["role"].(string)
+		member, _ = values["member"].(string)
+		if role != "" && member != "" {
+			return role, member
+		}
+	}
+	return "", ""
+}
+
+// workloadMemberRE is a GKE workload's member: the namespace and the
+// Kubernetes service account in serviceAccount:PROJECT.svc.id.goog[NS/KSA].
+var workloadMemberRE = regexp.MustCompile(`\.svc\.id\.goog\[([^/\]]+)/([^\]]+)\]$`)
+
 // Text is the change in the words `differently diff` uses.
 func (c Change) Text() string {
 	symbol := map[string]string{ActionCreate: "+", ActionChange: "~", ActionReplace: "-/+", ActionDestroy: "-"}[c.Action]
@@ -288,6 +314,8 @@ func (c Change) Text() string {
 		line += "   restarts (" + strings.Join(c.Changed, ", ") + ")"
 	case c.Effect == EffectOnline && len(c.Changed) > 0:
 		line += "   online (" + strings.Join(c.Changed, ", ") + ")"
+	case c.What != "":
+		line += "   " + c.What
 	}
 	return line
 }

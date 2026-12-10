@@ -3,7 +3,7 @@
 // server reads the cluster and decides (console_project_health.go); this
 // file asks for a reading, draws it, and asks again on request. Nothing is
 // kept between readings.
-import { button, link, signInButton, status } from "./cards.js";
+import { button, link, signInButton, signInCommand, status } from "./cards.js";
 import { el, json } from "./local-dom.js";
 
 const clock = at => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -158,7 +158,7 @@ function draw(h, ctx) {
   }
   const actions = el("div", "", "ph-actions");
   if (h.nextComponent) actions.append(link("Open its events and logs", ctx.href(ctx.project, "activity", { component: h.nextComponent }), "btn-primary"));
-  if (h.signIn) actions.append(signInButton(h.signIn, ctx.again));
+  if (h.signIn) actions.append(signInButton(h.signIn, ctx.again), signInCommand(h.signIn));
   actions.append(button("Check again", ctx.again, "btn btn-small"));
   const read = el("small", `Read from ${h.platform || "the cluster"} at ${clock(h.at)}. Nothing here is stored.`, "hp-read");
   verdict.append(actions, read);

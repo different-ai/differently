@@ -173,7 +173,7 @@ export function stacksEditor(box, hooks = {}) {
         ${(it.notes || []).map((x) => `<div class="tag">${esc(x)}</div>`).join("")}</li>`).join("");
     const head = c.name ? `<p><code>${esc(c.name)} ${esc(c.version)}</code> ${c.met && (c.items || []).every((it) => it.status === "not checked") ? "was not checked against the chart contract: practice mode renders no chart. A normal run checks it." : c.met ? "meets the chart contract." : `<strong class="warn">does not meet the chart contract</strong>, so it cannot be deployed.`}</p>` : "";
     return `<h3>The chart</h3>${head}
-      ${c.problem ? `<div class="notice"><strong>${c.items?.length || c.name ? "Not checked." : "The chart could not be read."}</strong> ${esc(c.problem)}</div>` : ""}
+      ${c.problem ? `<div class="notice"><strong>${c.items?.length || c.name ? "Not checked." : "The chart could not be read."}</strong> ${esc(c.problem)}${c.fix ? ` <span class="stack-fix">${String(c.fix).split("\n").map(esc).join("<br>")}</span>` : ""}</div>` : ""}
       ${list ? `<details class="stack-more" ${c.met ? "" : "open"}><summary>The six items of the contract</summary><ol class="stack-contract">${list}</ol>
         ${c.check ? `<p class="tag">The same report from a terminal: <code>${esc(c.check)}</code></p>` : ""}</details>` : ""}`;
   }

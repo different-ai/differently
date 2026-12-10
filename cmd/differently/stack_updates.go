@@ -20,6 +20,7 @@ import (
 	"github.com/different-ai/differently/internal/chart"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/platform"
+	"github.com/different-ai/differently/internal/registry"
 	"github.com/different-ai/differently/internal/updates"
 )
 
@@ -227,7 +228,7 @@ var (
 )
 
 // registryVersions lists a chart's versions from its registry's tags.
-func registryVersions(ctx context.Context, s chart.Stack) ([]string, error) {
+func registryVersions(ctx context.Context, name string, s chart.Stack) ([]string, error) {
 	var user, password string
 	if s.Registry != nil {
 		var err error
@@ -236,6 +237,11 @@ func registryVersions(ctx context.Context, s chart.Stack) ([]string, error) {
 		}
 	}
 	tags, err := tagList(ctx, s.Release, user, password)
+	var refused *registry.Refused
+	if errors.As(err, &refused) {
+		host, repo := ociRepository(s.Release)
+		return nil, registryRefusal(name, s, host, repo, "the versions of "+s.Release, refused.Status, refused.SignedIn)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("could not list the versions of %s: %w", s.Release, err)
 	}
@@ -284,9 +290,9 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		return "", "", "", feedErr
 	default:
 		source = "the registry's tags"
-		if available, err = registryVersions(ctx, s); err != nil {
+		if available, err = registryVersions(ctx, name, s); err != nil {
 			if installed != "" && r.Contains(installed) {
-				return installed, "", fmt.Sprintf("version: %s is %s (installed); %v", r, installed, err), nil
+				return installed, "", fmt.Sprintf("version: %s is %s (installed); %s", r, installed, errorLine(err)), nil
 			}
 			return "", "", "", err
 		}
@@ -343,14 +349,14 @@ func rangeForChoice(ctx context.Context, m *manifest.Manifest, name string, s ch
 		version, digest, _, err = resolveStackRange(ctx, m, name, s, sp, locate)
 		return version, digest, err
 	}
-	return newestInRange(ctx, s)
+	return newestInRange(ctx, name, s)
 }
 
 // newestInRange is the newest version a stack's range allows, before
 // anything says where the stack runs: from the feed the setup file trusts,
 // or else the registry's tags. The rules read its chart; the version
 // deployed is resolved where the stack runs (resolveStackRange).
-func newestInRange(ctx context.Context, s chart.Stack) (version, digest string, err error) {
+func newestInRange(ctx context.Context, name string, s chart.Stack) (version, digest string, err error) {
 	r, err := chart.ParseRange(s.Version)
 	if err != nil {
 		return "", "", fmt.Errorf("version: %w", err)
@@ -366,7 +372,7 @@ func newestInRange(ctx context.Context, s chart.Stack) (version, digest string, 
 		available, digests = feedVersions(feed, s)
 	} else {
 		source = "the registry's tags"
-		if available, err = registryVersions(ctx, s); err != nil {
+		if available, err = registryVersions(ctx, name, s); err != nil {
 			return "", "", err
 		}
 	}
@@ -400,27 +406,10 @@ func stackChartVerified(ctx context.Context, file, name string, s chart.Stack, d
 	defer os.RemoveAll(staging)
 	archives := filepath.Join(staging, "archive")
 	pull := []string{"pull", s.Release, "--version", s.Version, "--destination", archives}
-	if s.Registry != nil {
-		host, user, password, err := registrySignIn(s)
-		if err != nil {
-			return "", err
-		}
-		dir, err := os.MkdirTemp("", "differently-registry-*")
-		if err != nil {
-			return "", err
-		}
-		defer os.RemoveAll(dir)
-		config := filepath.Join(dir, "config.json")
-		if _, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
-			return "", fmt.Errorf("helm could not sign in to %s with registry.username and registry.password: check both, and that the password may read packages there", host)
-		}
-		pull = append(pull, "--registry-config", config)
-	}
 	if err := os.MkdirAll(archives, 0o755); err != nil {
 		return "", err
 	}
-	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
-	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
+	if err := helmPull(ctx, name, s, pull); err != nil {
 		return "", err
 	}
 	entries, _ := os.ReadDir(archives)

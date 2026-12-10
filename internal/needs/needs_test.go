@@ -1671,3 +1671,43 @@ func TestTheRunnerGetsNoRoleFromTheAzureRecipes(t *testing.T) {
 		t.Errorf("registrations: %v", got)
 	}
 }
+
+// The updater's Workload Identity binding is named in diff by its role and
+// member, and said for what it is.
+func TestAWorkloadIdentityBindingIsNamedByItsMember(t *testing.T) {
+	plan, err := parsePlan([]byte(`{"resource_changes": [
+ {"address": "google_service_account_iam_member.differently_updater", "mode": "managed", "type": "google_service_account_iam_member", "name": "differently_updater",
+  "change": {"actions": ["create"], "before": null,
+             "after": {"role": "roles/iam.workloadIdentityUser", "member": "serviceAccount:acme-prod-1234.svc.id.goog[notes/notes-updater]"}}}
+]}`), gcpRequest(), Resolution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "+ google_service_account_iam_member roles/iam.workloadIdentityUser for serviceAccount:acme-prod-1234.svc.id.goog[notes/notes-updater]   the Workload Identity binding: Kubernetes service account notes/notes-updater takes this Google service account through it"
+	if len(plan.Changes) != 1 || plan.Changes[0].Text() != want {
+		t.Errorf("got %+v\nwant %q", plan.Changes, want)
+	}
+}
+
+// A token the GKE metadata server refuses, in the cluster, is said as the
+// updater failing to take its Google service account, with the binding
+// that is most often missing and the commands that put it back.
+func TestARefusedMetadataTokenNamesTheWorkloadIdentityBinding(t *testing.T) {
+	stderr := "ERROR: gcloud crashed (MetadataServerException): The request is rejected. Please check if the metadata server is concealed."
+	req := gcpRequest()
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+	got := gcpProblem(req, stderr, errors.New("exit status 1")).Error()
+	for _, want := range []string{"The updater could not take its Google service account " + gcpAccountEmail(req) + " through Workload Identity", "roles/iam.workloadIdentityUser to the updater's Kubernetes service account", "differently diff", "differently apply, which puts it back"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q: %s", want, got)
+		}
+	}
+	req.Updater = &Workload{Namespace: "notes", ServiceAccount: "notes-updater", Pool: "acme-prod-1234.svc.id.goog"}
+	if got := gcpProblem(req, stderr, errors.New("exit status 1")).Error(); !strings.Contains(got, "to serviceAccount:acme-prod-1234.svc.id.goog[notes/notes-updater].") {
+		t.Errorf("with the workload known: %s", got)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	if got := gcpProblem(req, stderr, errors.New("exit status 1")).Error(); !strings.Contains(got, "gcloud auth login") || strings.Contains(got, "updater") {
+		t.Errorf("outside a cluster: %s", got)
+	}
+}
