@@ -39,6 +39,22 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **The install command installs the newest release again.** `install.sh`
+  took the first release GitHub listed. GitHub lists the releases of one day
+  by name, so from the day `v0.1.0-rc.10` was published the command installed
+  `v0.1.0-rc.9`, which has no `differently wait`, `remove` or `cloud destroy`.
+  The script now takes the highest version in the list. Numbers compare as
+  numbers, and a release is above its own candidates. The releases feed,
+  which the script reads when the list does not answer, is ordered the same
+  way.
+- **A Key Vault address is written as one string literal.** On Container
+  Apps, each secret an app reads is a reference to
+  `<vault address>secrets/NAME/VERSION`, and the version is what `az`
+  answered. The rendered Terraform put that text between quotes of its own,
+  so a quote or a template sequence in it would have ended the string. It is
+  now `join("", [azurerm_key_vault.stack.vault_uri, "secrets/NAME/VERSION"])`,
+  with the literal written by the function that escapes every other value.
+  The address it evaluates to is the same.
 - **A private pool from the install wizard returns output as it is.** The
   wizard's pool on OpenSandbox's Kubernetes runtime now sets
   `lineEndings: kept`, which the `execd` its **Install OpenSandbox** step

@@ -990,13 +990,17 @@ func (st *stack) secretsAndRegistry(config obj, wl *chart.PortableWorkload, secr
 	if len(secrets) > 0 {
 		var refs []obj
 		for _, name := range secrets {
+			// The version is what Key Vault answered. It goes into the address
+			// as a string literal that quote writes, never between quotes of
+			// its own, so no character in it can end the string or start an
+			// expression.
 			ref := name
 			if v := st.s.SecretVersions[name]; v != "" {
 				ref += "/" + v
 			}
 			refs = append(refs, obj{
 				{"name", name},
-				{"keyVaultUrl", expr(`"${azurerm_key_vault.stack.vault_uri}secrets/` + ref + `"`)},
+				{"keyVaultUrl", expr("join(\"\", [azurerm_key_vault.stack.vault_uri, " + quote("secrets/"+ref) + "])")},
 				{"identity", expr("local.identity_id")},
 			})
 		}

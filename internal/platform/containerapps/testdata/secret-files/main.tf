@@ -103,12 +103,12 @@ resource "azapi_resource" "app_check-reader" {
         secrets = [
           {
             name        = "differently-check-app-secret-1e43c1"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-app-secret-1e43c1"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-app-secret-1e43c1"])
             identity    = local.identity_id
           },
           {
             name        = "differently-check-data-key-489a5c"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-data-key-489a5c"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-data-key-489a5c"])
             identity    = local.identity_id
           },
         ]
@@ -211,22 +211,22 @@ resource "azapi_resource" "app_check-web" {
         secrets = [
           {
             name        = "differently-check-app-secret-1e43c1"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-app-secret-1e43c1"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-app-secret-1e43c1"])
             identity    = local.identity_id
           },
           {
             name        = "differently-check-cache-url-1c73af"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-cache-url-1c73af"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-cache-url-1c73af"])
             identity    = local.identity_id
           },
           {
             name        = "differently-check-data-key-489a5c"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-data-key-489a5c"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-data-key-489a5c"])
             identity    = local.identity_id
           },
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
         ]
@@ -314,7 +314,7 @@ resource "azapi_resource" "app_check-worker" {
         secrets = [
           {
             name        = "differently-check-worker-differently-api-key-1d6b8a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-worker-differently-api-key-1d6b8a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-worker-differently-api-key-1d6b8a"])
             identity    = local.identity_id
           },
         ]
@@ -399,7 +399,7 @@ resource "azapi_resource" "job_check-migrate" {
         secrets = [
           {
             name        = "differently-check-database-url-3cac3a"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/differently-check-database-url-3cac3a"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/differently-check-database-url-3cac3a"])
             identity    = local.identity_id
           },
         ]
