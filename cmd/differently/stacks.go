@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -101,6 +102,10 @@ type stackWork struct {
 	// stack's secrets, so diff did not compare them (errSecretsDenied).
 	// apply, which writes them, refuses.
 	secretsDenied bool
+	// ingressUnchecked says the kubectl context may not read the
+	// IngressClass the stack's Ingress names, so diff could not check
+	// that the cluster has it.
+	ingressUnchecked bool
 
 	// platform is where the stack runs, chosen by choice's rule, and at is
 	// where on it. kube is at.Kube, on a cluster.
@@ -188,7 +193,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		egress, err = readStackEgress(ctx, w)
 		if egress != nil {
 			item.Details = append(item.Details, egress.details...)
-			item.steps = append(item.steps, step{run: egress.apply})
+			item.steps = append(item.steps, step{run: egress.apply, did: "its egress NetworkPolicy was applied"})
 		}
 	}
 	if err != nil {
@@ -208,7 +213,14 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			item.Images, item.Downtime = w.imageList(), w.downtime
 			item.checks = append(item.checks, w.checkImages)
 			entry := m.Stacks[name]
-			item.steps = append(item.steps, step{run: func(ctx context.Context) error {
+			did := fmt.Sprintf("the stack was installed (chart %s)", w.chartVersion)
+			switch {
+			case w.installed == w.chartVersion:
+				did = fmt.Sprintf("the stack was updated with the changes above (chart %s)", w.chartVersion)
+			case w.installed != "":
+				did = fmt.Sprintf("the stack was updated from chart %s to %s", w.installed, w.chartVersion)
+			}
+			item.steps = append(item.steps, step{did: did, run: func(ctx context.Context) error {
 				if err := deployStack(ctx, w); err != nil {
 					return err
 				}
@@ -228,7 +240,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 			}
 			if record != nil {
 				item.Details = append(item.Details, record.details...)
-				item.steps = append(item.steps, step{run: record.apply})
+				item.steps = append(item.steps, step{run: record.apply, did: "its update record was written"})
 			}
 		}
 		// The record of updates and the updater are kept in the cluster.
@@ -243,7 +255,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 		if updater != nil {
 			item.Details = append(item.Details, updater.details...)
-			item.steps = append(item.steps, step{run: updater.apply})
+			item.steps = append(item.steps, step{run: updater.apply, did: "its updater was installed"})
 		}
 		if len(item.steps) == 0 {
 			return item, w, false
@@ -489,10 +501,15 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	// unreachable.
 	if class := w.dep.IngressClass; class != "" {
 		out, err := toolRun(ctx, "kubectl", "--context", w.kube, "get", "ingressclass", class, "--ignore-not-found", "-o", "name")
-		if err != nil {
+		switch {
+		case refusedByRBAC(err):
+			// Ingress classes belong to no namespace, so a person who may
+			// change only the stack's namespace cannot read them: apply
+			// says it could not check.
+			w.ingressUnchecked = true
+		case err != nil:
 			return nil, fmt.Errorf("kubectl could not read the cluster's ingress classes: %w", err)
-		}
-		if strings.TrimSpace(out) == "" {
+		case strings.TrimSpace(out) == "":
 			return nil, fmt.Errorf("the cluster has no IngressClass %s, so nothing would route %s to the application. differently cloud apply installs the ingress controller and the certificate issuer on a target's cluster; for a cluster with its own, name them in the stack: ingress: {class: NAME, issuer: NAME}",
 				class, strings.Join(w.dep.Hosts, ", "))
 		}
@@ -1241,9 +1258,18 @@ func (clusterPlatform) Apply(ctx context.Context, w *stackWork) error {
 	p := w.dep
 	say := func(format string, a ...any) { fmt.Fprintf(stackProgress, "  "+format+"\n", a...) }
 
-	if err := kubectlApply(ctx, "create the namespace "+p.Namespace, w.kube,
-		map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": p.Namespace}}); err != nil {
-		return err
+	// A namespace that is there is left as it is: nothing about it needs
+	// changing, and a person who may change only that namespace may not
+	// patch the Namespace object itself. One that cannot be read is
+	// applied, as one that is missing is created.
+	if there, err := namespaceExists(ctx, w.kube, p.Namespace); err != nil || !there {
+		if err := kubectlApply(ctx, "create the namespace "+p.Namespace, w.kube,
+			map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": p.Namespace}}); err != nil {
+			return err
+		}
+	}
+	if w.ingressUnchecked {
+		say("Could not check that the cluster has IngressClass %s: kubectl context %s may not read ingress classes, which belong to no namespace. Without it nothing routes %s to the application: kubectl --context %s -n %s get ingress shows whether its Ingress has an address", p.IngressClass, w.kube, strings.Join(p.Hosts, ", "), w.kube, p.Namespace)
 	}
 
 	if p.PullSecret != "" {
@@ -1692,6 +1718,50 @@ func releaseServices(ctx context.Context, kube, namespace, name string) ([]strin
 	return releaseObjects(ctx, kube, namespace, name, "Deployment", "StatefulSet", "DaemonSet")
 }
 
+// namespaceExists reports whether a namespace is there. Reading it takes
+// only the right to get that one Namespace, which a role bound in it
+// (edit, admin or view) gives.
+func namespaceExists(ctx context.Context, kube, namespace string) (bool, error) {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "get", "namespace", namespace, "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+// refusedByRBAC reports whether a kubectl error is the cluster's RBAC
+// refusing the request, rather than the request failing.
+func refusedByRBAC(err error) bool {
+	return err != nil && rbacRefusal.MatchString(err.Error())
+}
+
+// rbacRefusal matches what the API server's RBAC authorizer says when it
+// refuses a request ("… is forbidden: User "alice" cannot list resource …")
+// or a grant ("… is forbidden: user "carol" … is attempting to grant RBAC
+// permissions not currently held"). Such a line names the user, the verb
+// and the object, never an object's contents.
+var rbacRefusal = regexp.MustCompile(` is forbidden: [Uu]ser "[^"]*"`)
+
+// rbacRefusals is every RBAC refusal in kubectl's output, one per object,
+// without kubectl's preamble and the user's groups.
+func rbacRefusals(out string) string {
+	var why []string
+	for _, line := range strings.Split(out, "\n") {
+		if !rbacRefusal.MatchString(line) {
+			continue
+		}
+		if _, after, ok := strings.Cut(line, `"STDIN": `); ok {
+			line = after
+		}
+		line = strings.TrimPrefix(strings.TrimSpace(line), "Error from server (Forbidden): ")
+		line = rbacGroups.ReplaceAllString(line, "")
+		why = append(why, strings.TrimSuffix(line, ":"))
+	}
+	return strings.Join(why, "; ")
+}
+
+var rbacGroups = regexp.MustCompile(` \(groups=\[[^\]]*\]\)`)
+
 // defaultStorageClass reports whether the cluster has a StorageClass that
 // a volume claim naming none gets.
 func defaultStorageClass(ctx context.Context, kube string) (bool, error) {
@@ -1743,7 +1813,13 @@ func runContainerNeed(ctx context.Context, w *stackWork, n chart.NeedUse, say fu
 	if chart.ContainerHoldsData(n.Type) && have == nil {
 		// Its disk is a volume claim that names no class.
 		ok, err := defaultStorageClass(ctx, w.kube)
-		if err != nil {
+		switch {
+		case refusedByRBAC(err):
+			// Storage classes belong to no namespace, so a person who
+			// may change only the stack's namespace cannot list them.
+			say("Could not check that the cluster has a default StorageClass: kubectl context %s may not list storage classes, which belong to no namespace. The disk of %s names no class, so it waits if the cluster has no default: kubectl --context %s -n %s get pvc shows it", w.kube, n.Name, w.kube, p.Namespace)
+			ok = true
+		case err != nil:
 			return chart.Connection{}, err
 		}
 		if !ok {
