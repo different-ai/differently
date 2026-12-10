@@ -6,6 +6,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
+  replace levels use the description the chart now carries. The full
+  example keeps this folder's copy, the same with Workbot's Ingress added.
+  Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
+  2026-12-10 on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
+  on Cloud SQL and Memorystore with verified TLS.
+
 ### Fixed
 
 - **The local console shows what runs from a setup file no project owns.**
