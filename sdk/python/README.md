@@ -15,10 +15,10 @@ python -m pip install ./sdk/python
 python -c "from differently import Differently"
 ```
 
-For the published server release `v0.1.0-rc.10`, install the SDK from the matching tag:
+For the published server release `v0.1.0-rc.11`, install the SDK from the matching tag:
 
 ```sh
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.10#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.11#subdirectory=sdk/python"
 ```
 
 Alpha.9 used the older distribution name `differently`. Use a fresh virtual environment when switching between distributions because they provide the same Python import. The PyPI project named `differently` belongs to another publisher.

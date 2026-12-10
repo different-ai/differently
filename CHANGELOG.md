@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.11] — release candidate
+
 ### Added
 
 - **An agent shows you a screen in the console.**
