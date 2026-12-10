@@ -115,17 +115,17 @@ resource "azapi_resource" "app_notes-web" {
         secrets = [
           {
             name        = "notes-database-url-6355fd"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/notes-database-url-6355fd"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/notes-database-url-6355fd"])
             identity    = local.identity_id
           },
           {
             name        = "notes-encryption-key-88ccbc"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/notes-encryption-key-88ccbc"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/notes-encryption-key-88ccbc"])
             identity    = local.identity_id
           },
           {
             name        = "notes-session-secret-ef8141"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/notes-session-secret-ef8141"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/notes-session-secret-ef8141"])
             identity    = local.identity_id
           },
         ]
@@ -226,17 +226,17 @@ resource "azapi_resource" "job_notes-migrate" {
         secrets = [
           {
             name        = "notes-database-url-6355fd"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/notes-database-url-6355fd"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/notes-database-url-6355fd"])
             identity    = local.identity_id
           },
           {
             name        = "notes-encryption-key-88ccbc"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/notes-encryption-key-88ccbc"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/notes-encryption-key-88ccbc"])
             identity    = local.identity_id
           },
           {
             name        = "notes-session-secret-ef8141"
-            keyVaultUrl = "${azurerm_key_vault.stack.vault_uri}secrets/notes-session-secret-ef8141"
+            keyVaultUrl = join("", [azurerm_key_vault.stack.vault_uri, "secrets/notes-session-secret-ef8141"])
             identity    = local.identity_id
           },
         ]
