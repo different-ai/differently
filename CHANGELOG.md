@@ -13,8 +13,9 @@ All notable changes are recorded here. The format follows
   ServiceAccount, left `diff` saying the stack matched while every run of
   the updater failed in its Job's log. `diff` now reads those objects and
   names each one that is missing or whose rules, role or subjects differ,
-  and `apply` puts back what it gives. What the kubectl context may not
-  read is left uncompared.
+  and `apply` puts back what it gives. A binding given another role is
+  deleted and made again, since Kubernetes refuses to change a binding's
+  role in place. What the kubectl context may not read is left uncompared.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's

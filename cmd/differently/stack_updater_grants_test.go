@@ -44,6 +44,22 @@ func TestTheUpdaterGetsItsRightsBack(t *testing.T) {
 		t.Fatalf("put back, nothing changes:\n%s", out)
 	}
 
+	// A binding given another role cannot be changed back in place: the
+	// API server refuses a new roleRef, so apply deletes it first.
+	f.objects["RoleBinding notes/notes-updater"] = strings.Replace(
+		f.objects["RoleBinding notes/notes-updater"], `"kind":"Role","name":"notes-updater"`, `"kind":"ClusterRole","name":"view"`, 1)
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out,
+		"updater: its RoleBinding notes-updater was given another role in the cluster; apply deletes it and makes it again, since Kubernetes changes no binding's role in place") {
+		t.Fatalf("diff does not name the binding's role:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if !strings.Contains(f.objects["RoleBinding notes/notes-updater"], `"kind":"Role","name":"notes-updater"`) {
+		t.Fatalf("apply did not give the binding its role back: %s", f.objects["RoleBinding notes/notes-updater"])
+	}
+	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
+		t.Fatalf("given its role back, nothing changes:\n%s", out)
+	}
+
 	// A kubectl context that may not read the ClusterRole, as one whose
 	// role covers only the namespace: what it cannot read is not compared.
 	read := toolRun
