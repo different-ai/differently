@@ -289,15 +289,19 @@ What the releases so far have shown:
   list put rc.9 first, and `install.sh`, which took the first one listed,
   installed rc.9 until it was changed to take the highest version
   (`test/install` holds the order GitHub gave).
-- The Homebrew tap, `different-ai/homebrew-tap`, follows a release by
-  itself. Before it did, `brew install different-ai/tap/differently`
-  installed `v0.1.0-rc.1` of December 1 while the releases reached
-  `v0.1.0-rc.10`, because moving the formula was a step somebody had to
-  remember. The tap's `update` workflow runs every hour. It takes the
-  highest version among the releases, with `install.sh`'s ordering. When
-  the formula names an older one, it writes the tag and the four checksums
-  of that release's `checksums.txt` into `Formula/differently.rb` and opens
-  a pull request from the tap's branch `update/differently`. The tap's
+- Nothing moved the Homebrew formula after a release, so
+  `brew install different-ai/tap/differently` installed `v0.1.0-rc.1` of
+  December 1 while the releases reached `v0.1.0-rc.10`.
+  [different-ai/homebrew-tap#6](https://github.com/different-ai/homebrew-tap/pull/6)
+  gives the tap two workflows, so that it follows a release without anyone
+  remembering it. Until that pull request is merged, run its
+  `scripts/update-formula.sh` and open the tap's pull request by hand.
+
+  The tap's `update` workflow runs every hour. It takes the highest
+  version among the releases, with `install.sh`'s ordering. When the
+  formula names an older one, it writes the tag and the four checksums of
+  that release's `checksums.txt` into `Formula/differently.rb` and opens a
+  pull request from the tap's branch `update/differently`. The tap's
   `check` workflow installs that formula on macOS and Linux and runs
   `brew test`, `brew style` and `brew audit --strict`.
 
@@ -364,6 +368,13 @@ What the releases so far have shown:
   Fix in code what code can fix. An alert about something the design
   intends, such as the local console opening the folder a person types, is
   the owner's to dismiss, with the reason written on the alert.
+
+  `main` also requires every conversation on the PR to be resolved, and
+  the scanner opens one for each alert, medium ones included. A fixed or
+  dismissed alert resolves its own conversation. One left open on purpose
+  needs a reply that says why, then a resolve. On December 10 two medium
+  alerts, about the cookie `Secure` flag on the local console, held the
+  merge that way.
 - A PR that adds a command and puts it in a guide adds the version note in
   the same PR. `differently console show` reached the agents guide and the
   skill without one, so they told agents to run a command that
