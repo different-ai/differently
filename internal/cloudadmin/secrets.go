@@ -30,10 +30,33 @@ func New() *Manager {
 		defer cancel()
 		b, err := exec.CommandContext(ctx, name, args...).Output()
 		if err != nil {
-			return "", fmt.Errorf("%s command failed", name)
+			failed := &cliError{name: name}
+			if exit, ok := err.(*exec.ExitError); ok {
+				failed.stderr = strings.TrimSpace(string(exit.Stderr))
+			}
+			return "", failed
 		}
 		return strings.TrimSpace(string(b)), nil
 	}, client: &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// cliError is a failed CLI call. Its message names only the CLI; the cloud's
+// own words stay in stderr for a caller that classifies them, such as the
+// Google Cloud inventory, and are never part of a secret's receipt.
+type cliError struct {
+	name, stderr string
+}
+
+func (e *cliError) Error() string { return e.name + " command failed" }
+
+// cliReason is what a failed CLI wrote to standard error, or "" when the
+// failure did not come from the CLI itself.
+func cliReason(err error) string {
+	var failed *cliError
+	if errors.As(err, &failed) {
+		return failed.stderr
+	}
+	return ""
 }
 
 type PublishRequest struct {

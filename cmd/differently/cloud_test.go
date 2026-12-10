@@ -19,6 +19,13 @@ func TestLocalCloudRoutesWithoutProject(t *testing.T) {
 	if code, s := body(t)(c.Post(base+"/local/cloud/compare", "application/json", strings.NewReader(`{"version":1,"resources":[{"provider":"GCP","scope":"test-project","id":"vm"}]}`))); code != 200 || !strings.Contains(s, "Not verified") {
 		t.Fatal(code, s)
 	}
+	step := `{"cloud":"gcp","account":"test-project","fix":"enable-api"}`
+	if code, _ := body(t)(http.Post(base+"/local/cloud/fix", "application/json", strings.NewReader(step))); code != 403 {
+		t.Fatal(code)
+	}
+	if code, s := body(t)(c.Post(base+"/local/cloud/fix", "application/json", strings.NewReader(step))); code != 409 || !strings.Contains(s, "latest scan did not find") {
+		t.Fatal(code, s)
+	}
 	if code, _ := body(t)(c.Post(base+"/local/cloud/secrets", "text/plain", strings.NewReader("{}"))); code != 415 {
 		t.Fatal(code)
 	}
