@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/different-ai/differently/internal/chart"
+	"github.com/different-ai/differently/internal/version"
 )
 
 // jsonNames are the names a type's JSON object can hold, with the fields
@@ -252,16 +253,16 @@ func TestCloudDiffAndApplyJSON(t *testing.T) {
 	checkNextCommands(t, d.Next)
 
 	// Without --yes, apply applies nothing, prints its plan on standard
-	// error, and says why on standard output.
+	// error, says why on standard output, and exits 3.
 	out, errOut, err := run("cloud", "apply", "--target", "gcp", "--add-only")
-	if err != nil {
-		t.Fatal(err)
+	if exitCodeOf(err) != exitNotApplied {
+		t.Fatalf("cloud apply without --yes: %v, want exit %d", err, exitNotApplied)
 	}
 	var a cloudPlanAnswer
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
 		t.Fatalf("cloud apply -o json printed more than one JSON object: %v\n%s", err, out)
 	}
-	if !a.OK || a.Applied == nil || *a.Applied || len(a.Reasons) != 1 || a.Reasons[0].Code != "needs-yes" {
+	if a.OK || a.Exit != exitNotApplied || a.Applied == nil || *a.Applied || len(a.Reasons) != 1 || a.Reasons[0].Code != "needs-yes" {
 		t.Errorf("cloud apply -o json without --yes = %+v", a)
 	}
 	if !strings.Contains(errOut, "gcp (gcp demo-project): cluster differently missing") || len(clouds.ran) != 0 || tf.applied() != 0 {
@@ -295,4 +296,14 @@ func TestDoctorJSON(t *testing.T) {
 		t.Errorf("next = %v", a.Next)
 	}
 	checkNextCommands(t, a.Next)
+}
+
+func TestVersionCommand(t *testing.T) {
+	if out := mustCLI(t, "version"); !strings.HasPrefix(out, "differently version "+version.Version+" (commit ") {
+		t.Errorf("version = %q", out)
+	}
+	var a versionAnswer
+	if err := json.Unmarshal([]byte(mustCLI(t, "version", "-o", "json")), &a); err != nil || a.Version != version.Version || a.Commit == "" || a.Go == "" || a.OS == "" || a.Arch == "" {
+		t.Errorf("version -o json = %+v, %v", a, err)
+	}
 }

@@ -1014,7 +1014,8 @@ registry that cannot be reached, or a tag that moved stops apply with the
 image named. A stack change that stops the application for a while is
 applied only when a person accepts it. diff marks such a change with
 "downtime:" and the reason. apply asks at a terminal. Elsewhere, such as in
-CI, it needs --accept-downtime.
+CI, it needs --accept-downtime. Refused or not accepted, it changes nothing
+and exits 3.
 
 With --from DIR it applies one stack from a folder "differently render"
 wrote, edited or not. It is the same apply, in the same order and with the
@@ -1119,9 +1120,9 @@ func acceptItemsDowntime(cmd *cobra.Command, items []planned, accept bool) error
 		question := fmt.Sprintf("%s %s downtime, for the reasons above. Apply anyway? [y/N] ", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
 		switch asked, yes := askAtTerminal(cmd, question); {
 		case !asked:
-			return fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1])
+			return notApplied(fmt.Errorf("%s %s downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it", strings.Join(down, ", "), map[bool]string{true: "needs", false: "need"}[len(down) == 1]))
 		case !yes:
-			return errors.New("the downtime was not accepted: nothing was changed")
+			return notApplied(errors.New("the downtime was not accepted: nothing was changed"))
 		}
 	}
 	for i := range items {

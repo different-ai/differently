@@ -134,6 +134,10 @@ func applyOutcome(items []planned, done int, code string, err error, files []str
 	}
 	reasons := planReasons(items)
 	var next []string
+	if exitCodeOf(err) == exitNotApplied {
+		// Only downtime stops apply to ask, on every path (--from too).
+		code = "downtime-not-accepted"
+	}
 	if err != nil {
 		reasons = append(reasons, agentReason{Code: code, Text: firstLine(err.Error())})
 	} else {
@@ -144,7 +148,7 @@ func applyOutcome(items []planned, done int, code string, err error, files []str
 		}
 		next = append(next, commandLine(append([]string{"status"}, files...)...))
 	}
-	a := applyAnswer{agentOutcome: outcome(err != nil, reasons, next), Changes: items}
+	a := applyAnswer{agentOutcome: outcomeOf(err, reasons, next), Changes: items}
 	if done >= 0 {
 		a.Applied = &done
 	}
@@ -234,17 +238,17 @@ func cloudApplyAnswer(plan infraPlan, applied bool, err error, target string, fi
 	reasons := cloudPlanReasons(plan)
 	var next []string
 	switch {
+	case exitCodeOf(err) == exitNotApplied:
+		reasons = append(reasons, agentReason{Code: "needs-yes", Text: firstLine(err.Error())})
+		next = append(next, commandLine(append([]string{"cloud", "apply", "--yes"}, cloudTargetArgs(target, files)...)...))
 	case err != nil:
 		reasons = append(reasons, agentReason{Code: "apply-failed", Text: firstLine(err.Error())})
 		next = append(next, commandLine(append([]string{"cloud", "diff"}, cloudTargetArgs(target, files)...)...))
-	case !applied && planHasSteps(plan):
-		reasons = append(reasons, agentReason{Code: "needs-yes", Text: "nothing was applied: review the steps, then run again with --yes. What they create is billed by the cloud"})
-		next = append(next, commandLine(append([]string{"cloud", "apply", "--yes"}, cloudTargetArgs(target, files)...)...))
 	default:
 		next = append(next, cloudClusterWaits(plan, files)...)
 		next = append(next, commandLine(append([]string{"diff"}, files...)...))
 	}
-	return cloudPlanAnswer{infraPlan: plan, Applied: &applied, agentOutcome: outcome(err != nil, reasons, next)}
+	return cloudPlanAnswer{infraPlan: plan, Applied: &applied, agentOutcome: outcomeOf(err, reasons, next)}
 }
 
 func planHasSteps(plan infraPlan) bool {

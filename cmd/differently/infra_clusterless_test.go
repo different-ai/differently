@@ -70,8 +70,10 @@ func TestCloudApplyGivesATargetWithoutAClusterItsNetwork(t *testing.T) {
 
 			wants := append(c.wants, "  gets its network and state bucket, and no cluster: no stack names target prod, and nothing else needs a cluster there")
 			for _, command := range []string{"diff", "apply"} {
+				// apply without --yes plans and exits 3, having changed
+				// nothing.
 				out, err := cloudRun(t, dir, command)
-				if err != nil {
+				if command == "diff" && err != nil || command == "apply" && exitCodeOf(err) != exitNotApplied {
 					t.Fatalf("%s: %v\n%s", command, err, out)
 				}
 				for _, want := range wants {

@@ -164,7 +164,12 @@ func TestIngressReviewsServiceType(t *testing.T) {
 			if tc.nodePorts {
 				args = append(args, "--node-ports")
 			}
-			if got := mustCLI(t, args...); !strings.Contains(got, tc.want) {
+			// Without --yes a plan installs nothing and exits 3.
+			got, _, err := runCLI(t, "", args...)
+			if planned := strings.HasPrefix(tc.want, "+ "); planned && exitCodeOf(err) != exitNotApplied || !planned && err != nil {
+				t.Errorf("review with service %q: %v", tc.service, err)
+			}
+			if !strings.Contains(got, tc.want) {
 				t.Errorf("review with service %q: %s", tc.service, got)
 			}
 		})

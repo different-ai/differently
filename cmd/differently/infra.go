@@ -1081,7 +1081,9 @@ It never changes the group's tags.
 
 Before anything is deployed, apply shows the tool's plan in plain words,
 with and without --yes. A target whose plan fails is not deployed, and
-apply runs exactly the plan it showed.
+apply runs exactly the plan it showed. Without --yes it changes nothing
+and exits 3 when there was something to apply, so a script never takes the
+plan for a change.
 
 With --add-only, apply creates what is missing with the cloud CLIs directly
 instead, and only adds. It never resizes, replaces or deletes, and never
@@ -1163,8 +1165,9 @@ node group.`,
 				if !clusters {
 					billed = "What they create is billed by the cloud."
 				}
-				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes. "+billed)
-				return report(plan, nil)
+				// Exit 3: a script that checks the status never takes the
+				// plan for a change.
+				return report(plan, notApplied(errors.New("nothing was applied: review the steps above, then run again with --yes. "+billed)))
 			}
 			applied = true
 			run, cancel := context.WithTimeout(cmd.Context(), time.Duration(len(plan.Targets))*45*time.Minute)

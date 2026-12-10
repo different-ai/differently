@@ -66,19 +66,24 @@ and offer to install the newest release.
 
   Everything else in this skill only reads, or writes only on this machine:
   `diff`, `cloud diff`, `cloud estimate`, `cloud dns diff`, `chart check`,
-  `status`, `wait`, `update --check`, `discover`, `tools`, `init`, `open`,
+  `status`, `wait`, `update --check`, `version`, `discover`, `tools`, `init`, `open`,
   `render`, `console`, `console --practice`.
 - **Wait with one command, read JSON.** Never poll with `sleep` in a loop
   or read words meant for a person. `differently wait cluster TARGET`,
   `wait healthy STACK`, `wait version STACK VERSION`,
   `wait address ADDRESS` and `wait update STACK --since 10m` block until
   the condition holds and exit 0; 1 means it cannot hold without a person,
-  2 means `--timeout` passed. With `-o json`, `wait`, `status`, `diff`,
-  `apply`, `chart check`, `doctor`, `cloud diff`, `cloud apply` and
-  `cloud estimate` print one JSON document with `ok`, `exit`, `reasons`
-  (`code`, `text`, `subject`) and `next` (commands to run) beside their own
-  fields, and the words on standard error. A `next` command that costs
-  money still needs a yes.
+  2 means `--timeout` passed. `apply` and `cloud apply` exit 3 when they
+  need a yes and changed nothing, so exit 0 always means done. With
+  `-o json`, `wait`, `status`, `diff`, `apply`, `chart check`, `doctor`,
+  `cloud diff`, `cloud apply` and `cloud estimate` print one JSON document
+  with `ok`, `exit`, `reasons` (`code`, `text`, `subject`) and `next`
+  (commands to run) beside their own fields, and the words on standard
+  error. A `next` command that costs money still needs a yes.
+- **Name one stack.** `differently diff --stack NAME` and
+  `apply --stack NAME` read that stack's chart and plan its needs only.
+  Without `--stack`, every run pulls every stack's chart again and plans
+  every stack's managed needs with `tofu`.
 - **Credentials are references, never values.** The setup file names
   `env:NAME` or `file:/path`. The person sets the variable in their own
   shell or runs `gh secret set NAME` themselves. Never ask for a token in
@@ -175,8 +180,8 @@ differently open .                      # no problem in the file
 differently cloud diff                  # the target's network and, if needed, cluster
 differently cloud apply --yes           # after a yes; billable
 differently wait cluster prod           # only when the target gets a cluster
-differently diff                        # runs on, needs, downtime lines, the health job
-differently apply                       # after a yes; billable
+differently diff --stack notes          # runs on, needs, downtime lines, the health job
+differently apply --stack notes         # after a yes; billable
 differently wait healthy notes          # every service ready, read where it runs
 differently wait address notes.acme.com # HTTPS answers with a valid certificate, once DNS points at it
 differently status -o json              # ok, reasons and next for each stack

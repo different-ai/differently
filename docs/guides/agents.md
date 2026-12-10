@@ -122,7 +122,10 @@ differently wait update notes --since 10m # the updater ran since then, and did 
 
 It exits 1 when the condition cannot hold without a person, such as an
 update that failed, and 2 when `--timeout` passed first: waiting again may
-still see it hold. Each condition has a default timeout of 15 to 30
+still see it hold. `apply`, `cloud apply`, `cloud ingress` and
+`setup install prepare` exit 3 when they stopped before changing anything
+because they need a yes: `--yes`, or `--accept-downtime` for a change that
+needs downtime. Exit 0 always means it was done. Each condition has a default timeout of 15 to 30
 minutes. It prints a line on standard error when the reading changes, and
 the reason it stopped as its last line there. `differently wait --help`
 lists each condition's states. A session that may not poll
@@ -141,12 +144,20 @@ own fields each answer has:
 | `next` | the commands to run next, ready to paste |
 
 `status` and `cloud estimate` print an array, so each element has `ok`,
-`reasons` and `next`, and the exit status is the whole command's. A
+`reasons` and `next`, and the exit status is the whole command's.
+`differently version -o json` gives the CLI's version and commit. A
 command in `next` that costs money, such as `differently cloud apply --yes`,
 still needs the person's yes first. In a checkout of the repository,
 `scripts/e2e/gcp-stack.sh PROJECT REGION` runs Task E on Google Cloud the
 same way and asks before each billable step (`aws-stack.sh` and
 `azure-stack.sh` too).
+
+To check or change one stack, name it: `differently diff --stack NAME`
+and `differently apply --stack NAME` read that stack's chart and plan that
+stack's managed needs only, and leave the server's pools and policy alone.
+Without `--stack`, each run pulls every stack's chart again and plans every
+stack's managed needs with `tofu`, which takes minutes once there are
+several.
 
 ### Choose what to set up
 
@@ -189,7 +200,7 @@ Questions that decide between options:
 
 These only read, or write only on this machine (the setup file, the cache
 in `~/.differently/cache`), and may run without asking:
-`differently --version`, `doctor`, `tools`, `discover`, `installation`,
+`differently --version`, `version`, `doctor`, `tools`, `discover`, `installation`,
 `open`, `init`, `fmt`, `chart check`, `diff`, `diff --offline`,
 `cloud diff`, `cloud render`, `cloud estimate`, `cloud inventory`,
 `render`, `status`, `wait`, `update --check`, `cloud dns diff`,
@@ -676,20 +687,22 @@ billable resources.
 5. Deploy the stack:
 
    ```bash
-   differently diff
+   differently diff --stack notes
    ```
 
+   Name the stack with `--stack` whenever the file has more than one: only
+   that stack is read, and `apply --stack` changes only what was shown.
    Report the `runs on:` line and its rule, each need and how it is met,
    each `downtime:` line, and on a container service the health job and the
    rights its identity gets. After a yes:
 
    ```bash
-   differently apply
+   differently apply --stack notes
    ```
 
    Without a terminal, `apply` refuses a change that needs downtime unless
-   it has `--accept-downtime`: add it only when the person accepts that
-   downtime. On ECS on Fargate, `apply` waits up to 40 minutes for ACM to
+   it has `--accept-downtime`, and exits 3 having changed nothing: add the
+   flag only when the person accepts that downtime. On ECS on Fargate, `apply` waits up to 40 minutes for ACM to
    issue the certificate, until its validation record exists: run it in the
    background or in a second terminal, and while it waits write the records
    (Task G, or by hand from the lines `apply` prints). Each record it waits
@@ -977,6 +990,8 @@ branch, what to run before pushing, and where each part of the code lives.
 | Setup file | `differently.yaml`, found as git finds a repository: the nearest one above the current folder. `-f` names another |
 | Review, then change | `differently diff` and `apply` for the server and the stacks; `differently cloud diff` and `cloud apply --yes` for the targets; `differently cloud dns diff` and `cloud dns apply` for DNS |
 | Wait without a loop | `differently wait healthy`, `version`, `address`, `update` or `cluster`: exit 0 when it holds, 1 when it cannot, 2 at `--timeout` |
+| Planned, not applied | `apply`, `cloud apply`, `cloud ingress` and `setup install prepare` exit 3 when they need a yes (`--yes`, `--accept-downtime`) and changed nothing |
+| One stack only | `differently diff --stack NAME` and `apply --stack NAME`: that stack's chart and needs, not every stack's |
 | Read as data | `-o json`: `ok`, `exit`, `reasons` (`code`, `text`, `subject`) and `next` (commands) beside each command's own fields |
 | Environment variables | `DIFFERENTLY_URL`, `DIFFERENTLY_API_KEY`, `DIFFERENTLY_PROJECT`, `DIFFERENTLY_SETUP_FILE` |
 | Default sandbox size | profile `small`: 1 CPU, 1024 MiB memory, 5 GiB disk |

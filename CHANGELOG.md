@@ -38,8 +38,18 @@ All notable changes are recorded here. The format follows
     `aws-stack.sh` and `azure-stack.sh` do the same. For teardown, it
     points to `differently remove` and `cloud destroy` when the CLI has
     them.
+  - `cloud apply` without `--yes` exited 0 after printing its plan, so a
+    script took the plan for a change. It now exits 3 when there was
+    something to apply. So do `apply`, when a change needs downtime that
+    nobody accepted, and `cloud ingress` and `setup install prepare`
+    without `--yes`. Exit 0 always means it was done.
+  - `differently version` prints what `--version` does, with the commit;
+    `-o json` gives `{version, commit, go, os, arch}`. Agents try the
+    command first.
   - The [agents guide](docs/guides/agents.md) and the agent skill teach
-    `wait` and JSON instead of loops.
+    `wait` and JSON instead of loops, and `diff --stack` and
+    `apply --stack` for one stack: without it every run pulls every
+    stack's chart and plans every stack's needs with `tofu`.
 
 ### Fixed
 

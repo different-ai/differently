@@ -538,11 +538,13 @@ func TestInfraApplyNeedsYes(t *testing.T) {
 		{"--target", "gcp"},               // the default: apply the rendered files
 		{"--target", "gcp", "--add-only"}, // create with the cloud CLIs directly
 	} {
+		// Exit 3: nothing was applied, which a script must not take for
+		// a change.
 		out, errOut, err := apply(args...)
-		if err != nil {
-			t.Fatal(err)
+		if exitCodeOf(err) != exitNotApplied {
+			t.Fatalf("apply %v without --yes: %v, want exit %d", args, err, exitNotApplied)
 		}
-		if len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 || !strings.Contains(errOut, "--yes") ||
+		if len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 || !strings.Contains(err.Error(), "--yes") ||
 			!strings.Contains(out, "gcp (gcp demo-project): cluster differently missing") || strings.Contains(out, "azure (") {
 			t.Fatalf("apply %v without --yes ran %v %v\n%s\n%s", args, clouds.ran, tf.ran, out, errOut)
 		}
@@ -559,7 +561,7 @@ func TestInfraApplyNeedsYes(t *testing.T) {
 
 	// Azure is planned the same way, and the plan says what comes first.
 	out, _, err := apply("--target", "azure")
-	if err != nil || len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 ||
+	if exitCodeOf(err) != exitNotApplied || len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 ||
 		!strings.Contains(out, "  > create AKS cluster differently\n  > create network differently\n") ||
 		!strings.Contains(out, "+ Register the resource providers the cluster needs") ||
 		!strings.Contains(out, "+ Create the state's storage account dfy") || !strings.Contains(out, "in resource group differently") ||

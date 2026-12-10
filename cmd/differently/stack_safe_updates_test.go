@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -288,17 +289,25 @@ func TestDowntimeIsShownAndApplyAsksForIt(t *testing.T) {
 		t.Errorf("diff -o json lacks the downtime:\n%s", out)
 	}
 
-	// In CI there is no terminal to ask at: the flag is required.
+	// In CI there is no terminal to ask at: the flag is required, and
+	// apply exits 3, having changed nothing.
 	out, _, err := runCLI(t, "", "apply", "-f", file)
-	if err == nil || !strings.Contains(err.Error(), "stack/notes needs downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it") {
+	if exitCodeOf(err) != exitNotApplied || !strings.Contains(err.Error(), "stack/notes needs downtime, and there is no terminal to ask at: nothing was changed. differently apply --accept-downtime takes it") {
 		t.Fatalf("apply without the flag: %v\n%s", err, out)
 	}
 	if !strings.Contains(out, "downtime: the chart says its migration is not rolling") || f.version != "1.4.2" || f.upgrades != 1 {
 		t.Errorf("apply refused, and showed the plan, at %s after %d upgrades:\n%s", f.version, f.upgrades, out)
 	}
+	// With -o json the answer says so too.
+	out, _, err = runCLI(t, "", "apply", "-f", file, "-o", "json")
+	var refused applyAnswer
+	if jerr := json.Unmarshal([]byte(out), &refused); exitCodeOf(err) != exitNotApplied || jerr != nil || refused.OK || refused.Exit != exitNotApplied ||
+		len(refused.Reasons) == 0 || refused.Reasons[len(refused.Reasons)-1].Code != "downtime-not-accepted" || f.version != "1.4.2" {
+		t.Fatalf("apply -o json without the flag: %v %v\n%s", err, jerr, out)
+	}
 	// A person who says no.
 	asked := answer(t, false)
-	if _, _, err := runCLI(t, "", "apply", "-f", file); err == nil || !strings.Contains(err.Error(), "the downtime was not accepted") || f.version != "1.4.2" {
+	if _, _, err := runCLI(t, "", "apply", "-f", file); exitCodeOf(err) != exitNotApplied || !strings.Contains(err.Error(), "the downtime was not accepted") || f.version != "1.4.2" {
 		t.Fatalf("a person said no: %v, at %s", err, f.version)
 	}
 	if len(*asked) != 1 || !strings.Contains((*asked)[0], "stack/notes needs downtime, for the reasons above. Apply anyway? [y/N]") {

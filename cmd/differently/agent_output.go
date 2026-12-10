@@ -13,8 +13,9 @@ import (
 // are the same on every such command, so a script reads them one way:
 //
 //	ok       true exactly when exit is 0
-//	exit     the status the command exits with: 0, 1, or 2 for a wait
-//	         that timed out
+//	exit     the status the command exits with: 0, 1, 2 for a wait that
+//	         timed out, or 3 for an apply that changed nothing because it
+//	         needs a person's yes
 //	reasons  why it is not ok, or what is worth knowing: a code that stays
 //	         the same between releases, the words a person reads, and what
 //	         it is about
@@ -41,12 +42,15 @@ type agentReason struct {
 	Subject string `json:"subject,omitempty"`
 }
 
-// Exit statuses. A wait that timed out exits 2, so a script can wait again;
-// anything else that fails exits 1.
+// Exit statuses. A wait that timed out exits 2, so a script can wait again.
+// An apply that stopped before changing anything, because what it would
+// change needs a person's yes (--yes, --accept-downtime), exits 3, so a
+// script never takes a plan for a change. Anything else that fails exits 1.
 const (
-	exitOK      = 0
-	exitFailed  = 1
-	exitTimeout = 2
+	exitOK         = 0
+	exitFailed     = 1
+	exitTimeout    = 2
+	exitNotApplied = 3
 )
 
 // outcome is an agentOutcome with exit worked out from the reasons that
@@ -57,6 +61,21 @@ func outcome(failing bool, reasons []agentReason, next []string) agentOutcome {
 		o.Exit = exitFailed
 	}
 	return o.normal()
+}
+
+// outcomeOf is an agentOutcome that exits as err does: 0 when it is nil.
+func outcomeOf(err error, reasons []agentReason, next []string) agentOutcome {
+	o := agentOutcome{Reasons: reasons, Next: next}
+	if err != nil {
+		o.Exit = exitCodeOf(err)
+	}
+	return o.normal()
+}
+
+// notApplied is the error of an apply that changed nothing because a
+// person has not said yes: it exits 3.
+func notApplied(err error) error {
+	return &exitError{code: exitNotApplied, err: err}
 }
 
 // normal is o with empty lists rather than null, so a script can always

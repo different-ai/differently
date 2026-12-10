@@ -440,8 +440,9 @@ balancer, which a local cluster (kind, minikube) cannot give.`,
 				}
 			}
 			if !yes {
-				fmt.Fprintln(errOut, "Review the steps above, then run again with --yes.")
-				return nil
+				// Exit 3: nothing was installed, which a script must not take
+				// for done.
+				return notApplied(errors.New("nothing was installed: review the steps above, then run again with --yes"))
 			}
 			run, cancel := context.WithTimeout(cmd.Context(), 20*time.Minute)
 			defer cancel()
