@@ -83,6 +83,10 @@ func TestAKeyTheChartNoLongerReadsLeavesTheSecret(t *testing.T) {
 		t.Errorf("diff names a key Differently did not write:\n%s", out)
 	}
 
+	// kubectl apply keeps its copy of the Secret, SITE_URL with it.
+	if copied := f.notes["notes/notes"][lastAppliedAnnotation]; !strings.Contains(copied, `"SITE_URL"`) {
+		t.Fatalf("the fake cluster keeps no copy of what kubectl applied: %q", copied)
+	}
 	var progress bytes.Buffer
 	stackProgress = &progress
 	ran := len(f.ran)
@@ -90,6 +94,9 @@ func TestAKeyTheChartNoLongerReadsLeavesTheSecret(t *testing.T) {
 	secret := f.secrets["notes/notes"]
 	if _, there := secret["SITE_URL"]; there {
 		t.Error("SITE_URL is still in the Secret")
+	}
+	if copied := f.notes["notes/notes"][lastAppliedAnnotation]; strings.Contains(copied, "SITE_URL") {
+		t.Error("SITE_URL is still readable in kubectl's copy of the Secret")
 	}
 	if secret["OLD_TOKEN"] != token || secret["HAND_KEY"] != "by-hand" || secret["DATABASE_URL"] == "" {
 		t.Errorf("a key that is not stale was changed or taken away: %v", slices.Sorted(func(yield func(string) bool) {
@@ -162,7 +169,7 @@ func TestASecretFromBeforeTheRecordKeepsItsKeys(t *testing.T) {
 	if f.secrets["notes/notes"]["SMTP_HOST"] != "smtp.acme.com" {
 		t.Error("a key with no record was taken away")
 	}
-	hint := `Secret notes holds SMTP_HOST, which the description does not read. They were there before Differently recorded the keys it writes, so it leaves them; if nothing else reads them, take them out with: kubectl --context lab --namespace notes patch secret notes --type merge -p '{"data":{"SMTP_HOST":null}}'`
+	hint := `Secret notes holds SMTP_HOST, which the description does not read. They were there before Differently recorded the keys it writes, so it leaves them; if nothing else reads them, take them out with: kubectl --context lab --namespace notes patch secret notes --type merge -p '{"data":{"SMTP_HOST":null},"metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":null}}}'`
 	if !strings.Contains(progress.String(), hint) {
 		t.Errorf("apply did not say how to take it out:\n%s", progress.String())
 	}
@@ -223,6 +230,9 @@ func TestAnUpdateTakesStaleKeysOutOnceItStayedHealthy(t *testing.T) {
 	}
 	if _, there := f.secrets["notes/notes"]["SITE_URL"]; there {
 		t.Error("SITE_URL is still in the Secret after a healthy update")
+	}
+	if copied := f.notes["notes/notes"][lastAppliedAnnotation]; strings.Contains(copied, "SITE_URL") {
+		t.Error("SITE_URL is still readable in kubectl's copy of the Secret after the update")
 	}
 	if got := f.notes["notes/notes"][writtenAnnotation]; got != "DATABASE_URL" {
 		t.Errorf("the record after the update: %q", got)

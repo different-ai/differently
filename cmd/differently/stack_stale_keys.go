@@ -20,6 +20,11 @@ import (
 // kept, since a later version may read it again; a key in neither record
 // is someone else's and stays.
 
+// lastAppliedAnnotation is where kubectl apply keeps the whole object it
+// was last given, a Secret's values included, to compare the next one
+// with.
+const lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+
 // keepsWritten says the platform keeps the record of written keys beside
 // the stack's Secrets. Only the cluster does so far: on a container
 // service no key is taken away.
@@ -52,29 +57,41 @@ func staleSecrets(secrets []stackSecret) []stackSecret {
 // removeStaleKeys takes the stale keys out of each Secret the last Apply
 // left them in, and records the keys that are left. A merge patch names
 // the keys only: no value is sent, and a key that is already gone is not an
-// error.
+// error. The same patch takes away kubectl apply's copy of the last object
+// it wrote (lastAppliedAnnotation), which still holds the removed values;
+// the next write puts a copy back without them.
 func (w *stackWork) removeStaleKeys(ctx context.Context) error {
 	for _, s := range w.stale {
-		gone := map[string]any{}
-		for _, k := range s.stale {
-			gone[k] = nil
-		}
 		left := slices.DeleteFunc(slices.Clone(s.written), func(k string) bool { return slices.Contains(s.stale, k) })
-		patch, err := json.Marshal(map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{writtenAnnotation: strings.Join(left, ",")}},
-			"data":     gone,
-		})
+		patch, err := removalPatch(s.stale, map[string]any{writtenAnnotation: strings.Join(left, ",")})
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(stackProgress, "  Taking %s out of Secret %s: the description no longer reads them\n", strings.Join(s.stale, ", "), s.name)
 		if _, err := installExec(ctx, "take the keys the description no longer reads out of the Secret "+s.name, nil,
-			"kubectl", "--context", w.kube, "--namespace", w.dep.Namespace, "patch", "secret", s.name, "--type", "merge", "-p", string(patch)); err != nil {
+			"kubectl", "--context", w.kube, "--namespace", w.dep.Namespace, "patch", "secret", s.name, "--type", "merge", "-p", patch); err != nil {
 			return fmt.Errorf("%w. The new version runs; the keys stay in the Secret until differently apply takes them out", err)
 		}
 	}
 	w.stale = nil
 	return nil
+}
+
+// removalPatch is the merge patch that takes keys out of a Secret, with
+// the annotations to set beside it. It also takes away
+// lastAppliedAnnotation: kubectl apply copies every value it writes there,
+// so a key taken out of the data alone would stay readable in it.
+func removalPatch(keys []string, annotations map[string]any) (string, error) {
+	gone := map[string]any{}
+	for _, k := range keys {
+		gone[k] = nil
+	}
+	notes := map[string]any{lastAppliedAnnotation: nil}
+	for k, v := range annotations {
+		notes[k] = v
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": notes}, "data": gone})
+	return string(patch), err
 }
 
 // sayUnread names, once, the keys of a Secret written before Differently
@@ -86,11 +103,7 @@ func (w *stackWork) sayUnread(secret chart.SecretUse, have map[string][]byte, no
 	if len(unread) == 0 {
 		return
 	}
-	gone := map[string]any{}
-	for _, k := range unread {
-		gone[k] = nil
-	}
-	patch, err := json.Marshal(map[string]any{"data": gone})
+	patch, err := removalPatch(unread, nil)
 	if err != nil {
 		return
 	}

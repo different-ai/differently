@@ -247,7 +247,13 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			for k, v := range it.StringData {
 				s[k] = v
 			}
-			f.secrets[id], f.notes[id] = s, it.Metadata.Annotations
+			// As kubectl apply does: the whole object it was given, values
+			// included, kept for the next apply to compare with.
+			notes := map[string]string{lastAppliedAnnotation: string(raw.Items[i])}
+			for k, v := range it.Metadata.Annotations {
+				notes[k] = v
+			}
+			f.secrets[id], f.notes[id] = s, notes
 		}
 		return nil
 	case name == "kubectl" && strings.Contains(command, " patch secret "):

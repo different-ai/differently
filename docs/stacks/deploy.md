@@ -258,14 +258,18 @@ lists what goes and what stays:
   it. [`differently update`](updates.md) takes it out only once the new
   version stayed healthy for its watch, because a rollback runs the old
   version, which reads it. A merge patch names the keys; no value is sent.
+  The same patch takes away `kubectl.kubernetes.io/last-applied-configuration`,
+  where `kubectl apply` keeps a copy of the whole Secret it last wrote,
+  values included, so the removed value does not stay readable there. The
+  next write puts the copy back, without it.
 - **A key it generated** stays: a later version may read it again, and a
   new value would lose what the old one protects. It is named once, and
   the record of generated keys no longer lists it.
 - **A key in neither record** is someone else's, and stays without a word.
   A Secret written before Differently kept the second record has no key it
   can tell as its own: the first `apply` that writes it names the keys the
-  description does not read, with the `kubectl patch` that takes them out,
-  and keeps the record from then on.
+  description does not read, with the `kubectl patch` that takes them out
+  of the data and of that copy, and keeps the record from then on.
 
 On Amazon ECS, Cloud Run and Azure Container Apps no key is taken away yet.
 

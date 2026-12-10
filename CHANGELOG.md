@@ -15,7 +15,9 @@ All notable changes are recorded here. The format follows
   there (`differently.dev/written-keys`); `diff` lists a written key the
   description no longer reads as removed, and `apply` takes it out once
   the new version has rolled out, or, in `differently update`, once it
-  stayed healthy, since a rollback runs the old version. A key Differently
+  stayed healthy, since a rollback runs the old version. It goes from
+  `kubectl apply`'s copy of the Secret in
+  `kubectl.kubernetes.io/last-applied-configuration` too. A key Differently
   generated is kept and named once, and a key in neither record is left. A
   Secret from before the record keeps every key, and the first apply says
   which ones the description does not read and how to take them out.
