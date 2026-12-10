@@ -77,7 +77,10 @@ func init() {
 		},
 		primaryType: "azapi_resource",
 		effects: map[string]Effect{
-			// The size and availability are inside; the plan cannot tell them apart.
+			// The size and availability are inside; the plan cannot tell
+			// them apart. Scaling is online with brief interruptions
+			// (https://learn.microsoft.com/azure/redis/how-to-scale), so
+			// it counts as a restart.
 			"body": EffectRestart,
 		},
 		irreversible: []string{

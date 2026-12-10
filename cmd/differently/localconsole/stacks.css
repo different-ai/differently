@@ -46,6 +46,10 @@
 .stack-updates-inline label { font-weight: 400; }
 .stack-updates-inline input[type=number], #installation-body .stack-updates-inline input[type=number] { width: 6em; }
 .stack-updates ol { margin: 6px 0 0; padding-left: 20px; }
+.stack-waiting > ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.stack-waiting-item + .stack-waiting-item { margin-top: 12px; }
+.stack-waiting-item p { margin: 0; }
+.stack-waiting pre { margin: 6px 0; padding: 8px 10px; overflow-x: auto; white-space: pre; font-size: 12px; }
 /* How a stack runs: the choices made for the person, each with its reason. */
 .stack-setup { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 10px; background: var(--bg); }
 .setup-lines { margin: 0; }

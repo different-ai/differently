@@ -223,11 +223,12 @@ are in bold:
    `diff` and the updater read it from there, as they read a Helm release
    today.
 
-Removing a stack takes away what the platform recipe made to run it and
+A platform's removal takes away what its recipe made to run the stack and
 leaves what holds its data, the same on every platform: the secrets, the
-volumes and shares, their backups and vaults, the buckets and the logs. The
-needs follow the rules they follow today. No command removes a stack yet
-([what is not built](../roadmap.md)).
+volumes and shares, their backups and vaults, the buckets and the logs.
+[`differently remove`](deploy.md#remove-a-stack) runs it, then deletes the
+stack's secrets and destroys its needs after a snapshot; the volumes,
+shares, their backups and the logs stay.
 
 ## How services find each other
 
@@ -850,15 +851,16 @@ above:
 - **A stack's `ingress`** names a cluster's IngressClass and certificate
   issuer. Off a cluster the way in and its certificate are the platform's
   own, so `ingress` is refused there, as `storage` is on a cluster.
-- **Removing a stack keeps its data on every platform.** A cluster's
+- **A platform's removal keeps the stack's data.** A cluster's
   volumes are set to `persistentVolumeReclaimPolicy: Retain` before
   `helm uninstall`, which deletes the chart's claims; ECS keeps the
   secret, the volume with its backups and the logs in the configuration
   that stays; on Cloud Run and Container Apps the secrets, the volumes and
   their backups leave the state (`removed` blocks) and stay in the
   account. A removal whose plan would still destroy one of them is
-  refused whole. No command calls it yet, and a new installation does not
-  yet take back what a removal left.
+  refused whole. `differently remove` runs it, then deletes the secrets
+  and destroys the needs ([remove a stack](deploy.md#remove-a-stack)); a
+  new installation does not yet take back what a removal left.
 - **Cloud Run sizes an instance from the limits**, or from the requests
   when the chart gives no limits, because a limit is what a container may
   use. It refuses an HTTPS probe, which Cloud Run cannot send, and notes a

@@ -91,8 +91,18 @@ type stackChartRead struct {
 	// desc is the chart's description, nil when it does not read or is not
 	// valid: nothing can be planned from it then.
 	desc *chart.Description
-	// problem is why the chart could not be found, pulled or checked.
-	problem string
+	// problem is why the chart could not be found, pulled or checked;
+	// fix is the sign-in that gives it, when a missing one is why.
+	problem, fix string
+}
+
+// fail says why the chart could not be read: a sign-in's problem apart
+// from the commands that give it.
+func (r *stackChartRead) fail(err error) {
+	r.problem = err.Error()
+	if signIn := asSignIn(err); signIn != nil {
+		r.problem, r.fix = signIn.Problem, consoleSignInFix(signIn)
+	}
 }
 
 // chartFingerprint names the chart's files as they are now, so a chart
@@ -131,8 +141,8 @@ func (c *chartStackEngine) read(ctx context.Context, f *consoleStackFile, e cons
 	}
 	var err error
 	if chart.IsRange(s.Version) && strings.HasPrefix(s.Release, "oci://") {
-		if s.Version, err = consoleRangeVersion(ctx, s); err != nil {
-			r.problem = err.Error()
+		if s.Version, err = consoleRangeVersion(ctx, e.Name, s); err != nil {
+			r.fail(err)
 			if description != "" {
 				r.desc = descriptionAlone(description, "")
 			}
@@ -140,7 +150,7 @@ func (c *chartStackEngine) read(ctx context.Context, f *consoleStackFile, e cons
 		}
 	}
 	if r.dir, err = stackChart(ctx, f.Root, r.root, e.Name, s); err != nil {
-		r.problem = err.Error()
+		r.fail(err)
 		// A description beside the setup file still says what the
 		// application needs, whether or not its chart can be pulled.
 		if description != "" {
@@ -450,7 +460,7 @@ func (c *chartStackEngine) Describe(ctx context.Context, f *consoleStackFile, e 
 		return out
 	}
 	r := c.read(ctx, f, e)
-	out.Chart = &consoleStackChart{Problem: r.problem}
+	out.Chart = &consoleStackChart{Problem: r.problem, Fix: r.fix}
 	if r.report != nil {
 		out.Chart.Name, out.Chart.Version, out.Chart.Met = r.report.Chart, r.report.Version, r.report.Met
 		for _, it := range r.report.Items {
@@ -625,7 +635,10 @@ func (c *chartStackEngine) Plan(ctx context.Context, f *consoleStackFile, e cons
 		p.RunsOn = item.RunsOn.Line()
 	}
 	p.Review = reviewOf(item)
-	if item.Action == actBlocked && len(item.Details) > 0 {
+	if item.SignIn != nil {
+		// A sign-in is said as itself, with the commands that give it.
+		p.Refusals = append(p.Refusals, consoleStackRefusal{Problem: item.SignIn.Problem, Fix: consoleSignInFix(item.SignIn)})
+	} else if item.Action == actBlocked && len(item.Details) > 0 {
 		// What diff says of a stack it refuses is one answer, however
 		// many lines it takes: the page says once that it is refused.
 		p.Refusals = append(p.Refusals, consoleStackRefusal{Problem: diffRefused, Fix: strings.Join(item.Details, "\n")})
@@ -702,4 +715,15 @@ func (a *localConsole) consoleStackProgress(terminal io.Writer) {
 	a.stacks.progress = lines
 	a.stacks.mu.Unlock()
 	stackProgress = io.MultiWriter(terminal, lines)
+}
+
+// consoleSignInFix is a sign-in's fix as the console says it: the console
+// reads env: references from the shell it was started in, so a variable
+// exported elsewhere reaches it only once it is started again from there.
+func consoleSignInFix(e *signInError) string {
+	fix := e.Fix()
+	if slices.ContainsFunc(e.Commands, func(c string) bool { return strings.HasPrefix(c, "export ") }) {
+		fix += "\nThe console reads env: references from the shell it was started in: run these there, then start it again with differently console."
+	}
+	return fix
 }

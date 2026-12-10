@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/different-ai/differently/internal/chart"
@@ -60,6 +61,24 @@ func statusAnswers(out []stackStatus, files []string) []statusAnswer {
 		}
 		if s.UpdateProblem != "" {
 			a.Reasons = append(a.Reasons, agentReason{Code: "update-feed-unread", Text: updateProblemWords(s.UpdateProblem), Subject: s.Stack})
+		}
+		// A newer version that waits for a person says why with the codes
+		// update -o json gives, and next has the commands that take it.
+		// It leaves ok alone: the version running is what status judges.
+		for _, h := range s.Waiting {
+			if s.DowntimeAccepted.coversHold(h) {
+				a.Reasons = append(a.Reasons, agentReason{Code: "downtime-accepted", Text: s.DowntimeAccepted.words(), Subject: s.Stack})
+				continue
+			}
+			a.Reasons = append(a.Reasons, agentReason{Code: holdCodes[h.Reason], Text: h.Why, Subject: s.Stack})
+			for _, c := range []string{h.Command, h.InWindow} {
+				if c != "" && !slices.Contains(a.Next, c) {
+					a.Next = append(a.Next, c)
+				}
+			}
+		}
+		if s.UpdateRecordProblem != "" {
+			a.Reasons = append(a.Reasons, agentReason{Code: "update-record-unread", Text: s.UpdateRecordProblem, Subject: s.Stack})
 		}
 		answers = append(answers, a)
 	}
@@ -300,13 +319,16 @@ func estimateAnswers(rows []targetEstimate, files []string) []estimateAnswer {
 // --- differently doctor ---
 
 // doctorAnswer is what doctor checked: the tools on this machine, the
-// server, the key and the pools.
+// sign-ins the setup file's stacks deploy with, the server, the key and
+// the pools.
 type doctorAnswer struct {
 	agentOutcome
-	Tools  toolReport   `json:"tools"`
-	Server doctorServer `json:"server"`
-	Key    *doctorKey   `json:"key,omitempty"`
-	Pools  []doctorPool `json:"pools"`
+	Tools toolReport `json:"tools"`
+	// SignIns is empty when there is no setup file or it has no stacks.
+	SignIns []signInCheck `json:"signIns"`
+	Server  doctorServer  `json:"server"`
+	Key     *doctorKey    `json:"key,omitempty"`
+	Pools   []doctorPool  `json:"pools"`
 	// serverErr and keyErr are the errors themselves, so that the CLI's
 	// hints (startHint) still read them.
 	serverErr, keyErr error
@@ -346,14 +368,30 @@ type doctorPool struct {
 
 // runDoctor checks what doctor checks, in its order, and stops where a
 // check fails that the next ones need.
-func runDoctor(c context.Context, s settings, tools toolReport) doctorAnswer {
-	a := doctorAnswer{Tools: tools, Server: doctorServer{URL: s.URL}, Pools: []doctorPool{}}
+func runDoctor(c context.Context, s settings, tools toolReport, signIns []signInCheck) doctorAnswer {
+	a := doctorAnswer{Tools: tools, SignIns: append([]signInCheck{}, signIns...), Server: doctorServer{URL: s.URL}, Pools: []doctorPool{}}
 	var reasons []agentReason
 	var next []string
 	for _, t := range tools.Tools {
 		if t.Found && !t.OK {
 			reasons = append(reasons, agentReason{Code: "tool-too-old", Text: t.Problem, Subject: t.Program})
 			next = append(next, commandLine("tools", "install", t.Program))
+		}
+	}
+	// A failed sign-in fails no check after it, as in the text: the reason
+	// says which, and next has its commands when the caller runs them
+	// itself (not a cluster admin).
+	for _, si := range signIns {
+		if si.Status != "failed" {
+			continue
+		}
+		subject := si.Stack
+		if subject == "" {
+			subject = si.Target
+		}
+		reasons = append(reasons, agentReason{Code: "sign-in-failed", Text: si.Check + ": " + si.Problem, Subject: subject})
+		if si.SignIn != nil && si.SignIn.Who == "" {
+			next = append(next, si.SignIn.Commands...)
 		}
 	}
 	cl := client.New(s.URL, s.APIKey)

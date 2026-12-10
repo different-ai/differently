@@ -8,9 +8,9 @@ import (
 
 var netDNSError = net.DNSError{Err: "no such host", Name: "notes.acme.com", IsNotFound: true}
 
-// shellWords splits a command line as a shell would split what
+// commandWords splits a command line as a shell would split what
 // commandLine writes: words between spaces, and single-quoted words.
-func shellWords(line string) []string {
+func commandWords(line string) []string {
 	var words []string
 	var word strings.Builder
 	quoted, in := false, false
@@ -41,7 +41,7 @@ func shellWords(line string) []string {
 func checkNextCommands(t *testing.T, lines []string) {
 	t.Helper()
 	for _, line := range lines {
-		words := shellWords(line)
+		words := commandWords(line)
 		if len(words) < 2 || words[0] != "differently" {
 			t.Errorf("next step %q is not a differently command", line)
 			continue
@@ -70,7 +70,7 @@ func TestCommandLineQuotesOnlyWhatAShellNeeds(t *testing.T) {
 	if got != want {
 		t.Errorf("commandLine = %s, want %s", got, want)
 	}
-	if w := shellWords("differently status notes -f '/tmp/my setup/differently.yaml'"); len(w) != 5 || w[4] != "/tmp/my setup/differently.yaml" {
+	if w := commandWords("differently status notes -f '/tmp/my setup/differently.yaml'"); len(w) != 5 || w[4] != "/tmp/my setup/differently.yaml" {
 		t.Errorf("shellWords = %q", w)
 	}
 }

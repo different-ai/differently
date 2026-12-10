@@ -2,16 +2,20 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/different-ai/differently/internal/tfrun"
 )
 
 // fakeClouds is a small stateful stand-in for gcloud, az, kubectl and helm:
@@ -23,7 +27,11 @@ type fakeClouds struct {
 	// groupTags are an existing group's tags, for az group show.
 	groupTags map[string]map[string]string
 	contexts  map[string]string // context -> server host
-	runtimes  map[string]bool   // context -> OpenSandbox installed
+	// current is the kubeconfig's current context; users are the user
+	// entries of contexts whose user is not named as the context is.
+	current  string
+	users    map[string]string
+	runtimes map[string]bool // context -> OpenSandbox installed
 	// ingress is each context's ingress; values are the Traefik values
 	// files helm was given, by context.
 	ingress map[string]ingressState
@@ -41,12 +49,134 @@ type fakeClouds struct {
 	// more answers other reads, such as a target's existing pieces
 	// (infra_clusterless_test.go); nil answers none.
 	more func(command string, args []string) (string, error, bool)
+	// services and volumes are each context's LoadBalancer Services and
+	// PersistentVolumes, as cloud destroy reads and deletes them;
+	// orphaned are what the cloud would keep of them once their cluster
+	// is deleted: load balancers and disks.
+	services map[string][]fakeService
+	volumes  map[string][]fakeVolume
+	orphaned []string
+}
+
+// fakeService is a LoadBalancer Service, with the load balancer the cloud
+// made for it.
+type fakeService struct{ Namespace, Name string }
+
+// fakeVolume is a PersistentVolume with its claim and its disk.
+type fakeVolume struct {
+	Name, Policy, ClaimNamespace, Claim string
+	// Released is set once its claim is gone while the policy kept it, or
+	// while the cloud is slow to delete it (Stuck).
+	Released, Stuck bool
+}
+
+// readKubernetes answers kubectl's reads of Services and volumes.
+func (f *fakeClouds) readKubernetes(kube, what string) string {
+	var items []map[string]any
+	if what == "services" {
+		for _, s := range f.services[kube] {
+			items = append(items, map[string]any{"metadata": map[string]string{"name": s.Name, "namespace": s.Namespace}, "spec": map[string]string{"type": "LoadBalancer"}})
+		}
+		items = append(items, map[string]any{"metadata": map[string]string{"name": "kubernetes", "namespace": "default"}, "spec": map[string]string{"type": "ClusterIP"}})
+	} else {
+		for _, v := range f.volumes[kube] {
+			spec := map[string]any{"persistentVolumeReclaimPolicy": v.Policy, "capacity": map[string]string{"storage": "10Gi"}}
+			// A released volume keeps naming the claim it had.
+			if v.Claim != "" {
+				spec["claimRef"] = map[string]string{"name": v.Claim, "namespace": v.ClaimNamespace}
+			}
+			items = append(items, map[string]any{"metadata": map[string]string{"name": v.Name}, "spec": spec})
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"items": items})
+	return string(raw)
+}
+
+// kubectlVerb is the verb of a kubectl command that names its context:
+// the first word after the context and namespace flags.
+func kubectlVerb(args []string) string {
+	if len(args) < 3 || args[0] != "--context" {
+		return ""
+	}
+	for i := 2; i < len(args); i++ {
+		if args[i] == "--namespace" {
+			i++
+			continue
+		}
+		return args[i]
+	}
+	return ""
+}
+
+// changeKubernetes does what kubectl's patch, delete and wait do to the
+// Services and volumes, and the cloud with their load balancers and disks.
+func (f *fakeClouds) changeKubernetes(kube string, args []string) error {
+	namespace := flag(args, "--namespace")
+	verb := ""
+	var rest []string
+	for i := 2; i < len(args); i++ {
+		if args[i] == "--namespace" {
+			i++
+			continue
+		}
+		if verb == "" {
+			verb = args[i]
+			continue
+		}
+		if !strings.HasPrefix(args[i], "-") {
+			rest = append(rest, args[i])
+		}
+	}
+	releaseClaims := func(gone func(v fakeVolume) bool) {
+		var kept []fakeVolume
+		for _, v := range f.volumes[kube] {
+			switch {
+			case !gone(v):
+				kept = append(kept, v)
+			case v.Policy == "Delete" && !v.Stuck:
+				// The cloud deletes the disk with the volume.
+			default:
+				v.Released = true
+				kept = append(kept, v)
+			}
+		}
+		f.volumes[kube] = kept
+	}
+	switch {
+	case verb == "patch" && rest[0] == "persistentvolume":
+		for i, v := range f.volumes[kube] {
+			if v.Name == rest[1] {
+				f.volumes[kube][i].Policy = "Delete"
+			}
+		}
+		// A released volume set to Delete goes, with its disk.
+		f.volumes[kube] = slices.DeleteFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Released && v.Policy == "Delete" })
+	case verb == "delete" && rest[0] == "namespace":
+		names := rest[1:]
+		f.services[kube] = slices.DeleteFunc(f.services[kube], func(s fakeService) bool { return slices.Contains(names, s.Namespace) })
+		releaseClaims(func(v fakeVolume) bool { return !v.Released && slices.Contains(names, v.ClaimNamespace) })
+	case verb == "delete" && rest[0] == "service":
+		f.services[kube] = slices.DeleteFunc(f.services[kube], func(s fakeService) bool { return s.Namespace == namespace && s.Name == rest[1] })
+	case verb == "delete" && rest[0] == "persistentvolumeclaim":
+		releaseClaims(func(v fakeVolume) bool { return !v.Released && v.ClaimNamespace == namespace && v.Claim == rest[1] })
+	case verb == "wait":
+		name := strings.TrimPrefix(rest[0], "persistentvolume/")
+		// A released volume set to Delete goes once the cloud gets to it.
+		f.volumes[kube] = slices.DeleteFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Released && v.Policy == "Delete" && !v.Stuck })
+		if slices.ContainsFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Name == name }) {
+			return errors.New("error: timed out waiting for the condition on persistentvolumes/" + name)
+		}
+	default:
+		return errors.New("the fake cluster does not do kubectl " + strings.Join(args, " "))
+	}
+	return nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, releases: map[string][2]string{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
+		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, releases: map[string][2]string{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012",
+		services: map[string][]fakeService{}, volumes: map[string][]fakeVolume{}}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
@@ -131,6 +261,19 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return strings.Join(names, "\n"), nil
 	case strings.HasPrefix(command, "kubectl config view --context "):
 		return "https://" + f.contexts[args[3]], nil
+	case command == "kubectl config view -o json":
+		// Each context's cluster entry is named as it is; its user entry
+		// too, unless users names another.
+		type entry struct {
+			Name    string            `json:"name"`
+			Context map[string]string `json:"context"`
+		}
+		var contexts []entry
+		for _, c := range slices.Sorted(maps.Keys(f.contexts)) {
+			contexts = append(contexts, entry{c, map[string]string{"cluster": c, "user": cmp.Or(f.users[c], c)}})
+		}
+		raw, _ := json.Marshal(map[string]any{"current-context": f.current, "contexts": contexts})
+		return string(raw), nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service opensandbox-server"):
 		if f.runtimes[args[1]] {
 			return "service/opensandbox-server", nil
@@ -161,6 +304,10 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return `{"metadata":{"name":"differently"},"spec":{"selfSigned":{}}}`, nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service "+clusterIngressService):
 		return "LoadBalancer|" + f.ingress[args[1]].Address, nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.HasSuffix(command, " get services --all-namespaces -o json"):
+		return f.readKubernetes(args[1], "services"), nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.HasSuffix(command, " get persistentvolumes -o json"):
+		return f.readKubernetes(args[1], "volumes"), nil
 	}
 	if f.networks != nil {
 		if out, err, ok := f.networks.read(command, args); ok {
@@ -180,7 +327,18 @@ func (f *fakeClouds) change(name string, args []string) error {
 	defer f.mu.Unlock()
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
+	if verb := kubectlVerb(args); name == "kubectl" && slices.Contains([]string{"patch", "delete", "wait"}, verb) {
+		return f.changeKubernetes(args[1], args)
+	}
 	switch {
+	case strings.HasPrefix(command, "kubectl config delete-context "):
+		if _, ok := f.contexts[args[2]]; !ok {
+			return errors.New("error: cannot delete context " + args[2] + ", not in /home/operator/.kube/config")
+		}
+		delete(f.contexts, args[2])
+	case strings.HasPrefix(command, "kubectl config delete-cluster "), strings.HasPrefix(command, "kubectl config delete-user "):
+	case command == "kubectl config unset current-context":
+		f.current = ""
 	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
 		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
 	case strings.HasPrefix(command, "aws eks update-nodegroup-config "):
@@ -439,7 +597,7 @@ func TestInfraAdoptsAnExistingClusterWithoutChangingItsShape(t *testing.T) {
 	if gcp.Status != "present" || len(gcp.Actions) != 0 || len(gcp.Drift) != 0 {
 		t.Fatalf("a regional GKE cluster with 2 nodes in each of 3 zones matches count 2: %+v", gcp)
 	}
-	if len(azure.Drift) != 2 || !strings.Contains(azure.Drift[0], "Standard_D4s_v5") || !strings.Contains(azure.Drift[1], "the cluster has 3") {
+	if len(azure.Drift) != 2 || !strings.Contains(azure.Drift[0].What, "Standard_D4s_v5") || !strings.Contains(azure.Drift[1].What, "the cluster has 3") {
 		t.Fatalf("drift: %+v", azure.Drift)
 	}
 	var descriptions []string
@@ -490,7 +648,7 @@ func TestInfraNeverTakesOverAnotherInstallationsCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	gcp := plan.Targets[0]
-	if !slices.ContainsFunc(gcp.Drift, func(d string) bool { return strings.Contains(d, "the cluster has terraform") }) ||
+	if !slices.ContainsFunc(gcp.Drift, func(d infraDrift) bool { return strings.Contains(d.What, "the cluster has terraform") }) ||
 		!strings.Contains(strings.Join(gcp.Actions[0].Commands[0], " "), "--update-labels=differently-installation=sandbox-eu --quiet") {
 		t.Fatalf("a conflicting label is reported and kept; only the absent one is added: %+v", gcp)
 	}
@@ -597,5 +755,127 @@ func TestInfraDiffListsWhatApplyWouldDo(t *testing.T) {
 	diff("> create AKS cluster differently", "--target", "azure")
 	if len(clouds.ran) != 0 || tf.applied() != 0 || len(tf.buckets) != 0 || len(clouds.groups) != 0 {
 		t.Fatalf("diff changes nothing: %v %v", clouds.ran, tf.ran)
+	}
+}
+
+// driftWhats are the drift lines' words, without what apply does.
+func driftWhats(drift []infraDrift) []string {
+	out := make([]string, len(drift))
+	for i, d := range drift {
+		out[i] = d.What
+	}
+	return out
+}
+
+// Each drift line says, by itself and truthfully, whether apply changes it,
+// and a node pool that is gone is said so, never as an empty machine type.
+func TestInfraDriftSaysWhatApplyDoes(t *testing.T) {
+	f, err := readInfraFile(writeInfra(t, twoClouds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcp := f.Targets[0]
+	// The node pool was deleted by hand: GKE reports no pool and no node.
+	gone := clusterDrift(f, gcp, infraObserved{State: "RUNNING", Location: gcp.Location, Zones: 1})
+	if len(gone) != 1 || gone[0].What != "the node pool differently is missing" || !gone[0].missing {
+		t.Fatalf("a missing pool is one line: %+v", gone)
+	}
+	if got := gone[0].line(); got != "the node pool differently is missing; apply --add-only does not create it" {
+		t.Fatalf("--add-only never creates it: %q", got)
+	}
+	poolCreate := tfrun.ResourceChange{Type: "google_container_node_pool", Action: tfrun.ActionCreate}
+	p := infraTargetPlan{Cloud: "gcp", Drift: slices.Clone(gone)}
+	driftOutcome(&p, []tfrun.ResourceChange{poolCreate})
+	if got := p.Drift[0].line(); got != "the node pool differently is missing; apply creates it" || p.Drift[0].Apply != driftCreates {
+		t.Fatalf("the files create the pool again: %q", got)
+	}
+
+	// Another machine type and count, and a label someone changed.
+	drift := clusterDrift(f, gcp, infraObserved{Machines: []string{"", "e2-medium"}, Nodes: 3, Zones: 1})
+	drift = append(drift, infraDrift{What: "label managed-by: the file says differently, the cluster has terraform", Apply: driftLeaves, kind: "label", addOnly: true})
+	if got := strings.Join(driftWhats(drift), "\n"); got != "machine type: the file says e2-standard-4, the node pools use e2-medium\nnodes: the file says 2, the cluster has 3\nlabel managed-by: the file says differently, the cluster has terraform" {
+		t.Fatalf("no empty value, one line each:\n%s", got)
+	}
+	for _, d := range drift {
+		if !strings.HasSuffix(d.line(), " (apply --add-only leaves this as it is)") {
+			t.Fatalf("--add-only changes no cluster: %q", d.line())
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		changes []tfrun.ResourceChange
+		want    []string
+	}{
+		{"an empty plan", nil, []string{driftLeaves, driftLeaves, driftLeaves}},
+		{"a new count", []tfrun.ResourceChange{{Type: "google_container_node_pool", Action: tfrun.ActionChange,
+			Before: map[string]any{"node_count": 3.0, "name": "differently"}, After: map[string]any{"node_count": 2.0, "name": "differently"}}},
+			[]string{driftLeaves, driftChanges, driftLeaves}},
+		{"a pool replaced for its machines, and the labels put back", []tfrun.ResourceChange{
+			{Type: "google_container_node_pool", Action: tfrun.ActionReplace, After: map[string]any{"name": "differently"}},
+			{Type: "google_container_cluster", Action: tfrun.ActionChange,
+				Before: map[string]any{"resource_labels": map[string]any{"managed-by": "terraform"}}, After: map[string]any{"resource_labels": map[string]any{"managed-by": "differently"}}}},
+			[]string{driftReplaces, driftReplaces, driftChanges}},
+		{"the cluster changed elsewhere", []tfrun.ResourceChange{{Type: "google_container_cluster", Action: tfrun.ActionChange,
+			Before: map[string]any{"release_channel": "STABLE"}, After: map[string]any{"release_channel": "REGULAR"}}},
+			[]string{driftLeaves, driftLeaves, driftLeaves}},
+	} {
+		p := infraTargetPlan{Cloud: "gcp", Drift: slices.Clone(drift)}
+		for i := range p.Drift {
+			p.Drift[i].addOnly = false
+		}
+		driftOutcome(&p, c.changes)
+		for i, d := range p.Drift {
+			want := map[string]string{driftLeaves: " (apply leaves this as it is)", driftChanges: " (apply changes this to match the file)",
+				driftReplaces: " (apply replaces the node pool differently)"}[c.want[i]]
+			if d.Apply != c.want[i] || !strings.HasSuffix(d.line(), want) {
+				t.Errorf("%s: %q", c.name, d.line())
+			}
+		}
+	}
+
+	// Read again after apply, a line says only what the cloud still
+	// reports: no plan is asked then.
+	read := infraPlan{Targets: []infraTargetPlan{{Cloud: "gcp", Drift: drift}}}.readAfterApply()
+	if got := read.Targets[0].Drift[1].line(); got != "nodes: the file says 2, the cluster has 3 (the cloud still reports this after apply)" || drift[1].after {
+		t.Fatalf("after apply: %q", got)
+	}
+
+	// The plan as diff prints it: no line says both, and nothing after
+	// the list contradicts it.
+	var out strings.Builder
+	p = infraTargetPlan{Target: "gcp", Cloud: "gcp", Account: "demo-project", Cluster: "differently", Status: "present", Drift: gone,
+		Actions: []infraAction{{Description: "Apply the files"}}}
+	driftOutcome(&p, []tfrun.ResourceChange{poolCreate})
+	writeInfraPlan(&out, infraPlan{Targets: []infraTargetPlan{p}})
+	if got := out.String(); !strings.Contains(got, "  ~ the node pool differently is missing; apply creates it\n") || strings.Contains(got, "  (") || strings.Contains(got, "leaves") {
+		t.Fatalf("the plan:\n%s", got)
+	}
+}
+
+// Apply says it installs OpenSandbox only when the file asks for it.
+func TestInfraApplySaysOnlyWhatItDoesAfterADeploy(t *testing.T) {
+	for _, c := range []struct {
+		file string
+		want string
+	}{
+		{twoClouds, "After each deploy, apply connects kubectl and installs OpenSandbox."},
+		{strings.Replace(twoClouds, "  opensandbox: true\n", "  ingress: {email: ops@example.com}\n", 1), "After each deploy, apply connects kubectl and installs the ingress controller and certificate issuer."},
+		{strings.Replace(twoClouds, "runtime:\n  opensandbox: true\n", "", 1), "After each deploy, apply connects kubectl."},
+	} {
+		clouds := newFakeClouds(t)
+		newFakeTerraform(t, clouds)
+		t.Setenv("DIFFERENTLY_HOME", t.TempDir())
+		root := newRoot()
+		var out, errOut bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs([]string{"cloud", "apply", "-f", writeInfra(t, c.file)})
+		// Without --yes it only plans, and exits 3.
+		if err := root.Execute(); exitCodeOf(err) != exitNotApplied {
+			t.Fatal(err, out.String(), errOut.String())
+		}
+		if !strings.Contains(out.String(), "\n"+c.want+"\n") || strings.Contains(out.String(), "Drift listed above") {
+			t.Errorf("want %q in:\n%s", c.want, out.String())
+		}
 	}
 }

@@ -295,6 +295,10 @@ type PlanOptions struct {
 	// differently diff alone, which creates nothing, and is refused with
 	// CreateState.
 	NoLock bool
+	// Destroy plans deleting everything the state holds: the tool's
+	// -destroy, for differently cloud destroy. It never creates the state
+	// bucket: with none, nothing was ever applied and the plan is empty.
+	Destroy bool
 }
 
 type noStateLockKey struct{}
@@ -337,6 +341,9 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 	if err != nil {
 		return Plan{}, err
 	}
+	if opts.Destroy && opts.CreateState {
+		return Plan{}, errors.New("a plan that destroys may not create the state bucket")
+	}
 	tool, err := CheckTool(ctx, e.runner(), e.Tool)
 	if err != nil {
 		return Plan{}, err
@@ -348,6 +355,10 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 	dir, preview := cfg.Dir, ""
 	created := false
 	switch {
+	case !exists && opts.Destroy:
+		// No bucket, so no state: nothing was applied, and nothing is
+		// left to destroy.
+		return Plan{Tool: tool, Dir: dir}, nil
 	case exists:
 	case opts.CreateState:
 		if err := e.createStateBucket(ctx, cfg); err != nil {
@@ -378,6 +389,9 @@ func (e *Engine) Plan(ctx context.Context, cfg Config, opts PlanOptions) (Plan, 
 	args := append(append([]string{"plan", "-input=false"}, LockArgs(noLock)...), "-out="+planFile, "-var", ToolVariable+"="+tool.Name)
 	for _, target := range opts.Targets {
 		args = append(args, "-target="+target)
+	}
+	if opts.Destroy {
+		args = append(args, "-destroy")
 	}
 	_, stderr, err := e.tool(ctx, cfg, tool, dir, args...)
 	if err != nil {
@@ -417,9 +431,36 @@ func (e *Engine) Apply(ctx context.Context, cfg Config, plan Plan) error {
 	defer cleanup()
 	_, stderr, err := e.tool(ctx, cfg, plan.Tool, plan.Dir, "apply", "-input=false", "-lock-timeout=20s", planFile)
 	if err != nil {
-		return toolProblem(cfg, plan.Tool, plan.Dir, "apply", stderr, err)
+		problem := toolProblem(cfg, plan.Tool, plan.Dir, "apply", stderr, err)
+		if hint := RecoveryHint(plan.Tool.Name, plan.Dir, stderr); hint != "" {
+			return fmt.Errorf("%w. %s", problem, hint)
+		}
+		return problem
 	}
 	return nil
+}
+
+// ErroredState is the file the tool writes the state to when it cannot
+// write it to the backend.
+const ErroredState = "errored.tfstate"
+
+var lockIDRE = regexp.MustCompile(`(?m)^[\s│]*ID:\s+(\S+)`)
+
+// RecoveryHint is what to run after an apply that could not save its
+// state, as when a sign-in expires half way: the tool kept the state in
+// errored.tfstate beside the configuration, and may have left the state
+// locked. It is "" when the apply saved its state.
+func RecoveryHint(tool, dir string, stderr []byte) string {
+	if _, err := os.Stat(filepath.Join(dir, ErroredState)); err != nil {
+		return ""
+	}
+	push := fmt.Sprintf("`%s -chdir=%s state push %s`", tool, dir, ErroredState)
+	if m := lockIDRE.FindSubmatch(stderr); m != nil && strings.Contains(string(stderr), "releasing the state lock") {
+		return fmt.Sprintf("The tool could not save the state, kept it in %s and left the state locked. Sign in again, release the lock with `%s -chdir=%s force-unlock %s`, then push the state back with %s, before anything else runs: until then what this apply changed is not in the state",
+			filepath.Join(dir, ErroredState), tool, dir, m[1], push)
+	}
+	return fmt.Sprintf("The tool could not save the state and kept it in %s. Sign in again and push it back with %s before anything else runs (if a plan then says the state is locked, release that lock first): until then what this apply changed is not in the state",
+		filepath.Join(dir, ErroredState), push)
 }
 
 // Outputs reads the configuration's outputs from its state. It needs the

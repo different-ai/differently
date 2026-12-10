@@ -132,7 +132,12 @@ that covers it, and say in the PR what did not run.
   apply` shows the tool's plan and applies it when it changes anything,
   then connects kubectl and installs OpenSandbox; `apply --add-only` runs the create commands
   (`clusterCreateCommands`) instead and only adds, never resizes or deletes
-  (it cannot create an EKS cluster, which needs the rendered VPC and roles). A change to the shape belongs in
+  (it cannot create an EKS cluster, which needs the rendered VPC and roles).
+  `differently cloud destroy` (`cloud_destroy.go`) undoes a target through
+  `internal/tfrun` (`destroy.go`: the states in the bucket, the empty
+  configuration, the bucket's deletion), and `differently remove`
+  (`remove.go`) takes a stack away; both print a plan with a review value
+  and run only that plan. A change to the shape belongs in
   all of them, and `TestInfraRenderedClustersMatchWhatDiffExpects` checks
   that diff sees a rendered cluster as the file's. Refresh the committed
   examples with `DIFFERENTLY_UPDATE_GOLDEN=1` and run `make infra-validate`
@@ -202,7 +207,10 @@ that covers it, and say in the PR what did not run.
   template is refused, never booted from the plain name, if the template is
   removed first (`SandboxRecord.TemplateDefined`).
 - How to change, prove, re-record, optimise and release:
-  [docs/maintaining.md](docs/maintaining.md).
+  [docs/maintaining.md](docs/maintaining.md). `scripts/release-prep.sh
+  vX.Y.Z-rc.N` makes a release candidate's prep edits; its `--check`
+  (`make release-versions`) fails when the files naming the current release
+  disagree.
 - Words: [docs/vocabulary.md](docs/vocabulary.md) gives one word for each
   thing and the words not to use. Use its words in docs, help text, API
   descriptions, screens and code names, and define a new term there before

@@ -47,6 +47,10 @@ type fakeGoogle struct {
 	state, destroyed []string
 	// keepsNothing makes the tool destroy even what a removed block leaves.
 	keepsNothing bool
+	// keys are the IDs of the keys' secrets in the state: an apply of
+	// them destroys each one the configuration no longer has, and every
+	// version of it.
+	keys []string
 	// denySecrets makes Secret Manager refuse every secret's value, as it
 	// does an identity that may read everything else.
 	denySecrets bool
@@ -370,6 +374,29 @@ type fakePlanFile struct {
 	Targets []string `json:"targets"`
 	Main    string   `json:"main"`
 	Changes []string `json:"changes"`
+	// Keys are the keys' secrets the plan leaves, and Gone those it
+	// destroys; Keys is nil when the plan does not touch them.
+	Keys, Gone []string
+}
+
+var tfKeyTargetRE = regexp.MustCompile(`^google_secret_manager_secret\.key\["([^"]+)"\]$`)
+
+var tfKeysRE = regexp.MustCompile(`resource "google_secret_manager_secret" "key" \{\n\s+for_each\s+= toset\(\[([^\]]*)\]\)`)
+
+// keysPlanned are the keys' secrets a configuration has, and whether it
+// has the resource at all.
+func keysPlanned(main string) ([]string, bool) {
+	m := tfKeysRE.FindStringSubmatch(main)
+	if m == nil {
+		return nil, false
+	}
+	var keys []string
+	for _, k := range strings.Split(m[1], ",") {
+		if k = strings.Trim(strings.TrimSpace(k), `"`); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys, true
 }
 
 var (
@@ -452,6 +479,30 @@ func (f fakeTofu) Run(_ context.Context, cmd tfrun.Command) ([]byte, []byte, err
 				p.Changes = append(p.Changes, address+".destroy")
 			}
 		}
+		// The keys' secrets, when the plan reaches them: all of them, or
+		// the instances it targets, of which it destroys those the
+		// configuration does not have.
+		var instances []string
+		for _, t := range p.Targets {
+			if m := tfKeyTargetRE.FindStringSubmatch(t); m != nil {
+				instances = append(instances, m[1])
+			}
+		}
+		keys, ok := keysPlanned(p.Main)
+		whole := ok && (len(p.Targets) == 0 || slices.Contains(p.Targets, "google_secret_manager_secret.key"))
+		if whole || len(instances) > 0 {
+			p.Keys = append([]string{}, keys...)
+			if !whole {
+				p.Keys = slices.Clone(g.keys)
+			}
+			for _, k := range g.keys {
+				if !slices.Contains(keys, k) && (whole || slices.Contains(instances, k)) {
+					p.Gone = append(p.Gone, k)
+					p.Keys = slices.DeleteFunc(p.Keys, func(x string) bool { return x == k })
+					p.Changes = append(p.Changes, fmt.Sprintf("google_secret_manager_secret.key[%q].destroy", k))
+				}
+			}
+		}
 		if p.Main != g.applied && len(p.Changes) == 0 {
 			p.Changes = append(p.Changes, "google_secret_manager_secret.key")
 		}
@@ -525,6 +576,16 @@ func (g *fakeGoogle) apply(p fakePlanFile) {
 			g.jobs[m[2]] = version
 		}
 	}
+	defer func() {
+		if p.Keys == nil {
+			return
+		}
+		g.keys = p.Keys
+		for _, k := range p.Gone {
+			delete(g.secrets, k)
+			g.steps = append(g.steps, "destroy secret "+k)
+		}
+	}()
 	if what == "apply services" {
 		g.applied = p.Main
 		for _, m := range tfServiceRE.FindAllStringSubmatch(p.Main, -1) {

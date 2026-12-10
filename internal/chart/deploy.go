@@ -446,8 +446,12 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 		}
 	}
 	for _, in := range sortedKeys(eff.Inputs) {
-		if s.Inputs[in] == "" && !eff.Inputs[in].Optional {
-			bad("inputs.%s: %s", in, eff.Inputs[in].Description)
+		if def := eff.Inputs[in]; s.Inputs[in] == "" && !def.Optional {
+			example := ""
+			if def.Example != "" {
+				example = fmt.Sprintf(" For example: %s: %q", in, def.Example)
+			}
+			bad("inputs.%s: not given, and the chart needs it: %s%s", in, sentenceEnd(def.Description), example)
 		}
 	}
 	if len(eff.Addresses) > 0 {
@@ -581,6 +585,11 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 					v.Value = host
 				}
 			case "need":
+				if src.Field == HasCACertificate {
+					// Known from the plan: whether the bundle holds any.
+					v.Value = hasAuthorities(src, how)
+					break
+				}
 				if how[src.Need].How == Unused {
 					continue
 				}
@@ -1162,6 +1171,75 @@ func Lost(keys []KeyUse, existing map[string][]byte, made []string) []string {
 	return lost
 }
 
+// Written names the keys of a Secret that Differently writes from the
+// description, sorted: a need's connection, an input or an address, a
+// credential the person supplied. It is the record kept beside the Secret
+// that tells a key Differently wrote, and may take away once a later
+// description stops reading it, from one someone else put there. A
+// generated key is in Made's record instead, and a key written empty is in
+// neither: what it holds may be a person's.
+func Written(keys []KeyUse, data map[string][]byte) []string {
+	var written []string
+	for _, k := range keys {
+		if _, ok := data[k.Key]; ok && (k.From == FromNeed || k.From == FromInput || k.From == Supplied) {
+			written = append(written, k.Key)
+		}
+	}
+	sort.Strings(written)
+	return slices.Compact(written)
+}
+
+// Stale names the keys a Secret holds that the description no longer
+// reads, from the records kept beside it, each sorted. stale are those
+// Differently wrote (written), which apply takes away; kept are those it
+// generated (made), which it never takes away, because a later version may
+// read one again and a new value would lose what the old one protects. A
+// key in neither record was put there by someone else, and neither list
+// names it.
+func Stale(keys []KeyUse, data map[string][]byte, written, made []string) (stale, kept []string) {
+	read := map[string]bool{}
+	for _, k := range keys {
+		read[k.Key] = true
+	}
+	for _, k := range made {
+		if _, ok := data[k]; ok && !read[k] {
+			kept = append(kept, k)
+		}
+	}
+	for _, k := range written {
+		if _, ok := data[k]; ok && !read[k] && !slices.Contains(made, k) {
+			stale = append(stale, k)
+		}
+	}
+	sort.Strings(stale)
+	sort.Strings(kept)
+	return slices.Compact(stale), slices.Compact(kept)
+}
+
+// Unread names the keys a Secret holds that the description does not read
+// and neither record names, sorted: keys from before Differently kept the
+// record of what it wrote, or keys someone else put there. Differently
+// leaves them.
+func Unread(keys []KeyUse, data map[string][]byte, records ...[]string) []string {
+	known := map[string]bool{}
+	for _, k := range keys {
+		known[k.Key] = true
+	}
+	for _, r := range records {
+		for _, k := range r {
+			known[k] = true
+		}
+	}
+	var unread []string
+	for k := range data {
+		if !known[k] {
+			unread = append(unread, k)
+		}
+	}
+	sort.Strings(unread)
+	return unread
+}
+
 // SecretChanges names the keys already in the Secret whose value would be
 // replaced: a need's connection that changed (a rotated password), an
 // address, or a value the person supplies. A key the Secret lacks is not
@@ -1224,4 +1302,13 @@ func random(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// sentenceEnd ends words with a full stop when they end with none.
+func sentenceEnd(words string) string {
+	words = strings.TrimSpace(words)
+	if words == "" || strings.HasSuffix(words, ".") || strings.HasSuffix(words, "?") || strings.HasSuffix(words, "!") {
+		return words
+	}
+	return words + "."
 }

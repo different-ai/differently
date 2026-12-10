@@ -53,13 +53,6 @@ ask() {
 	read -r answer || true
 	[ "$answer" = y ] || [ "$answer" = yes ]
 }
-# has says whether this differently has a command, as its help lists it.
-has() {
-	local help
-	help=$(differently help "$@" 2>/dev/null) || return 1
-	grep -q "^  differently $* " <<<"$help"
-}
-
 for tool in differently jq; do
 	command -v "$tool" >/dev/null || stop "$tool is not installed"
 done
@@ -125,13 +118,7 @@ fi
 run differently status "$stack" -f "$file" || true
 
 say "When you are done"
-if has remove; then
-	echo "  differently remove $stack -f $file    deletes the stack (it reviews first: differently remove --help)" >&2
-else
-	echo "  differently remove STACK deletes a stack once your CLI has it (differently help remove)" >&2
-fi
-if has cloud destroy; then
-	echo "  differently cloud destroy $target -f $file    deletes what cloud apply made (it reviews first)" >&2
-else
-	echo "  differently cloud destroy TARGET deletes what cloud apply made once your CLI has it (differently help cloud)" >&2
-fi
+# Each prints its plan and a review value, and changes nothing until it is
+# run again with --review VALUE.
+echo "  differently remove $stack -f $file          deletes the stack and its data (reviewed first)" >&2
+echo "  differently cloud destroy $target -f $file  then deletes the cluster, network and state (reviewed first)" >&2

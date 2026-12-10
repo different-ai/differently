@@ -56,7 +56,9 @@ and offer to install the newest release.
   | Command | What it does |
   |---|---|
   | `differently cloud apply --yes` | Networks, NAT gateways, state buckets and, when needed, a cluster. Billable. |
-  | `differently apply` | Deploys stacks: load balancers, services, managed databases. Billable, and no command removes a stack afterwards. Also changes the server's pools, policy and templates when the file names them. |
+  | `differently apply` | Deploys stacks: load balancers, services, managed databases. Billable; taking a stack out of the file removes nothing. Also changes the server's pools, policy and templates when the file names them. |
+  | `differently remove STACK --review VALUE` | Deletes a stack, its Secrets and its managed needs after a snapshot. Data a need gets after its snapshot, or with none, is lost. |
+  | `differently cloud destroy TARGET --review VALUE` | Destroys the target's cluster, network and state bucket. Cannot be undone. |
   | `differently update` | Moves a stack to a newer version. |
   | `differently cloud dns apply NAME --review VALUE` | Writes public DNS records. |
   | `differently setup ci github --create` | Creates identities in the person's cloud. Not billed. |
@@ -65,16 +67,17 @@ and offer to install the newest release.
   | `differently tools install TOOL --yes`, or any command with `--install-tools` | Installs software without asking. |
 
   Everything else in this skill only reads, or writes only on this machine:
-  `diff`, `cloud diff`, `cloud estimate`, `cloud dns diff`, `chart check`,
-  `status`, `wait`, `update --check`, `version`, `discover`, `tools`, `init`, `open`,
+  `diff`, `cloud diff`, `cloud estimate`, `cloud dns diff`, `remove` and
+  `cloud destroy` without `--review`, `chart check`, `status`, `wait`,
+  `update --check`, `version`, `discover`, `tools`, `init`, `open`,
   `render`, `console`, `console --practice`.
 - **Wait with one command, read JSON.** Never poll with `sleep` in a loop
   or read words meant for a person. `differently wait cluster TARGET`,
   `wait healthy STACK`, `wait version STACK VERSION`,
   `wait address ADDRESS` and `wait update STACK --since 10m` block until
   the condition holds and exit 0; 1 means it cannot hold without a person,
-  2 means `--timeout` passed. `apply` and `cloud apply` exit 3 when they
-  need a yes and changed nothing, so exit 0 always means done. With
+  2 means `--timeout` passed. `apply`, `update` and `cloud apply` exit 3
+  when they need a yes and changed nothing, so exit 0 always means done. With
   `-o json`, `wait`, `status`, `diff`, `apply`, `chart check`, `doctor`,
   `cloud diff`, `cloud apply` and `cloud estimate` print one JSON document
   with `ok`, `exit`, `reasons` (`code`, `text`, `subject`) and `next`
@@ -117,6 +120,7 @@ have a DNS entry and either automatic updates or GitHub Actions.
 | Have new releases install themselves | `updates.auto` with a version range | Task F |
 | Reach it at their own domain | A DNS entry that names the stack | Task G |
 | A diff on each pull request, apply on merge | `differently setup ci github` | Task H |
+| Take a trial or test install down | `differently remove`, then `differently cloud destroy` | Task I |
 | Try setup with nothing created or billed | `differently console --practice` | |
 
 **A cluster or not?** A stack runs on a cluster when the target has one,
@@ -216,10 +220,17 @@ access as `apply`. That job needs the CLI, `helm`, `tofu` or `terraform`,
 a sign-in with `apply`'s rights and every `env:` value the stack
 references; `--due` does nothing outside the window, so running it every
 15 minutes is fine. `differently update --check` says what would happen and
-why a version waits. A version that asks for something new, needs
-downtime, or failed waits for a person. `differently wait update notes --since 1m`
-waits for the updater's next run and exits 1 if that update failed or was
-rolled back; `differently wait version notes 1.5.0` waits for one version.
+why a version waits; with `-o json`, each waiting version has a `reason`,
+the steps in `do` and the `command` that takes it. A version whose
+`stack.yaml` changed the entry's settings, asks for something new, needs
+downtime, or failed waits for a person. `differently update STACK` takes it
+once the file gives what it asks for; `--accept-downtime` takes downtime
+now, and `--accept-downtime --in-window` lets the updater take that one
+version inside its window, changing nothing now. Downtime is the person's
+yes. `--retry` tries a failed version again.
+`differently wait update notes --since 1m` waits for the updater's next run
+and exits 1 if that update failed or was rolled back;
+`differently wait version notes 1.5.0` waits for one version.
 
 ## DNS for a stack's domain (Task G)
 
@@ -304,6 +315,36 @@ On each pull request, review the `runs on:` and `downtime:` lines, versions,
 images, new needs and the `deploys:` line. "Secrets were not compared" is
 expected: the apply job compares them. Commit and push only when the person
 says so.
+
+## Take a stack or a target down (Task I)
+
+Each command prints its plan and a review value without `--review`, and
+runs only that plan with it. Show each plan and wait for a yes for it.
+
+```bash
+differently remove notes                   # what is deleted, lost, kept
+differently remove notes --review VALUE    # after a yes
+differently cloud destroy prod             # once no stack is left on it
+differently cloud destroy prod --review VALUE
+```
+
+Report the snapshots, each `~`, `data lost:`, `kept:` and `dns:` line; on
+Azure no snapshot outlives the server, and the plan says the data is lost.
+A line starting with `!` is a refusal: deletion protection on a need,
+which only the person decides to lift (`deletionProtection: false` under
+`stacks.NAME.needs.ROLE`, then `apply`), or, for `cloud destroy`, a stack
+still deployed on the target, a cluster it cannot read or whose kubectl
+context points at another cluster (`cloud connect` first), or a file that
+differs from the state on Google Cloud (the person decides the fix). `remove` keeps Cloud SQL's final backup unless the person agrees to
+`--no-final-backup`; `cloud destroy --keep-state-bucket` keeps the state
+bucket. An error that gives a `state rm`, `force-unlock` or `state push`
+command gives it filled in: run it only on a yes. Neither command edits the
+setup file: take `stacks.NAME` out, or the next `apply` deploys it again.
+`remove`'s `read:` lines say what it checked (the deployment, the
+namespace, the needs and updater states). Run `cloud destroy` in the
+background; it takes many minutes, prints its steps, shows the tool's
+output only for a step that fails (`--verbose` for all of it), and takes
+the destroyed cluster's kubectl context out of the kubeconfig.
 
 ## Read more
 

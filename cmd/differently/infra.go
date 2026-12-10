@@ -352,9 +352,15 @@ type infraTargetPlan struct {
 	OffCluster string `json:"offCluster,omitempty"`
 	// Status is missing, present or unknown (Problem says why) for the
 	// cluster, or none for a target without one.
-	Status  string   `json:"status"`
-	Problem string   `json:"problem,omitempty"`
-	Drift   []string `json:"drift,omitempty"`
+	Status  string `json:"status"`
+	Problem string `json:"problem,omitempty"`
+	// ClusterWhen says, for a target that gets no cluster, what would give
+	// it one: a cluster nobody asked for is not made, and a person who
+	// expected one learns what to write.
+	ClusterWhen string `json:"clusterWhen,omitempty"`
+	// Drift is how a present cluster differs from the file, each with what
+	// apply does about it.
+	Drift []infraDrift `json:"drift,omitempty"`
 	// Changes is the Terraform plan of the target's cluster in plain words.
 	Changes []string `json:"changes,omitempty"`
 	// Network is the existing network the target names, and what diff
@@ -378,11 +384,145 @@ type infraTargetPlan struct {
 	// clusterless marks a target that gets no cluster: its rendered files
 	// hold the network alone.
 	clusterless bool
+	// connected says kubectl's context for the target points at the
+	// cluster the cloud describes, its endpoint being the context's server.
+	connected bool
 }
 
 type infraPlan struct {
 	Installation string            `json:"installation"`
 	Targets      []infraTargetPlan `json:"targets"`
+}
+
+// What apply does about one line of drift (infraDrift.Apply).
+const (
+	driftChanges  = "changes"  // the rendered files' plan changes it to match the file
+	driftReplaces = "replaces" // the rendered files' plan replaces the node pool or cluster that holds it
+	driftCreates  = "creates"  // the rendered files' plan creates what is missing
+	driftLeaves   = "leaves"   // apply leaves it as it is
+)
+
+// infraDrift is one way a present cluster differs from the file.
+type infraDrift struct {
+	// What says what differs, in words, with no empty value.
+	What string `json:"what"`
+	// Apply is what apply does about it: changes, replaces, creates or
+	// leaves. Only the rendered files change a cluster, so drift --add-only
+	// reads is left, and drift the files' plan does not touch is left too.
+	Apply string `json:"apply"`
+	// Replaced names what the files' plan replaces for it, as the plan's
+	// own lines do: "the node pool differently".
+	Replaced string `json:"replaced,omitempty"`
+	// kind is what differs (infraDriftHeld), which says the resources and
+	// attributes of the rendered files that hold it.
+	kind string
+	// missing marks a part that is not there at all, such as a node pool
+	// deleted by hand.
+	missing bool
+	// addOnly marks a reading of --add-only, which never changes a
+	// cluster: it says so in its own words.
+	addOnly bool
+	// after marks a reading of the cloud after apply ran: no plan is
+	// asked then, so the line says only that the cloud still reports it.
+	after bool
+}
+
+// infraDriftHeld says, for each kind of drift and each cloud, which
+// resource types of the rendered files hold it and which of their
+// top-level attributes: a plan that creates or replaces such a resource,
+// or changes one of those attributes, changes the drift. AKS keeps its
+// first node pool inside the cluster resource.
+var infraDriftHeld = map[string]map[string]struct{ types, attrs []string }{
+	"location": {"azure": {[]string{"azurerm_kubernetes_cluster"}, []string{"location"}}},
+	"machine": {
+		"aws":   {[]string{"aws_eks_node_group"}, []string{"instance_types"}},
+		"gcp":   {[]string{"google_container_node_pool"}, []string{"node_config"}},
+		"azure": {[]string{"azurerm_kubernetes_cluster"}, []string{"default_node_pool"}},
+	},
+	"nodes": {
+		"aws":   {[]string{"aws_eks_node_group"}, []string{"scaling_config"}},
+		"gcp":   {[]string{"google_container_node_pool"}, []string{"node_count"}},
+		"azure": {[]string{"azurerm_kubernetes_cluster"}, []string{"default_node_pool"}},
+	},
+	// A pool that is gone: only a create brings it back.
+	"pool": {
+		"aws":   {[]string{"aws_eks_node_group"}, nil},
+		"gcp":   {[]string{"google_container_node_pool"}, nil},
+		"azure": {[]string{"azurerm_kubernetes_cluster"}, []string{"default_node_pool"}},
+	},
+	"label": {
+		"aws":   {[]string{"aws_eks_cluster"}, []string{"tags"}},
+		"gcp":   {[]string{"google_container_cluster"}, []string{"resource_labels"}},
+		"azure": {[]string{"azurerm_kubernetes_cluster"}, []string{"tags"}},
+	},
+	"network": {
+		"aws":   {[]string{"aws_eks_cluster"}, []string{"vpc_config"}},
+		"gcp":   {[]string{"google_container_cluster"}, []string{"network", "subnetwork", "ip_allocation_policy"}},
+		"azure": {[]string{"azurerm_kubernetes_cluster"}, []string{"default_node_pool", "network_profile"}},
+	},
+}
+
+// line is the drift as diff prints it: what differs, and whether apply
+// changes it, in one truthful line.
+func (d infraDrift) line() string {
+	apply := "apply"
+	if d.addOnly {
+		apply = "apply --add-only"
+	}
+	switch {
+	case d.after:
+		return d.What + " (the cloud still reports this after apply)"
+	case d.Apply == driftReplaces:
+		return d.What + " (apply replaces " + d.Replaced + ")"
+	case d.Apply == driftCreates:
+		return d.What + "; apply creates it"
+	case d.Apply == driftChanges && d.missing:
+		return d.What + "; apply makes it again from the file"
+	case d.Apply == driftChanges:
+		return d.What + " (apply changes this to match the file)"
+	case d.missing:
+		return d.What + "; " + apply + " does not create it"
+	}
+	return d.What + " (" + apply + " leaves this as it is)"
+}
+
+// infraNodePools are the names each cloud's rendered files give the
+// cluster's nodes, and what the cloud calls them.
+var infraNodePools = map[string][2]string{
+	"aws":   {"node group", infraAWSNodeGroup},
+	"gcp":   {"node pool", infraGKENodePool},
+	"azure": {"node pool", infraAKSNodePool},
+}
+
+// driftOutcome sets what apply does about each line of a target's drift
+// from the rendered files' plan: a line whose part the plan creates is
+// created, one whose node pool or cluster it replaces is replaced, one
+// whose attribute it changes is changed, and every other line is left as
+// it is, since apply runs exactly that plan.
+func driftOutcome(p *infraTargetPlan, changes []tfrun.ResourceChange) {
+	for i, d := range p.Drift {
+		d.Apply, d.Replaced, d.addOnly = driftLeaves, "", false
+		held := infraDriftHeld[d.kind][p.Cloud]
+		for _, c := range changes {
+			if !slices.Contains(held.types, c.Type) {
+				continue
+			}
+			switch {
+			case c.Action == tfrun.ActionCreate && !d.missing:
+				// A resource the cloud has and the state does not: the
+				// target is refused before it is applied.
+			case c.Action == tfrun.ActionCreate:
+				d.Apply = driftCreates
+			case d.Apply == driftCreates:
+			case c.Action == tfrun.ActionReplace:
+				d.Apply, d.Replaced = driftReplaces, "the "+strings.TrimSpace(infraPlanNouns[c.Type]+" "+infraPlanName(c))
+			case d.Apply == driftReplaces:
+			case c.Action == tfrun.ActionChange && (len(held.attrs) == 0 || slices.ContainsFunc(c.Changed(), func(a string) bool { return slices.Contains(held.attrs, a) })):
+				d.Apply = driftChanges
+			}
+		}
+		p.Drift[i] = d
+	}
 }
 
 // withoutFilesOnly is the plan without the problems only --add-only has:
@@ -392,6 +532,26 @@ func (p infraPlan) withoutFilesOnly() infraPlan {
 	for i, t := range targets {
 		if t.filesOnly {
 			targets[i].Problem, targets[i].filesOnly = "", false
+		}
+		// The files were applied: drift left now is what they leave.
+		targets[i].Drift = slices.Clone(t.Drift)
+		for j := range targets[i].Drift {
+			targets[i].Drift[j].addOnly = false
+		}
+	}
+	p.Targets = targets
+	return p
+}
+
+// readAfterApply marks the plan as read after apply ran: its drift is what
+// the cloud still reports, read by the same CLI calls as diff, and no plan
+// says what a further apply would do about it.
+func (p infraPlan) readAfterApply() infraPlan {
+	targets := slices.Clone(p.Targets)
+	for i, t := range targets {
+		targets[i].Drift = slices.Clone(t.Drift)
+		for j := range targets[i].Drift {
+			targets[i].Drift[j].after = true
 		}
 	}
 	p.Targets = targets
@@ -518,7 +678,10 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		p.Problem = "Cluster " + f.Cluster.Name + " is " + describeState(observed.State) + ". Wait for it to finish, or fix it in the cloud, then run diff again."
 		return p
 	}
-	p.Drift = append(infraDrift(f, t, observed), infraNetworkDrift(t, observed.Network)...)
+	p.Drift = clusterDrift(f, t, observed)
+	for _, d := range infraNetworkDrift(t, observed.Network) {
+		p.Drift = append(p.Drift, infraDrift{What: d, Apply: driftLeaves, kind: "network", addOnly: true})
+	}
 	missingLabels, conflicts := infraMissingLabels(f.labels(), observed.Labels)
 	if owner := observed.Labels["differently-installation"]; owner != "" && owner != f.Installation {
 		// Another installation's cluster: nothing is relabelled or installed.
@@ -527,7 +690,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		return p
 	}
 	for _, c := range conflicts {
-		p.Drift = append(p.Drift, "label "+c)
+		p.Drift = append(p.Drift, infraDrift{What: "label " + c, Apply: driftLeaves, kind: "label", addOnly: true})
 	}
 	if len(missingLabels) > 0 {
 		if command := infraLabelCommand(host, f.Cluster.Name, t, observed.ID, missingLabels); command != nil {
@@ -536,6 +699,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		}
 	}
 	connected := infraContextMatches(ctx, p.Context, observed.Endpoints)
+	p.connected = connected
 	if _, err := toolLook("gke-gcloud-auth-plugin"); err != nil && !connected && t.Cloud == "gcp" {
 		// Without it every kubectl and helm call against GKE fails.
 		p.Actions = append(p.Actions, infraAction{Description: "Install gke-gcloud-auth-plugin, which kubectl needs to reach GKE (if gcloud came from a package manager, install the plugin with it instead)",
@@ -572,6 +736,34 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		}
 	}
 	return p
+}
+
+// afterDeploy says what apply does on each cluster once its files are
+// deployed: only what the file asks for.
+func (f infraFile) afterDeploy() string {
+	return "After each deploy, apply " + f.clusterSteps("connects kubectl", "installs") + "."
+}
+
+// afterHand is the same, as what to run apply for.
+func (f infraFile) afterHand() string {
+	return f.clusterSteps("connect kubectl", "install")
+}
+
+// clusterSteps lists what apply does on a cluster beyond its files:
+// connect kubectl, then install what runtime asks for.
+func (f infraFile) clusterSteps(connect, install string) string {
+	steps := []string{connect}
+	var installs []string
+	if f.Runtime.OpenSandbox {
+		installs = append(installs, "OpenSandbox")
+	}
+	if f.Runtime.Ingress != nil {
+		installs = append(installs, "the ingress controller and certificate issuer")
+	}
+	if len(installs) > 0 {
+		steps = append(steps, install+" "+strings.Join(installs, " and "))
+	}
+	return strings.Join(steps, " and ")
 }
 
 // ingressAction is the Install ingress step for one target's cluster.
@@ -790,13 +982,27 @@ func infraReadProblem(host installHost, err error) string {
 	return host.Message
 }
 
-func infraDrift(f infraFile, t infraTarget, o infraObserved) []string {
-	var drift []string
-	if t.Cloud == "azure" && !strings.EqualFold(o.Location, t.Location) {
-		drift = append(drift, fmt.Sprintf("location: the file says %s, the cluster is in %s", t.Location, o.Location))
+// clusterDrift compares a present cluster with the file. Each line is a
+// reading of --add-only, which changes no cluster; planInfraFiles says
+// which lines the rendered files' plan changes.
+func clusterDrift(f infraFile, t infraTarget, o infraObserved) []infraDrift {
+	var drift []infraDrift
+	add := func(kind, what string) {
+		drift = append(drift, infraDrift{What: what, Apply: driftLeaves, kind: kind, addOnly: true})
 	}
-	if want := f.machineType(t); !slices.ContainsFunc(o.Machines, func(m string) bool { return strings.EqualFold(m, want) }) {
-		drift = append(drift, fmt.Sprintf("machine type: the file says %s, the node pools use %s", want, strings.Join(slices.Compact(slices.Sorted(slices.Values(o.Machines))), ", ")))
+	if t.Cloud == "azure" && !strings.EqualFold(o.Location, t.Location) {
+		add("location", fmt.Sprintf("location: the file says %s, the cluster is in %s", t.Location, orNone(o.Location)))
+	}
+	machines := slices.Compact(slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(o.Machines), func(m string) bool { return m == "" }))))
+	if len(machines) == 0 {
+		// No node pool reported at all: there is no machine type or count
+		// to compare, only the pool to make again.
+		pool := infraNodePools[t.Cloud]
+		drift = append(drift, infraDrift{What: fmt.Sprintf("the %s %s is missing", pool[0], pool[1]), Apply: driftLeaves, kind: "pool", missing: true, addOnly: true})
+		return drift
+	}
+	if want := f.machineType(t); !slices.ContainsFunc(machines, func(m string) bool { return strings.EqualFold(m, want) }) {
+		add("machine", fmt.Sprintf("machine type: the file says %s, the %ss use %s", want, infraNodePools[t.Cloud][0], strings.Join(machines, ", ")))
 	}
 	want := f.Cluster.Nodes.Count
 	if t.Cloud == "gcp" && !infraZone.MatchString(t.Location) {
@@ -804,7 +1010,7 @@ func infraDrift(f infraFile, t infraTarget, o infraObserved) []string {
 		want *= o.Zones
 	}
 	if o.Nodes != want {
-		drift = append(drift, fmt.Sprintf("nodes: the file says %d, the cluster has %d", want, o.Nodes))
+		add("nodes", fmt.Sprintf("nodes: the file says %d, the cluster has %d", want, o.Nodes))
 	}
 	return drift
 }
@@ -929,6 +1135,9 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 		if t.Gets == "network" {
 			fmt.Fprintf(w, "%s (%s %s): no cluster\n", t.Target, t.Cloud, t.Account)
 			fmt.Fprintf(w, "  gets its network and state bucket, and no cluster: %s\n", t.Why)
+			if t.ClusterWhen != "" {
+				fmt.Fprintf(w, "  %s\n", t.ClusterWhen)
+			}
 		} else {
 			fmt.Fprintf(w, "%s (%s %s): cluster %s %s\n", t.Target, t.Cloud, t.Account, t.Cluster, t.Status)
 			if t.Why != "" {
@@ -960,7 +1169,7 @@ func writeInfraPlan(w io.Writer, plan infraPlan) {
 			fmt.Fprintf(w, "  ! %s\n", t.Problem)
 		}
 		for _, d := range t.Drift {
-			fmt.Fprintf(w, "  ~ %s (apply leaves this as it is)\n", d)
+			fmt.Fprintf(w, "  ~ %s\n", d.line())
 		}
 		for _, c := range t.Changes {
 			fmt.Fprintf(w, "  > %s\n", c)
@@ -1016,10 +1225,15 @@ For a cluster that is missing or differs from its rendered Terraform files,
 apply would apply those files. With --add-only it would create what is
 missing and change nothing else. For a target whose stacks run on its
 cloud's container service, apply would create only the network they run
-in. Apply would then connect kubectl to each cluster and install
-OpenSandbox and, with runtime.ingress, the ingress controller and
-certificate issuer. Once the ingress is there, diff reports the address to
-point DNS at.
+in. Apply would then connect kubectl to each cluster and install what
+runtime asks for: OpenSandbox with runtime.opensandbox, and the ingress
+controller and certificate issuer with runtime.ingress. Once the ingress is
+there, diff reports the address to point DNS at.
+
+A present cluster that differs from the file is listed line by line, each
+saying whether apply changes it: only the rendered files' plan changes a
+cluster, and --add-only never does. A target that gets no cluster says what
+would give it one.
 
 Diff writes the generated files into the cache and shows the plan of the
 installed OpenTofu or Terraform in plain words.`,
@@ -1055,12 +1269,12 @@ installed OpenTofu or Terraform in plain words.`,
 			writeInfraPlan(cmd.OutOrStdout(), plan)
 			return nil
 		}}
-	apply := &cobra.Command{Use: "apply", Short: "Create or change each target's cluster or network from its rendered files, then connect kubectl and install OpenSandbox",
+	apply := &cobra.Command{Use: "apply", Short: "Create or change each target's cluster or network from its rendered files, then connect kubectl and install what runtime asks for",
 		Long: `Makes the clouds match the targets in differently.yaml (version 2:
 installation, cluster, runtime and targets) or an older infrastructure.yaml.
-A target that needs a cluster gets the cluster, a kubectl context and
-OpenSandbox. A target whose stacks run on its cloud's container service
-gets only the network they run in.
+A target that needs a cluster gets the cluster, a kubectl context and,
+with runtime.opensandbox, OpenSandbox. A target whose stacks run on its
+cloud's container service gets only the network they run in.
 
 Apply renders each target's files into the setup folder's cache, as
 differently cloud render does. It plans and applies them with the OpenTofu
@@ -1070,9 +1284,10 @@ private bucket per target that the first apply --yes creates.
 
 A target whose plan changes something is applied. The files own what they
 create, so a cluster that differs is changed to match. A target whose plan
-is empty is not applied again. Apply then connects kubectl and installs
-OpenSandbox and, with runtime.ingress, the same ingress controller and
-certificate issuer on every cloud (differently cloud ingress --help).
+is empty is not applied again. Apply then connects kubectl and installs,
+with runtime.opensandbox, OpenSandbox and, with runtime.ingress, the same
+ingress controller and certificate issuer on every cloud (differently cloud
+ingress --help).
 
 Apply leaves alone a cluster labelled for another installation, and one
 that is busy, failed, or not in this target's Terraform state. It creates
@@ -1154,11 +1369,8 @@ node group.`,
 				return report(plan, nil)
 			}
 			clusters := slices.ContainsFunc(plan.Targets, func(t infraTargetPlan) bool { return len(t.Actions) > 0 && !t.clusterless })
-			switch {
-			case files && clusters:
-				fmt.Fprintln(out, "\nAfter each deploy, apply connects kubectl and installs OpenSandbox. Drift listed above is changed to match the file.")
-			case files:
-				fmt.Fprintln(out, "\nDrift listed above is changed to match the file.")
+			if files && clusters {
+				fmt.Fprintln(out, "\n"+f.afterDeploy())
 			}
 			if !yes {
 				billed := "Creating clusters is billed by the cloud."
@@ -1187,6 +1399,7 @@ node group.`,
 				// What only the rendered files create is not left to do.
 				after = after.withoutFilesOnly()
 			}
+			after = after.readAfterApply()
 			fmt.Fprintln(out, "\nAfter apply:")
 			writeInfraPlan(out, after)
 			if applyErr == nil && after.pending() {

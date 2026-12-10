@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,12 +38,26 @@ type fakeTerraform struct {
 	// forbidden makes head-bucket answer 403; locked makes plan fail on the
 	// state lock.
 	forbidden, locked bool
+	// applyFails makes the next apply of an emptied configuration fail
+	// with this error output.
+	applyFails string
 	// outputs is JSON appended to an applied state's outputs, starting
 	// with a comma.
 	outputs string
 	// strays are addresses an applied network-only state holds that no
 	// rendered file declares: its plan removes them.
 	strays []string
+	// others are states in the bucket besides the cluster's, by
+	// bucket/key: the resources each holds.
+	others map[string][]string
+	// recoveryPoints are the ARNs in each AWS Backup vault, by name.
+	recoveryPoints map[string][]string
+	// drift makes the file differ from a GKE state: the plan that turns
+	// off deletion protection changes the node pool too. network is the
+	// name of the GKE network's resource in the state, "network" when
+	// empty.
+	drift   bool
+	network string
 }
 
 type fakeState struct {
@@ -56,12 +71,17 @@ type fakeState struct {
 	AppsSubnet bool
 	// described is the cluster as gcloud describes it once applied.
 	described map[string]any
+	// Destroy is a plan made with -destroy; Empty is a configuration
+	// that declares nothing (tfrun.EmptyMain).
+	Destroy, Empty bool
+	// Unprotected is a GKE cluster rendered with deletion_protection off.
+	Unprotected bool
 }
 
 func newFakeTerraform(t *testing.T, clouds *fakeClouds) *fakeTerraform {
 	t.Helper()
 	f := &fakeTerraform{t: t, clouds: clouds, tools: map[string]string{"tofu": "1.13.11"}, buckets: map[string]bool{},
-		states: map[string]fakeState{}, planned: map[string]fakeState{}}
+		states: map[string]fakeState{}, planned: map[string]fakeState{}, others: map[string][]string{}, recoveryPoints: map[string][]string{}}
 	old := infraTerraformRunner
 	t.Cleanup(func() { infraTerraformRunner = old })
 	infraTerraformRunner = f
@@ -110,6 +130,16 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 	}
 	var s fakeState
 	remote := `backend "s3" {}`
+	if bytes.Contains(b, []byte("# Nothing is declared")) {
+		backend, err := os.ReadFile(filepath.Join(dir, tfrun.BackendFile))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if bytes.Contains(b, []byte(`provider "google"`)) {
+			return fakeState{Cloud: "gcp", Empty: true, Key: get("bucket", backend) + "/" + get("prefix", backend)}
+		}
+		return fakeState{Cloud: "aws", Empty: true, Key: get("bucket", backend) + "/" + get("key", backend)}
+	}
 	if !bytes.Contains(b, []byte(`output "cluster"`)) {
 		// A target without a cluster: its network alone.
 		s.Network = true
@@ -129,7 +159,7 @@ func (f *fakeTerraform) desired(dir string) fakeState {
 		name, _, cluster := renderedCluster(f.t, "gcp", string(b))
 		pools := cluster["nodePools"].([]any)[0].(map[string]any)["config"].(map[string]any)
 		s = fakeState{Cloud: "gcp", Name: name, Account: get("project", b), Region: cluster["location"].(string), Machine: pools["machineType"].(string),
-			Nodes: cluster["currentNodeCount"].(int), described: cluster}
+			Nodes: cluster["currentNodeCount"].(int), described: cluster, Unprotected: regexp.MustCompile(`deletion_protection\s*=\s*false`).Match(b)}
 		remote = `backend "gcs" {}`
 	} else if bytes.Contains(b, []byte(`provider "azurerm"`)) {
 		name, group, cluster := renderedCluster(f.t, "azure", string(b))
@@ -188,6 +218,34 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		case strings.HasPrefix(command, "gcloud storage buckets create gs://"):
 			f.buckets[strings.TrimPrefix(c.Args[3], "gs://")] = true
 		case strings.HasPrefix(command, "gcloud storage buckets update gs://"):
+		case strings.HasPrefix(command, "gcloud storage ls --recursive gs://"):
+			bucket := strings.TrimSuffix(strings.TrimPrefix(c.Args[3], "gs://"), "/**")
+			var lines []string
+			for _, key := range append(slices.Collect(maps.Keys(f.states)), slices.Collect(maps.Keys(f.others))...) {
+				if prefix, ok := strings.CutPrefix(key, bucket+"/"); ok {
+					lines = append(lines, "gs://"+bucket+"/"+prefix+"/default.tfstate")
+				}
+			}
+			if len(lines) == 0 {
+				return fail("ERROR: (gcloud.storage.ls) One or more URLs matched no objects.")
+			}
+			slices.Sort(lines)
+			return []byte(strings.Join(lines, "\n") + "\n"), nil, nil
+		case strings.HasPrefix(command, "gcloud storage cat gs://"):
+			key := strings.TrimSuffix(strings.TrimPrefix(c.Args[2], "gs://"), "/default.tfstate")
+			addresses, ok := f.others[key]
+			if _, applied := f.states[key]; applied && !ok {
+				addresses = []string{"google_container_cluster.cluster", "google_compute_network.network"}
+			}
+			var resources []map[string]any
+			for _, a := range addresses {
+				kind, name, _ := strings.Cut(a, ".")
+				resources = append(resources, map[string]any{"mode": "managed", "type": kind, "name": name, "instances": []any{map[string]any{}}})
+			}
+			raw, _ := json.Marshal(map[string]any{"version": 4, "resources": resources})
+			return raw, nil, nil
+		case strings.HasPrefix(command, "gcloud storage rm --recursive --all-versions gs://"):
+			delete(f.buckets, strings.TrimPrefix(c.Args[4], "gs://"))
 		default:
 			f.t.Fatalf("a gcloud command the state bucket does not need: %s", command)
 		}
@@ -239,6 +297,56 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			return nil, nil, nil
 		case strings.HasPrefix(command, "aws s3api create-bucket "):
 			f.buckets[bucket] = true
+		case strings.HasPrefix(command, "aws s3api list-objects-v2 "):
+			var keys []string
+			for key := range f.states {
+				if k, ok := strings.CutPrefix(key, bucket+"/"); ok {
+					keys = append(keys, k)
+				}
+			}
+			for key := range f.others {
+				if k, ok := strings.CutPrefix(key, bucket+"/"); ok {
+					keys = append(keys, k)
+				}
+			}
+			slices.Sort(keys)
+			raw, _ := json.Marshal(keys)
+			return raw, nil, nil
+		case strings.HasPrefix(command, "aws s3 cp s3://"):
+			key := strings.TrimPrefix(c.Args[2], "s3://")
+			var resources []map[string]any
+			addresses, ok := f.others[key]
+			if have, applied := f.states[key]; applied && !ok {
+				addresses = []string{"aws_eks_cluster.this", "module.vpc.aws_vpc.this"}
+				if have.Network {
+					addresses = addresses[1:]
+				}
+			}
+			for _, a := range addresses {
+				module, rest, _ := strings.Cut(a, ".aws_")
+				if !strings.Contains(a, ".aws_") || !strings.HasPrefix(a, "module.") {
+					module, rest = "", strings.TrimPrefix(a, "aws_")
+				}
+				kind, name, _ := strings.Cut("aws_"+rest, ".")
+				attributes := map[string]any{"password": "never-read"}
+				if kind == "aws_backup_vault" {
+					attributes["name"] = "acme-" + name
+				}
+				resources = append(resources, map[string]any{"module": module, "mode": "managed", "type": kind, "name": name,
+					"instances": []any{map[string]any{"attributes": attributes}}})
+			}
+			raw, _ := json.Marshal(map[string]any{"version": 4, "resources": resources})
+			return raw, nil, nil
+		case strings.HasPrefix(command, "aws s3api list-object-versions "):
+			return []byte(`{}`), nil, nil
+		case strings.HasPrefix(command, "aws backup list-recovery-points-by-backup-vault "):
+			raw, _ := json.Marshal(f.recoveryPoints[flag(c.Args, "--backup-vault-name")])
+			return raw, nil, nil
+		case strings.HasPrefix(command, "aws backup delete-recovery-point "):
+			vault := flag(c.Args, "--backup-vault-name")
+			f.recoveryPoints[vault] = slices.DeleteFunc(f.recoveryPoints[vault], func(arn string) bool { return arn == flag(c.Args, "--recovery-point-arn") })
+		case strings.HasPrefix(command, "aws s3api delete-bucket "):
+			delete(f.buckets, bucket)
 		case strings.HasPrefix(command, "aws s3api put-"):
 		default:
 			f.t.Fatalf("an aws command the state bucket does not need: %s", command)
@@ -260,6 +368,11 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		f.t.Fatalf("the access token is never an argument: %s", command)
 	}
 	f.ran = append(f.ran, command)
+	// What the tool prints as it works, which a reviewed destroy keeps
+	// for a step that fails.
+	if c.Progress != nil {
+		fmt.Fprintf(c.Progress, "%s said: %s\n", c.Name, c.Args[0])
+	}
 	want := f.desired(c.Dir)
 	have, applied := f.states[want.Key]
 	switch c.Args[0] {
@@ -280,6 +393,7 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		if want.Tool != c.Name {
 			f.t.Fatalf("the plan records the tool that runs it: %s", command)
 		}
+		want.Destroy = slices.Contains(c.Args, "-destroy")
 		path := flag(c.Args, "-out")
 		f.planned[path] = want
 		return nil, nil, os.WriteFile(path, []byte(path), 0o600)
@@ -298,7 +412,24 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		if have.Network && !want.Network {
 			applied = false
 		}
+		destroyed := []string{"delete"}
 		switch {
+		case want.Empty:
+			for _, a := range f.others[want.Key] {
+				kind, name, _ := strings.Cut(a, ".")
+				change(kind, name, destroyed, map[string]any{"name": name}, nil)
+			}
+		case want.Destroy && !applied:
+		case want.Destroy && want.Cloud == "gcp":
+			change("google_container_cluster", "cluster", destroyed, map[string]any{"name": have.Name, "deletion_protection": !have.Unprotected}, nil)
+			change("google_container_node_pool", "nodes", destroyed, map[string]any{"name": "differently"}, nil)
+			change("google_compute_network", cmp.Or(f.network, "network"), destroyed, map[string]any{"name": have.Name}, nil)
+		case want.Destroy && want.Network:
+			change("aws_vpc", "this", destroyed, map[string]any{"cidr_block": "10.42.0.0/16"}, nil)
+		case want.Destroy:
+			change("aws_eks_cluster", "this", destroyed, map[string]any{"name": have.Name}, nil)
+			change("aws_eks_node_group", "this", destroyed, map[string]any{"node_group_name": "differently-2026"}, nil)
+			change("aws_vpc", "this", destroyed, map[string]any{"cidr_block": "10.42.0.0/16"}, nil)
 		case want.Network && applied && !have.Network:
 			// The state holds a cluster, which the network's files would remove.
 			change(infraClusterTypes[want.Cloud], "cluster", []string{"delete"}, map[string]any{"name": have.Name}, nil)
@@ -335,6 +466,12 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 			change("google_compute_subnetwork", "nodes", create, nil, map[string]any{"name": want.Name})
 			change("google_service_account", "nodes", create, nil, map[string]any{})
 			change("google_project_iam_member", "nodes", create, nil, map[string]any{})
+		case want.Cloud == "gcp" && want.Unprotected != have.Unprotected:
+			// Terraform's own field: a change to the state alone.
+			change("google_container_cluster", "cluster", []string{"update"}, map[string]any{"name": want.Name, "deletion_protection": !have.Unprotected}, map[string]any{"name": want.Name, "deletion_protection": !want.Unprotected})
+			if f.drift {
+				change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": have.Nodes + 1})
+			}
 		case want.Cloud == "gcp" && (have.Nodes != want.Nodes || have.Machine != want.Machine):
 			change("google_container_node_pool", "nodes", []string{"update"}, map[string]any{"name": "differently", "node_count": have.Nodes}, map[string]any{"name": "differently", "node_count": want.Nodes})
 		case want.Cloud == "gcp":
@@ -384,6 +521,40 @@ func (f *fakeTerraform) Run(_ context.Context, c tfrun.Command) ([]byte, []byte,
 		want = f.readPlan(c.Args[len(c.Args)-1])
 		if want.Key == "" {
 			f.t.Fatal("a preview against no state must never be applied")
+		}
+		if want.Empty {
+			if text := f.applyFails; text != "" {
+				f.applyFails = ""
+				return fail(text)
+			}
+			f.others[want.Key] = nil
+			return nil, nil, nil
+		}
+		if want.Destroy {
+			if have.Cloud == "gcp" && !have.Unprotected {
+				return fail("Error: Cannot destroy cluster because deletion_protection is set to true. Set it to false to proceed with cluster deletion.")
+			}
+			delete(f.states, want.Key)
+			f.clouds.mu.Lock()
+			// What the cluster made on the cloud and still had outlives it.
+			for kube, services := range f.clouds.services {
+				for _, svc := range services {
+					f.clouds.orphaned = append(f.clouds.orphaned, kube+": the load balancer of service "+svc.Namespace+"/"+svc.Name)
+				}
+			}
+			for kube, volumes := range f.clouds.volumes {
+				for _, v := range volumes {
+					f.clouds.orphaned = append(f.clouds.orphaned, kube+": the disk of "+v.Name)
+				}
+			}
+			delete(f.clouds.clusters, "gcp/"+have.Account+"/"+have.Name)
+			for key, cluster := range f.clouds.clusters {
+				if c, _ := cluster["cluster"].(map[string]any); c != nil && strings.Contains(fmt.Sprint(c["arn"]), ":"+have.Account+":cluster/"+have.Name) {
+					delete(f.clouds.clusters, key)
+				}
+			}
+			f.clouds.mu.Unlock()
+			return nil, nil, nil
 		}
 		f.states[want.Key] = want
 		if want.Network {

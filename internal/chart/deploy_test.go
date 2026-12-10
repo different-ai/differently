@@ -119,9 +119,8 @@ func TestPlanAcceptsTheDefaults(t *testing.T) {
 	if k := key(p, "DEN_DB_ENCRYPTION_KEY"); k.From != Generated || k.Bytes != 32 || k.Rotate != "never" {
 		t.Errorf("DEN_DB_ENCRYPTION_KEY = %+v", k)
 	}
-	// An empty SMTP_PORT reads as port 0, so no mail key is written
-	// without the mail part.
-	for _, name := range []string{"SMTP_PASS", "SMTP_PORT", "SMTP_HOST"} {
+	// No mail key is written without the mail part.
+	for _, name := range []string{"EMAIL_URL", "EMAIL_FROM"} {
 		if k := key(p, name); k.Key != "" {
 			t.Errorf("a mail key is planned without the mail part: %+v", k)
 		}
@@ -146,9 +145,6 @@ parts: [gateway, mail]
 inputs:
   address: "https://openwork.acme.com/"
   adminEmail: it@acme.com
-  mailHost: smtp.acme.com
-  mailPort: "587"
-  mailUser: openwork
   mailFrom: openwork@acme.com
 needs:
   database: {existing: "secret:openwork-database-url"}
@@ -157,7 +153,7 @@ values:
   denApi.replicaCount: 3
   config.tenancy.singleOrgName: Acme
 secrets:
-  SMTP_PASS: env:SMTP_PASSWORD
+  EMAIL_URL: env:OPENWORK_EMAIL_URL
 files: [./openwork.values.yaml]
 `), platform.Cluster)
 
@@ -194,15 +190,11 @@ files: [./openwork.values.yaml]
 	if k := key(p, "DATABASE_REDIS_URL"); k.From != FromNeed || k.Need != "cache" {
 		t.Errorf("DATABASE_REDIS_URL = %+v", k)
 	}
-	if k := key(p, "SMTP_PASS"); k.From != Supplied || k.Ref != "env:SMTP_PASSWORD" {
-		t.Errorf("SMTP_PASS = %+v", k)
+	if k := key(p, "EMAIL_URL"); k.From != Supplied || k.Ref != "env:OPENWORK_EMAIL_URL" {
+		t.Errorf("EMAIL_URL = %+v", k)
 	}
-	if k := key(p, "SMTP_PORT"); k.From != FromInput || k.Value != "587" {
-		t.Errorf("SMTP_PORT = %+v, want the port the file gives", k)
-	}
-	// Left out of the file: written empty, which OpenWork reads as false.
-	if k := key(p, "SMTP_SECURE"); k.From != FromInput || k.Value != "" {
-		t.Errorf("SMTP_SECURE = %+v", k)
+	if k := key(p, "EMAIL_FROM"); k.From != FromInput || k.Value != "openwork@acme.com" {
+		t.Errorf("EMAIL_FROM = %+v, want the sender the file gives", k)
 	}
 	if k := key(p, "INFERENCE_ADMIN_TOKEN"); k.From != Generated {
 		t.Errorf("INFERENCE_ADMIN_TOKEN = %+v", k)
@@ -234,7 +226,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"no target", "target: gcp-prod\n", "", "target: say which of the setup file's targets"},
 		{"no profile", "profile: small\n", "", "profile: choose one of evaluation, production, small"},
 		{"an unknown profile", "profile: small", "profile: huge", "the chart has no profile huge"},
-		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: The email address of the first administrator."},
+		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: not given, and the chart needs it: The email address of the first administrator."},
 		{"an input nobody asked for", "  adminEmail: it@acme.com", "  adminEmail: it@acme.com\n  region: eu", "inputs.region: the chart asks for no such input"},
 		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has computers, gateway, mail, runner, workbot"},
 		{"an unknown need", "profile: small", "profile: small\nneeds: {queue: {provider: managed}}", "needs.queue: the chart has no such need"},
@@ -246,7 +238,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"a value Differently sets", "profile: small", "profile: small\nvalues: {secret.existingSecret: mine}", "values.secret.existingSecret: Differently sets this (the Secret's name)"},
 		{"a secret the chart does not read", "profile: small", "profile: small\nsecrets: {LICENSE: env:LICENSE}", "secrets.LICENSE: the chart reads no such key"},
 		{"a secret the description already fills", "profile: small", "profile: small\nsecrets: {DATABASE_URL: env:DB}", "already says where this comes from"},
-		{"a secret value written out", "profile: small", "profile: small\nparts: [mail]\nsecrets: {SMTP_PASS: hunter2}", "secrets.SMTP_PASS: give a credential reference"},
+		{"a secret value written out", "profile: small", "profile: small\nparts: [mail]\nsecrets: {EMAIL_URL: hunter2}", "secrets.EMAIL_URL: give a credential reference"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(openworkAccept, tc.from) {
@@ -264,9 +256,38 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 	}
 }
 
+// An optional input left out of the setup file is written empty, as the
+// mail part's mailSecure was before OpenWork took mail as one URL.
+func TestPlanWritesAnOptionalInputLeftOutEmpty(t *testing.T) {
+	d, err := Parse([]byte(`
+release: notes
+secret:
+  value: secret.existingSecret
+  keys:
+    MAIL_HOST: {input: mailHost}
+    MAIL_SECURE: {input: mailSecure}
+inputs:
+  mailHost: {description: The mail server.}
+  mailSecure: {description: Say true for TLS from the first byte., optional: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Plan("notes", stackFrom(t, "release: oci://ghcr.io/acme/charts/notes\nversion: 1.0.0\ntarget: prod\ninputs: {mailHost: smtp.acme.com}\n"), platform.Cluster)
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	if k := key(p, "MAIL_HOST"); k.From != FromInput || k.Value != "smtp.acme.com" {
+		t.Errorf("MAIL_HOST = %+v, want the host the file gives", k)
+	}
+	if k := key(p, "MAIL_SECURE"); k.From != FromInput || k.Value != "" {
+		t.Errorf("MAIL_SECURE = %+v, want it written empty", k)
+	}
+}
+
 func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 	d := describe(t, "../../examples/stacks/openwork/stack.yaml")
-	p := d.Plan("openwork", stackFrom(t, openworkAccept+"  mailHost: smtp.acme.com\n  mailPort: \"587\"\n  mailUser: openwork\n  mailFrom: openwork@acme.com\nparts: [mail]\nsecrets: {SMTP_PASS: env:SMTP_PASSWORD}\n"), platform.Cluster)
+	p := d.Plan("openwork", stackFrom(t, openworkAccept+"  mailFrom: openwork@acme.com\nparts: [mail]\nsecrets: {EMAIL_URL: env:EMAIL_URL}\n"), platform.Cluster)
 	if len(p.Problems) != 0 {
 		t.Fatal(p.Problems)
 	}
@@ -280,8 +301,8 @@ func TestSecretDataKeepsWhatWasGenerated(t *testing.T) {
 	if len(changed) != len(p.Keys) {
 		t.Errorf("first write changed %v, want every key", changed)
 	}
-	if string(first["DATABASE_URL"]) != conns["database"].URL || string(first["SMTP_PASS"]) != "mail-env:SMTP_PASSWORD" {
-		t.Errorf("DATABASE_URL or SMTP_PASS is wrong")
+	if string(first["DATABASE_URL"]) != conns["database"].URL || string(first["EMAIL_URL"]) != "mail-env:EMAIL_URL" {
+		t.Errorf("DATABASE_URL or EMAIL_URL is wrong")
 	}
 	if got := len(first["BETTER_AUTH_SECRET"]); got < 40 {
 		t.Errorf("BETTER_AUTH_SECRET is %d characters, want 32 bytes' worth", got)
@@ -406,6 +427,57 @@ func TestTheNeedsCertificateAuthoritiesAreOneBundle(t *testing.T) {
 	p = d.Plan("openwork", stackFrom(t, openworkAccept), platform.Cluster)
 	if files := p.NeedFiles(); len(files) != 1 || !reflect.DeepEqual(files[0].Needs, []string{"database"}) {
 		t.Errorf("need files without the cache %+v", files)
+	}
+	if value(p, "customCa.enabled") != true {
+		t.Errorf("a managed database's authorities are trusted: customCa.enabled = %v", value(p, "customCa.enabled"))
+	}
+	// Only containers: no authority to trust, so the chart is told to mount
+	// no file and set no NODE_EXTRA_CA_CERTS. The key is still written,
+	// empty, for a chart that mounts it whatever it is told.
+	p = d.Plan("openwork", stackFrom(t, strings.Replace(openworkAccept, "profile: small", "profile: evaluation", 1)+"needs:\n  database: {provider: container}\n  cache: {provider: container}\n"), platform.Cluster)
+	if len(p.Problems) != 0 {
+		t.Fatal(p.Problems)
+	}
+	if v := value(p, "customCa.enabled"); v != false {
+		t.Errorf("with only containers customCa.enabled = %v, want false", v)
+	}
+	data, _, err := p.SecretData(nil, map[string]Connection{"database": {URL: "mysql://u:pw@openwork-database:3306/openwork"}, "cache": {URL: "redis://default:t@openwork-cache:6379"}},
+		func(string) (string, error) { return "", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := data["CA_CERTIFICATE"]; !ok || len(got) != 0 {
+		t.Errorf("CA_CERTIFICATE with only containers: %q, %v", got, ok)
+	}
+}
+
+// hasCaCertificate is a chart value only, for a database or a cache.
+func TestHasCACertificateIsAChartValue(t *testing.T) {
+	raw, err := os.ReadFile("../../examples/stacks/openwork/stack.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.Replace(string(raw), "  customCa.enabled: {needs: [database, cache], field: hasCaCertificate}\n", "", 1)
+	for _, c := range []struct{ add, want string }{
+		{"  customCa.enabled: {need: database, field: hasCaCertificate}\n", ""},
+		{"  customCa.enabled: {needs: [database, cache], field: caCertificate}\n", "a chart value takes field: hasCaCertificate"},
+		{"  customCa.enabled: {needs: [database, cache], field: tls}\n", "in a chart value, needs takes field: hasCaCertificate"},
+	} {
+		d, err := Parse([]byte(strings.Replace(base, "  customCa.key: CA_CERTIFICATE\n", "  customCa.key: CA_CERTIFICATE\n"+c.add, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		problems := strings.Join(d.Validate("0.18.46"), "\n")
+		if (c.want == "") != (problems == "") || !strings.Contains(problems, c.want) {
+			t.Errorf("%s: %q", c.add, problems)
+		}
+	}
+	d, err := Parse([]byte(strings.Replace(base, "    CA_CERTIFICATE: {needs: [database, cache], field: caCertificate}\n", "    CA_CERTIFICATE: {needs: [database, cache], field: hasCaCertificate}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := strings.Join(d.Validate("0.18.46"), "\n"); !strings.Contains(problems, "needs gives one bundle of certificate authorities, so it takes field: caCertificate") {
+		t.Errorf("a Secret key takes the bundle itself: %q", problems)
 	}
 }
 
@@ -647,6 +719,39 @@ func TestLostKeys(t *testing.T) {
 		if got := strings.Join(p.Lost(c.existing, c.made), ","); got != c.want {
 			t.Errorf("%s: lost %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The record of what Differently wrote tells a key a later description no
+// longer reads from one someone else put there: a written key is stale, a
+// generated one is kept, and one in neither record is left and named apart.
+func TestStaleKeys(t *testing.T) {
+	d := describe(t, "../../examples/stacks/notes/stack.yaml")
+	p := d.Plan("notes", stackFrom(t, "release: ./notes\ncontext: lab\nprofile: evaluation\ninputs: {address: notes.acme.com}\n"), platform.Cluster)
+	full := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e")}
+	if got := strings.Join(Written(p.Keys, full), ","); got != "DATABASE_URL" {
+		t.Errorf("written = %q: only what comes from the needs, inputs and supplied credentials", got)
+	}
+	// What an earlier version wrote: SMTP_HOST from an input, SMTP_PASS
+	// supplied, OLD_TOKEN generated, and HAND_KEY put there by a person.
+	held := map[string][]byte{"DATABASE_URL": []byte("u"), "SESSION_SECRET": []byte("s"), "ENCRYPTION_KEY": []byte("e"),
+		"SMTP_HOST": []byte("smtp"), "SMTP_PASS": []byte("p"), "OLD_TOKEN": []byte("t"), "HAND_KEY": []byte("h")}
+	written := []string{"DATABASE_URL", "SMTP_HOST", "SMTP_PASS", "GONE_ALREADY"}
+	made := []string{"ENCRYPTION_KEY", "OLD_TOKEN", "SESSION_SECRET"}
+	stale, kept := Stale(p.Keys, held, written, made)
+	if strings.Join(stale, ",") != "SMTP_HOST,SMTP_PASS" || strings.Join(kept, ",") != "OLD_TOKEN" {
+		t.Errorf("stale %v, kept %v", stale, kept)
+	}
+	if got := strings.Join(Unread(p.Keys, held, written, made), ","); got != "HAND_KEY" {
+		t.Errorf("unread = %q", got)
+	}
+	// With no record, nothing is stale: every key the description does not
+	// read is someone else's until Differently has written down its own.
+	if stale, kept := Stale(p.Keys, held, nil, nil); len(stale)+len(kept) != 0 {
+		t.Errorf("stale %v, kept %v with no record", stale, kept)
+	}
+	if got := strings.Join(Unread(p.Keys, held), ","); got != "HAND_KEY,OLD_TOKEN,SMTP_HOST,SMTP_PASS" {
+		t.Errorf("unread with no record = %q", got)
 	}
 }
 
