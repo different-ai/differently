@@ -51,7 +51,9 @@ The first command finds the runtime `cloud apply` installed (or installs
 it on a cluster Differently did not create) and copies its API key, without
 printing it, to a Secret in the namespace the chart is installed in. Then
 [log in, create an organization and run a sandbox](../deploy/kubernetes.md#6-log-in-and-create-an-organization).
-This path runs on kind in CI and has not run on EKS or AKS.
+This path runs on kind in CI, ran on GKE on 2026-12-10
+([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)),
+and has not run on EKS or AKS.
 
 `--add-only` creates what is missing with the cloud CLIs directly instead,
 the same commands as the wizard's **Create a Kubernetes cluster** and

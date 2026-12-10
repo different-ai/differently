@@ -183,10 +183,11 @@ test it then had), with stop/start, snapshots, fork, signed port URLs and
 egress policy. The published `v0.1.0-alpha.1` chart and images installed
 from public artifacts alone. Node drains and more than one KVM node have
 not been run. Of the managed clusters, EKS and AKS have not been run. On
-GKE the Differently chart from `v0.1.0-rc.4` was installed once, on
-2026-12-04, on a cluster `differently cloud apply` had created with
-OpenSandbox 1.2.0, and `differently run` started one sandbox through it
-([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026)); the end-to-end suite has not run on GKE.
+GKE the Differently chart and published image of `v0.1.0-rc.11` ran on
+2026-12-10, on a cluster `differently cloud apply` had created with
+OpenSandbox 1.2.0: sandboxes with exact output, `egress: none`, `helm test`
+and a pod with a project key
+([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)); the end-to-end suite has not run on GKE.
 
 On November 30, the published **v0.1.0-rc.1** chart ran on a fresh Ubuntu arm64 VM with k3s and OpenSandbox 1.2.0. The single-server installation used embedded PostgreSQL. A second installation ran two replicas against separate PostgreSQL and retained a working sandbox through upgrade and rollback. Fast Sandbox was last exercised on October 29. [Release readiness](https://github.com/different-ai/differently/blob/pre-release/docs/release/v0.1.0-readiness.md)
 

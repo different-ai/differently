@@ -13,9 +13,10 @@ documented.** Differently's chart has been installed on real clusters against
 a live OpenSandbox server: single-node k3s on Azure
 ([one Linux VM](single-vm.md), 2026-10-28 and 29) and two-node k3s on Azure
 ([azure-vms.md](azure-vms.md), 2026-10-29). Not run: this page's steps in
-this order, EKS, AKS and node drains. On GKE the chart from `v0.1.0-rc.4` was
-installed once, on 2026-12-04, on a cluster `differently cloud apply` had
-created, and one sandbox started through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026));
+this order, EKS, AKS and node drains. On GKE the chart and published image
+of `v0.1.0-rc.11` ran on 2026-12-10 on a cluster `differently cloud apply`
+had created: a healthy pool, exact output, `egress: none`, `helm test` and a
+pod with a project key ([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026));
 the end-to-end suite has not run there. On kind, OpenSandbox from
 `differently cloud opensandbox`, this chart and a sandbox run in CI
 ([the check](../../test/opensandbox/README.md#the-whole-path-in-one-cluster-on-kind)).
