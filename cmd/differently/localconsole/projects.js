@@ -4,7 +4,7 @@ import { hasScope } from "/dashboard/navigation.js";
 import { button, iconMark, link, planCard, setupHref } from "./cards.js";
 import { canCreate, firstProject, looseFiles, projectGrid, readProjects, serverMessage } from "./home.js";
 import { el, json } from "./local-dom.js";
-import { activityLabel, placementProvider, runningByProject } from "./project-activity.js";
+import { activityLabel, looseStacks, placementProvider, runningByProject } from "./project-activity.js";
 import { environmentLine, othersNotice, projectPanels, projectTabs } from "./project-page.js";
 import { visit } from "./routes.js";
 
@@ -225,9 +225,13 @@ export async function openProjects(section, query, quiet) {
   } else {
     try {
       read = await readProjects(server);
+      // With no project but applications in setup files, those are listed
+      // below and New project stays in the header: nothing invites a first
+      // project as if the machine held nothing.
       const list = el("section", "", "ph-section");
-      list.append(read.projects.length ? projectGrid(read) : firstProject(server));
-      root.append(list);
+      if (read.projects.length) list.append(projectGrid(read));
+      else if (!looseStacks(read)) list.append(firstProject(server));
+      if (list.hasChildNodes()) root.append(list);
     } catch { root.append(el("p", "Couldn't read projects. Refresh to try again.", "ph-note")); }
   }
   const loose = looseFiles(read);

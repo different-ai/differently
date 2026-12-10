@@ -438,6 +438,9 @@ func signed(v float64) string {
 // --- What the cluster says.
 
 func planRelease(p environmentPlan) (release, stack string) {
+	if p.stack != "" {
+		return p.stack, p.stack
+	}
 	switch p.Preset {
 	case "custom":
 		return "environment-services", p.Namespace
@@ -626,11 +629,7 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 			}
 		}
 	}
-	unit, what := "replicas ready", "its services' replicas"
-	if o.Unit != "" {
-		unit, what = o.Unit, "its services"
-	}
-	ready := fmt.Sprintf("%d of %d %s", o.Ready, o.Desired, unit)
+	ready, _ := readyWords(o)
 	switch {
 	case p.Preset == "sandboxes" && st.runtime == "installed":
 		st.Headline = pageState{"good", "The sandbox runtime is installed on the cluster. No sandbox runs there until it is connected to Differently as a pool."}
@@ -648,18 +647,8 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 		st.Headline = pageState{"bad", "Deployment failed: " + st.Latest.Description}
 	case o.Deployment == "failed":
 		st.Headline = pageState{"bad", "Deployment failed: Helm reports a failed release and no earlier one to fall back on."}
-	case o.Deployment == "in-progress":
-		st.Headline = pageState{"wait", "A deployment is in progress."}
-	case !o.Workloads:
-		st.Headline = pageState{"warn", "Deployed, but " + what + " could not be read."}
-	case o.Desired == 0:
-		st.Headline = pageState{"idle", "Deployed and scaled to zero."}
-	case o.Ready == o.Desired && o.read != nil:
-		st.Headline = pageState{"good", fmt.Sprintf("Running %s: %s.", releaseName(*st.Running), ready)}
-	case o.Ready == o.Desired:
-		st.Headline = pageState{"good", "Running: " + ready + "."}
 	default:
-		st.Headline = pageState{"warn", "Deployed, not fully running: " + ready + "."}
+		st.Headline = runningHeadline(o, st.Running)
 	}
 	last := lastObservation{At: st.At, Deployment: o.Deployment, Ready: o.Ready, Desired: o.Desired}
 	if st.Latest != nil {
@@ -669,6 +658,35 @@ func (a *localConsole) observeProjectPlan(ctx context.Context, p environmentPlan
 		_ = os.WriteFile(filepath.Join(filepath.Dir(p.File), planObservedFile), data, 0o600)
 	}
 	return st, workloads
+}
+
+// readyWords are the counts a headline gives, "2 of 2 replicas ready", and
+// what it says could not be read when they could not be.
+func readyWords(o planObservation) (ready, what string) {
+	unit, what := "replicas ready", "its services' replicas"
+	if o.Unit != "" {
+		unit, what = o.Unit, "its services"
+	}
+	return fmt.Sprintf("%d of %d %s", o.Ready, o.Desired, unit), what
+}
+
+// runningHeadline is the headline of a release that is deployed or being
+// deployed. running is the release that serves, when it is known.
+func runningHeadline(o planObservation, running *pageRevision) pageState {
+	ready, what := readyWords(o)
+	switch {
+	case o.Deployment == "in-progress":
+		return pageState{"wait", "A deployment is in progress."}
+	case !o.Workloads:
+		return pageState{"warn", "Deployed, but " + what + " could not be read."}
+	case o.Desired == 0:
+		return pageState{"idle", "Deployed and scaled to zero."}
+	case o.Ready == o.Desired && o.read != nil && running != nil:
+		return pageState{"good", fmt.Sprintf("Running %s: %s.", releaseName(*running), ready)}
+	case o.Ready == o.Desired:
+		return pageState{"good", "Running: " + ready + "."}
+	}
+	return pageState{"warn", "Deployed, not fully running: " + ready + "."}
 }
 
 // partState is the observed state of one component.
