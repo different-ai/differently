@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/different-ai/differently/internal/cloudadmin"
 	"github.com/spf13/cobra"
@@ -73,6 +75,9 @@ func cloudCmd() *cobra.Command {
 					status = "Scanned"
 				}
 				fmt.Fprintln(out, c.Provider, c.Scope, status)
+				if c.Provider == "GCP" && c.Blocker == cloudadmin.BlockerAPIDisabled && report.GoogleAccount != "" {
+					fmt.Fprintln(out, "  To turn it on:", strings.Join(gcpEnableService(cloudadmin.CloudAssetAPI, c.Scope, report.GoogleAccount), " "))
+				}
 			}
 			return nil
 		}}
@@ -161,11 +166,131 @@ func cloudBody(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// cloudSteps are the steps the latest inventory scan offered on the Cloud
+// resources page. As with the install wizard's discovery
+// (resolveInstallFix), the server runs a step only when the latest scan
+// offered it for that Google Cloud project and the same gcloud account is
+// still signed in, and it builds the command itself.
+type cloudSteps struct {
+	// activeAccount is the gcloud account in use now.
+	activeAccount func(context.Context) string
+
+	mu      sync.Mutex
+	account string
+	offered map[string]installFix // by Google Cloud project ID
+	running bool
+}
+
+// cloudStep is a step offered for one scope of the inventory.
+type cloudStep struct {
+	Provider string `json:"provider"`
+	Scope    string `json:"scope"`
+	installFix
+}
+
+func cloudAssetFix(project, account string) installFix {
+	return installFix{ID: fixEnableAPI, Label: "Turn on Cloud Asset Inventory in " + project,
+		Detail: "Turns on an API in the Google Cloud project " + project + ": Cloud Asset Inventory (" + cloudadmin.CloudAssetAPI + "), as " + account +
+			". The page then scans again. A newly turned-on API can take a minute or two to answer.",
+		Commands: [][]string{gcpEnableService(cloudadmin.CloudAssetAPI, project, account)}}
+}
+
+// offer records the steps a scan offers, replacing the previous scan's, and
+// returns them.
+func (s *cloudSteps) offer(i cloudadmin.Inventory) []cloudStep {
+	steps := []cloudStep{}
+	offered := map[string]installFix{}
+	if i.GoogleAccount != "" {
+		for _, c := range i.Coverage {
+			if c.Provider == "GCP" && c.Scope != "" && c.Blocker == cloudadmin.BlockerAPIDisabled {
+				fix := cloudAssetFix(c.Scope, i.GoogleAccount)
+				offered[c.Scope] = fix
+				steps = append(steps, cloudStep{Provider: "GCP", Scope: c.Scope, installFix: fix})
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.account, s.offered = i.GoogleAccount, offered
+	return steps
+}
+
+// resolve checks a request against what the latest scan offered and returns
+// the step with the command to run, built here from the scan's own project
+// and account.
+func (s *cloudSteps) resolve(ctx context.Context, req installFixRequest) (installFix, [][]string, error) {
+	if req.Cloud != "gcp" || req.Fix != fixEnableAPI || req.Cluster != "" || req.Location != "" || req.ResourceGroup != "" {
+		return installFix{}, nil, errors.New("this step is not offered on the Cloud resources page")
+	}
+	s.mu.Lock()
+	fix, ok := s.offered[req.Account]
+	account := s.account
+	s.mu.Unlock()
+	if !ok {
+		return installFix{}, nil, errors.New("the latest scan did not find Cloud Asset Inventory turned off in this Google Cloud project. Refresh the inventory")
+	}
+	if (req.Identity != "" && req.Identity != account) || s.activeAccount(ctx) != account {
+		return installFix{}, nil, errors.New("gcloud is signed in to another account than the latest scan used. Refresh the inventory")
+	}
+	return fix, [][]string{gcpEnableService(cloudadmin.CloudAssetAPI, req.Account, account)}, nil
+}
+
+// run runs one resolved step at a time. A step that succeeds is no longer
+// offered until a scan offers it again.
+func (s *cloudSteps) run(ctx context.Context, project string, fix installFix, commands [][]string) ([]string, error) {
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return nil, errors.New("a step is running")
+	}
+	s.running = true
+	s.mu.Unlock()
+	var progress []string
+	ctx, cancel := context.WithTimeout(ctx, installFixTimeout(fix.ID))
+	defer cancel()
+	err := runInstallFix(ctx, fix, commands, func(step string) { progress = append(progress, step) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.running = false
+	if err == nil {
+		delete(s.offered, project)
+	}
+	return progress, err
+}
+
+func (s *cloudSteps) routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /local/cloud/fix", func(w http.ResponseWriter, r *http.Request) {
+		if !cloudBody(w, r) {
+			return
+		}
+		var req installFixRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF {
+			http.Error(w, "invalid step request", http.StatusBadRequest)
+			return
+		}
+		fix, commands, err := s.resolve(r.Context(), req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		progress, err := s.run(r.Context(), req.Account, fix, commands)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		writeLocalJSON(w, map[string]any{"done": true, "steps": progress, "commands": commands})
+	})
+}
+
 func localCloudRoutes(mux *http.ServeMux) {
 	m := cloudadmin.New()
+	steps := &cloudSteps{activeAccount: m.GoogleAccount}
+	steps.routes(mux)
 	mux.HandleFunc("GET /local/cloud/inventory", func(w http.ResponseWriter, r *http.Request) {
 		i := m.Scan(r.Context())
-		writeLocalJSON(w, map[string]any{"inventory": i, "definition": i.Definition()})
+		writeLocalJSON(w, map[string]any{"inventory": i, "definition": i.Definition(), "steps": steps.offer(i)})
 	})
 	mux.HandleFunc("POST /local/cloud/compare", func(w http.ResponseWriter, r *http.Request) {
 		if !cloudBody(w, r) {
@@ -178,7 +303,7 @@ func localCloudRoutes(mux *http.ServeMux) {
 		}
 		i := m.Scan(r.Context())
 		diff, _ := d.Compare(i)
-		writeLocalJSON(w, map[string]any{"inventory": i, "definition": i.Definition(), "differences": diff})
+		writeLocalJSON(w, map[string]any{"inventory": i, "definition": i.Definition(), "differences": diff, "steps": steps.offer(i)})
 	})
 	mux.HandleFunc("POST /local/cloud/secrets", func(w http.ResponseWriter, r *http.Request) {
 		if !cloudBody(w, r) {

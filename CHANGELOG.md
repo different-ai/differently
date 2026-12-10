@@ -6,6 +6,22 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Fixed
+
+- **Cloud resources says why a Google Cloud project could not be scanned,
+  and removes the blocker.** Every project used to read "Could not read
+  Cloud Asset Inventory" and show nothing, even a GKE cluster Differently
+  had just created. The scan now tells a turned-off Cloud Asset Inventory
+  from an account that cannot search the project and from anything else,
+  which it quotes. Where the API is off, the local console offers "Turn on
+  Cloud Asset Inventory in PROJECT", asks first, runs `gcloud services
+  enable cloudasset.googleapis.com` only for a Google Cloud project the
+  latest scan found it off in and as that scan's account, with the command
+  built by the server, then scans again. Until it can be read, the scan
+  reads GKE clusters, Cloud SQL instances and VPC networks directly, keeps
+  those with Differently's labels or names, and marks the project's
+  coverage partial. `differently cloud inventory` prints the same command.
+
 ## [0.1.0-rc.9] — release candidate
 
 ### Added
