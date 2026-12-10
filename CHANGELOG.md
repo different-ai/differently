@@ -21,6 +21,22 @@ All notable changes are recorded here. The format follows
   "where do I change this?") to screens, and never to open the console in a
   browser of their own.
 
+### Changed
+
+- **The console window is a temporary app.** `differently console` starts
+  the window's browser with a profile folder made for that run, so it runs
+  apart from your own browser, with none of your tabs, extensions or
+  sign-ins. Ctrl-C closes the window and deletes the folder.
+- **One console per machine.** A running console records itself in
+  `~/.differently/console.json` (readable by you alone), and a second
+  `differently console` brings its window forward instead of starting
+  another. When port 7878 is taken and no `--port` is given, the console
+  picks a free port.
+- **No token in the output while a window is open.** `differently console`
+  prints the window's address without a token; the session link is printed
+  only with `--no-open` or when no window could open. The control token in
+  the record opens the console's control routes and nothing else.
+
 ### Fixed
 
 - **A private pool from the install wizard returns output as it is.** The
@@ -39,22 +55,6 @@ All notable changes are recorded here. The format follows
 - **The refusal of a `sandboxes` need on an installation with no pool** no
   longer says `differently cloud apply` registers the pool: it installs
   OpenSandbox, and the installation's chart registers it.
-
-### Changed
-
-- **The console window is a temporary app.** `differently console` starts
-  the window's browser with a profile folder made for that run, so it runs
-  apart from your own browser, with none of your tabs, extensions or
-  sign-ins. Ctrl-C closes the window and deletes the folder.
-- **One console per machine.** A running console records itself in
-  `~/.differently/console.json` (readable by you alone), and a second
-  `differently console` brings its window forward instead of starting
-  another. When port 7878 is taken and no `--port` is given, the console
-  picks a free port.
-- **No token in the output while a window is open.** `differently console`
-  prints the window's address without a token; the session link is printed
-  only with `--no-open` or when no window could open. The control token in
-  the record opens the console's control routes and nothing else.
 
 ## [0.1.0-rc.10] — release candidate
 
