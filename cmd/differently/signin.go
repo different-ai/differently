@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/registry"
+	"sigs.k8s.io/yaml"
 )
 
 // A sign-in that stops diff, apply, update, status or the local console is
@@ -32,6 +34,9 @@ type signInError struct {
 	Problem string `json:"problem"`
 	// Commands fix it, in order, each to be run as written.
 	Commands []string `json:"commands,omitempty"`
+	// Who runs them, when it is not the person who ran the command: "a
+	// cluster admin" for a Kubernetes role only one can give.
+	Who string `json:"who,omitempty"`
 	// Then is what is left after them: a setup-file change, say.
 	Then string `json:"then,omitempty"`
 	// Note is said beside the fix, such as a narrower credential.
@@ -44,7 +49,11 @@ func (e *signInError) Error() string { return e.Problem + "\n" + e.Fix() }
 func (e *signInError) Fix() string {
 	var lines []string
 	if len(e.Commands) > 0 {
-		lines = append(lines, "To fix it, run:")
+		if e.Who != "" {
+			lines = append(lines, "To fix it, "+e.Who+" runs:")
+		} else {
+			lines = append(lines, "To fix it, run:")
+		}
 		for _, c := range e.Commands {
 			lines = append(lines, "  "+c)
 		}
@@ -64,7 +73,11 @@ func (e *signInError) Fix() string {
 // the error's first line, for a detail that has one line to say it in.
 func errorLine(err error) string {
 	if e := asSignIn(err); e != nil && len(e.Commands) > 0 {
-		return e.Problem + " Run: " + strings.Join(e.Commands, " && ")
+		run := " Run: "
+		if e.Who != "" {
+			run = " " + strings.ToUpper(e.Who[:1]) + e.Who[1:] + " runs: "
+		}
+		return e.Problem + run + strings.Join(e.Commands, " && ")
 	}
 	return firstLine(err.Error())
 }
@@ -538,4 +551,241 @@ func printSignInChecks(ctx context.Context, out io.Writer, file string) {
 			report(fmt.Sprintf("stack %s: its registry sign-in for %s reads", name, s.RegistryHost()), err)
 		}
 	}
+}
+
+// A Kubernetes refusal is said as who may not do what where, and with the
+// role binding a cluster admin gives for it: kubectl and Helm print only
+// the API server's sentence.
+
+// kubeForbidden is the API server's refusal as kubectl and Helm print it:
+// User "bob" cannot list resource "secrets" in API group "" in the
+// namespace "team-c" (or "at the cluster scope").
+var kubeForbidden = regexp.MustCompile(`User "([^"]+)" cannot ([a-z]+) resource "([^"]+)" in API group "([^"]*)" (?:in the namespace "([^"]+)"|at the cluster scope)`)
+
+// kubeAccess is err said as a Kubernetes refusal, with the role that
+// lifts it, when err holds one; err otherwise. writes says the command
+// changes the namespace (diff, apply, update), so it needs the built-in
+// edit role there; a command that only reads needs less. When err says
+// which kubectl context was refused (kubeAt), the namespace is looked
+// for: a role bound in a namespace that is not there allows nothing.
+func kubeAccess(ctx context.Context, err error, writes bool) error {
+	if err == nil || asSignIn(err) != nil {
+		return err
+	}
+	m := kubeForbidden.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	user, verb, resource, group, namespace := m[1], m[2], m[3], m[4], m[5]
+	what := resource
+	if group != "" {
+		what += "." + group
+	}
+	if namespace == "" {
+		return &signInError{
+			Problem: fmt.Sprintf("Kubernetes user %s may not %s %s, which belong to no namespace, so no role in a namespace allows it.", user, verb, what),
+			Then:    fmt.Sprintf("A cluster admin does this step: run the command again from a kubectl context that may %s %s (a cluster admin's), or ask one for a ClusterRole that allows it.", verb, what),
+		}
+	}
+	e := &signInError{Problem: fmt.Sprintf("Kubernetes user %s may not %s %s in namespace %s.", user, verb, what, namespace), Who: "a cluster admin"}
+	subject := kubeSubject(user)
+	binding := "differently-" + kubeName(user)
+	switch {
+	case writes:
+		if resource == "secrets" {
+			e.Problem += " Helm keeps each release in a Secret there, and diff and apply also read and write the stack's Secrets."
+		}
+		e.Problem += fmt.Sprintf(" Deploying a stack takes the built-in edit role in %s.", namespace)
+		e.Commands = []string{fmt.Sprintf("kubectl create rolebinding %s-edit --clusterrole=edit %s --namespace=%s", binding, subject, namespace)}
+	case resource == "secrets":
+		e.Problem += " Helm keeps each release in a Secret there, and the built-in view role reads no Secrets, so a viewer cannot see what runs."
+		e.Commands = []string{
+			fmt.Sprintf("kubectl create role differently-releases --verb=get,list --resource=secrets --namespace=%s", namespace),
+			fmt.Sprintf("kubectl create rolebinding %s-releases --role=differently-releases %s --namespace=%s", binding, subject, namespace),
+		}
+		e.Note = "These let " + user + " read every Secret in " + namespace + ", not only Helm's: the stack's own Secrets hold its keys. Binding the built-in edit role instead lets " + user + " deploy too."
+	default:
+		e.Problem += fmt.Sprintf(" Reading a stack takes the built-in view role in %s.", namespace)
+		e.Commands = []string{fmt.Sprintf("kubectl create rolebinding %s-view --clusterrole=view %s --namespace=%s", binding, subject, namespace)}
+	}
+	e.Commands = append(namespaceSteps(ctx, err, namespace, e), e.Commands...)
+	return e
+}
+
+// namespaceSteps are the commands that make the namespace a refusal named,
+// before a role is bound in it, when it is missing or when the refused
+// context cannot tell: a person whose role is bound in another namespace
+// is refused the namespace itself whether or not it is there.
+func namespaceSteps(ctx context.Context, err error, namespace string, e *signInError) []string {
+	var at *kubeContextError
+	if !errors.As(err, &at) {
+		return nil
+	}
+	out, rerr := toolRun(ctx, "kubectl", "--context", at.kube, "get", "namespace", namespace, "--ignore-not-found", "-o", "name")
+	switch {
+	case rerr == nil && strings.TrimSpace(out) != "":
+		return nil
+	case rerr == nil:
+		e.Problem += fmt.Sprintf(" Namespace %s does not exist, and making one is a cluster admin's step.", namespace)
+		return []string{"kubectl create namespace " + namespace}
+	}
+	e.Problem += fmt.Sprintf(" Whether namespace %s exists cannot be read from kubectl context %s either.", namespace, at.kube)
+	return []string{fmt.Sprintf("kubectl get namespace %s >/dev/null 2>&1 || kubectl create namespace %s", namespace, namespace)}
+}
+
+// kubeContextError is an error from a kubectl or Helm call, with the
+// context it was made from.
+type kubeContextError struct {
+	kube string
+	err  error
+}
+
+func (e *kubeContextError) Error() string { return e.err.Error() }
+func (e *kubeContextError) Unwrap() error { return e.err }
+
+// kubeAt says which kubectl context err came from, for kubeAccess.
+func kubeAt(kube string, err error) error {
+	if err == nil || kube == "" {
+		return err
+	}
+	return &kubeContextError{kube: kube, err: err}
+}
+
+// kubeSubject is the flag that names a Kubernetes user in a role binding:
+// a service account's own flag for system:serviceaccount:NAMESPACE:NAME.
+func kubeSubject(user string) string {
+	if rest, ok := strings.CutPrefix(user, "system:serviceaccount:"); ok {
+		return "--serviceaccount=" + shellQuote(rest)
+	}
+	return "--user=" + shellQuote(user)
+}
+
+// kubeName is a user's name as part of an object's name.
+func kubeName(user string) string {
+	user = strings.TrimPrefix(user, "system:serviceaccount:")
+	return strings.Trim(strings.ToLower(nonName.ReplaceAllString(user, "-")), "-")
+}
+
+var nonName = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// clusterScoped are the kinds a chart may render that belong to no
+// namespace, with the resource kubectl auth can-i names: a person with
+// only a namespace's edit role can create none of them.
+var clusterScoped = map[string]string{
+	"APIService":                     "apiservices.apiregistration.k8s.io",
+	"CSIDriver":                      "csidrivers.storage.k8s.io",
+	"ClusterIssuer":                  "clusterissuers.cert-manager.io",
+	"ClusterRole":                    "clusterroles.rbac.authorization.k8s.io",
+	"ClusterRoleBinding":             "clusterrolebindings.rbac.authorization.k8s.io",
+	"CustomResourceDefinition":       "customresourcedefinitions.apiextensions.k8s.io",
+	"IngressClass":                   "ingressclasses.networking.k8s.io",
+	"MutatingWebhookConfiguration":   "mutatingwebhookconfigurations.admissionregistration.k8s.io",
+	"Namespace":                      "namespaces",
+	"PersistentVolume":               "persistentvolumes",
+	"PriorityClass":                  "priorityclasses.scheduling.k8s.io",
+	"RuntimeClass":                   "runtimeclasses.node.k8s.io",
+	"StorageClass":                   "storageclasses.storage.k8s.io",
+	"ValidatingWebhookConfiguration": "validatingwebhookconfigurations.admissionregistration.k8s.io",
+}
+
+// clusterScopedRefusal is why apply would stop at helm upgrade, after
+// writing the stack's Secrets and needs: the chart, rendered with the
+// stack's values, holds objects that belong to no namespace, and the
+// stack's kubectl context may not create or change them. nil when it may,
+// or when that cannot be told here (the chart does not render without
+// what apply makes first, or kubectl cannot answer): apply then says what
+// Helm says.
+func (w *stackWork) clusterScopedRefusal(ctx context.Context) error {
+	if w.chartDir == "" || w.dep == nil {
+		return nil
+	}
+	kinds := w.renderedClusterKinds(ctx)
+	if len(kinds) == 0 {
+		return nil
+	}
+	verbs := []string{"create"}
+	if w.installed != "" {
+		verbs = append(verbs, "patch")
+	}
+	var refused []string
+	for _, kind := range kinds {
+		for _, verb := range verbs {
+			if allowed, known := kubeCanI(ctx, w.kube, verb, clusterScoped[kind]); known && !allowed {
+				refused = append(refused, fmt.Sprintf("%s (%s)", kind, verb))
+				break
+			}
+		}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	return &signInError{
+		Problem: fmt.Sprintf("The chart, with this stack's values, holds objects that belong to no namespace, and kubectl context %s may not make them: %s. apply would write the stack's Secrets and needs, then stop at helm upgrade.", w.kube, strings.Join(refused, ", ")),
+		Then:    fmt.Sprintf("A cluster admin applies this stack, from a kubectl context that may make them, or gives context %s a ClusterRole that may create and patch them. Then run the command again.", w.kube),
+	}
+}
+
+// renderedClusterKinds are the kinds in clusterScoped that the chart
+// renders with the stack's values, sorted. A value a need fills, which
+// only apply knows, is a placeholder here: the kinds a chart renders
+// rarely hang on a connection's address.
+func (w *stackWork) renderedClusterKinds(ctx context.Context) []string {
+	nested := map[string]any{}
+	for _, v := range w.dep.Values {
+		value := v.Value
+		if v.Need != "" {
+			value = "differently-pending"
+		}
+		setValue(nested, v.Path, value)
+	}
+	b, err := yaml.Marshal(nested)
+	if err != nil {
+		return nil
+	}
+	if b, err = editedHelmValues(b); err != nil {
+		return nil
+	}
+	f, err := os.CreateTemp("", "differently-render-values-*.yaml")
+	if err != nil {
+		return nil
+	}
+	defer os.Remove(f.Name())
+	_, werr := f.Write(b)
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		return nil
+	}
+	args := []string{"template", w.name, w.chartDir, "--namespace", w.dep.Namespace, "--values", f.Name()}
+	for _, file := range w.files {
+		args = append(args, "--values", file)
+	}
+	out, err := toolRun(ctx, "helm", args...)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, part := range strings.Split("\n"+out, "\n---") {
+		var doc struct {
+			Kind string `json:"kind"`
+		}
+		if yaml.Unmarshal([]byte(part), &doc) == nil && clusterScoped[doc.Kind] != "" {
+			seen[doc.Kind] = true
+		}
+	}
+	return sortedKeysOf(seen)
+}
+
+// kubeCanI asks the cluster whether a kubectl context may do verb to a
+// resource, as kubectl auth can-i answers: yes, or no with exit status 1.
+// known is false when it gave neither answer.
+func kubeCanI(ctx context.Context, kube, verb, resource string) (allowed, known bool) {
+	out, err := toolRun(ctx, "kubectl", "--context", kube, "auth", "can-i", verb, resource)
+	if err == nil {
+		answer := strings.TrimSpace(out)
+		return answer == "yes", answer == "yes" || answer == "no"
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, true
+	}
+	return false, false
 }

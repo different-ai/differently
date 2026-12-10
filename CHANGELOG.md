@@ -58,6 +58,18 @@ All notable changes are recorded here. The format follows
     application of a setup file no project owns.
   - `differently doctor` checks each target's sign-in and each registry
     reference of the setup file.
+  - A Kubernetes refusal says who may not do what in which namespace and
+    the role binding a cluster admin runs: the built-in `edit` role to
+    deploy, read access to Helm's Secrets for `status` (the built-in
+    `view` role reads none), or a cluster admin's step for objects that
+    belong to no namespace. It says when the stack's namespace does not
+    exist, or that the context cannot tell, and then starts with the
+    command that makes it. `differently cloud ingress` no longer cuts the
+    refusal to 100 characters.
+  - `diff` renders the chart with the stack's values and refuses a stack
+    whose ClusterRole, CustomResourceDefinition or other cluster-wide
+    object the context may not create (`kubectl auth can-i`), before
+    `apply` writes the stack's Secrets and then stops at `helm upgrade`.
   - A `ghcr.io` password that is a GitHub OAuth token (`gho_…`, what
     `gh auth token` prints) gets a line in `diff` when it is about to be
     written. The line says the pull Secret (or the container service's

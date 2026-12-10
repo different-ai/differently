@@ -192,6 +192,7 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 	}
 	if err != nil {
+		err = kubeAccess(ctx, err, true)
 		item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
 		item.SignIn = asSignIn(err)
 		item.steps = nil
@@ -567,7 +568,15 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	needLines = append(needLines, unused...)
 
 	// What is there now: the Helm release, its values and the Secrets.
-	return w.diffInstalled(ctx, w.clusterStack(), needLines)
+	lines, err := w.diffInstalled(ctx, w.clusterStack(), needLines)
+	if err == nil && len(lines) > 0 {
+		// Before anything is written: objects that belong to no
+		// namespace, which this context may not make.
+		if refused := w.clusterScopedRefusal(ctx); refused != nil {
+			return nil, refused
+		}
+	}
+	return lines, err
 }
 
 // stackProblems is every reason a planned stack cannot be deployed as
@@ -1011,7 +1020,7 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	// the states are named.
 	out, err := toolRun(ctx, "helm", "list", "--kube-context", kube, "--namespace", namespace, "--filter", "^"+name+"$", "--deployed", "--failed", "--pending", "--uninstalling", "-o", "json")
 	if err != nil {
-		return nil, fmt.Errorf("helm could not read the cluster: %w", err)
+		return nil, kubeAt(kube, fmt.Errorf("helm could not read the cluster: %w", err))
 	}
 	var list []struct {
 		Name   string `json:"name"`

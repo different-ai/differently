@@ -450,3 +450,130 @@ func TestAPromptForATokenIsOneLineForEveryReference(t *testing.T) {
 		}
 	}
 }
+
+// A Kubernetes refusal names who may not do what where, and the role
+// binding a cluster admin runs for it: edit for a command that deploys,
+// read access to Helm's Secrets for one that only reads.
+func TestAKubernetesRefusalNamesTheRoleThatLiftsIt(t *testing.T) {
+	viewer := errors.New(`helm could not read what notes runs: Error: query: failed to query with labels: secrets is forbidden: User "bob" cannot list resource "secrets" in API group "" in the namespace "team-c"`)
+	for _, tc := range []struct {
+		name   string
+		err    error
+		writes bool
+		want   []string
+	}{
+		{"a viewer deploys", viewer, true, []string{
+			"Kubernetes user bob may not list secrets in namespace team-c. Helm keeps each release in a Secret there",
+			"Deploying a stack takes the built-in edit role in team-c.",
+			"To fix it, a cluster admin runs:\n  kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=team-c\n"}},
+		{"a viewer reads", viewer, false, []string{
+			"the built-in view role reads no Secrets",
+			"kubectl create role differently-releases --verb=get,list --resource=secrets --namespace=team-c\n  kubectl create rolebinding differently-bob-releases --role=differently-releases --user=bob --namespace=team-c\n",
+			"These let bob read every Secret in team-c"}},
+		{"a service account", errors.New(`deployments.apps is forbidden: User "system:serviceaccount:team-c:runner" cannot get resource "deployments" in API group "apps" in the namespace "team-c"`), false, []string{
+			"Kubernetes user system:serviceaccount:team-c:runner may not get deployments.apps in namespace team-c.",
+			"kubectl create rolebinding differently-team-c-runner-view --clusterrole=view --serviceaccount=team-c:runner --namespace=team-c"}},
+		{"the cluster scope", errors.New(`Error from server (Forbidden): clusterroles.rbac.authorization.k8s.io "x" is forbidden: User "alice" cannot get resource "clusterroles" in API group "rbac.authorization.k8s.io" at the cluster scope`), true, []string{
+			"Kubernetes user alice may not get clusterroles.rbac.authorization.k8s.io, which belong to no namespace",
+			"A cluster admin does this step"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := kubeAccess(t.Context(), tc.err, tc.writes)
+			if asSignIn(got) == nil {
+				t.Fatalf("not read as a refusal: %v", got)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(got.Error(), w) {
+					t.Errorf("missing %q in:\n%s", w, got)
+				}
+			}
+		})
+	}
+	if other := errors.New("helm could not read the cluster: no answer in 30s"); kubeAccess(t.Context(), other, true) != other {
+		t.Error("an error that is no refusal is kept as it is")
+	}
+}
+
+// A viewer's diff and status say which role is missing and what a cluster
+// admin runs, not Helm's "secrets is forbidden".
+func TestAViewerIsToldWhichRoleDiffAndStatusNeed(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	f.release, f.version = map[string]any{}, "1.4.2"
+	f.forbidden = `Error: list: failed to list: secrets is forbidden: User "bob" cannot list resource "secrets" in API group "" in the namespace "notes"`
+	file := setup(t, "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: oci://ghcr.io/acme/charts/notes\n    version: 1.4.2\n"+evaluation)
+
+	out, _, _ := runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "Kubernetes user bob may not list secrets in namespace notes.") || !strings.Contains(out, "To fix it, a cluster admin runs:") ||
+		!strings.Contains(out, "kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=notes") {
+		t.Errorf("diff as a viewer:\n%s", out)
+	}
+	out, _, _ = runCLI(t, "", "status", "-f", file)
+	if !strings.Contains(out, "notes on kubectl context lab: could not be read: Kubernetes user bob may not list secrets in namespace notes.") ||
+		!strings.Contains(out, "kubectl create role differently-releases --verb=get,list --resource=secrets --namespace=notes") {
+		t.Errorf("status as a viewer:\n%s", out)
+	}
+
+	// A role bound in another namespace: the stack's namespace may be
+	// missing, which a cluster admin makes before binding a role in it.
+	f.forbidden = strings.ReplaceAll(f.forbidden, `"bob"`, `"alice"`)
+	f.namespace = "missing"
+	out, _, _ = runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "Namespace notes does not exist, and making one is a cluster admin's step.") ||
+		!strings.Contains(out, "To fix it, a cluster admin runs:\n      kubectl create namespace notes\n      kubectl create rolebinding differently-alice-edit --clusterrole=edit --user=alice --namespace=notes\n") {
+		t.Errorf("diff into a missing namespace:\n%s", out)
+	}
+	f.namespace = `Error from server (Forbidden): namespaces "notes" is forbidden: User "alice" cannot get resource "namespaces" in API group "" in the namespace "notes"`
+	out, _, _ = runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "Whether namespace notes exists cannot be read from kubectl context lab either.") ||
+		!strings.Contains(out, "      kubectl get namespace notes >/dev/null 2>&1 || kubectl create namespace notes\n      kubectl create rolebinding differently-alice-edit") {
+		t.Errorf("diff into a namespace alice cannot see:\n%s", out)
+	}
+}
+
+// A chart that renders a ClusterRole is refused in diff, before apply
+// writes anything, when the stack's context may not create one; a context
+// that may goes on.
+func TestAClusterRoleTheContextMayNotMakeStopsDiffFirst(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	f := newFakeCluster(t, "lab")
+	f.rendered = "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: notes-reader\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n"
+	f.mayNot = map[string]bool{"create clusterroles.rbac.authorization.k8s.io": true}
+	file := setup(t, "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: oci://ghcr.io/acme/charts/notes\n    version: 1.4.2\n"+evaluation)
+
+	out, _, _ := runCLI(t, "", "diff", "-f", file)
+	if !strings.Contains(out, "! stack/notes") || !strings.Contains(out, "kubectl context lab may not make them: ClusterRole (create).") ||
+		!strings.Contains(out, "A cluster admin applies this stack") {
+		t.Errorf("diff:\n%s", out)
+	}
+	f.ran = nil
+	runCLI(t, "", "apply", "-f", file, "--yes")
+	for _, command := range f.ran {
+		if strings.HasPrefix(command, "helm upgrade") || strings.HasSuffix(command, " apply -f -") {
+			t.Errorf("apply ran %q though the plan was refused", command)
+		}
+	}
+
+	f.mayNot = nil
+	out, _, _ = runCLI(t, "", "diff", "-f", file)
+	if strings.Contains(out, "! stack/notes") || !strings.Contains(out, "+ stack/notes") {
+		t.Errorf("diff with a context that may make a ClusterRole:\n%s", out)
+	}
+}
+
+// cloud ingress keeps the whole refusal, which names who may not read
+// what, and says a cluster admin installs the ingress.
+func TestCloudIngressSaysAClusterAdminInstallsIt(t *testing.T) {
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	toolRun = func(_ context.Context, name string, args ...string) (string, error) {
+		return "", errors.New(`Error from server (Forbidden): ingressclasses.networking.k8s.io "differently" is forbidden: User "alice" cannot get resource "ingressclasses" in API group "networking.k8s.io" at the cluster scope`)
+	}
+	_, _, err := runCLI(t, "", "cloud", "ingress", "--context", "alice-edit")
+	if err == nil || !strings.Contains(err.Error(), "Kubernetes user alice may not get ingressclasses.networking.k8s.io, which belong to no namespace") ||
+		!strings.Contains(err.Error(), "a cluster admin installs them") {
+		t.Errorf("cloud ingress as alice: %v", err)
+	}
+}

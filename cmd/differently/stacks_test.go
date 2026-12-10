@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,6 +69,16 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// forbidden is the API server's refusal Helm prints for a read of the
+	// release, "" when the context may read it.
+	forbidden string
+	// rendered is what helm template prints; "" makes it fail.
+	rendered string
+	// mayNot are the "verb resource" pairs kubectl auth can-i answers no.
+	mayNot map[string]bool
+	// namespace is what kubectl get namespace answers when set: "missing",
+	// or an error to print.
+	namespace string
 }
 
 // fakeSignedIn says a helm call reads a registry file that helm registry
@@ -102,6 +113,16 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	switch {
 	case command == "kubectl config get-contexts -o name":
 		return strings.Join(f.contexts, "\n"), nil
+	case name == "helm" && f.forbidden != "" && slices.Contains([]string{"list", "history", "get", "status"}, args[0]):
+		return "", errors.New(f.forbidden)
+	case name == "helm" && args[0] == "template" && f.rendered != "":
+		return f.rendered, nil
+	case name == "kubectl" && len(args) == 6 && args[2] == "auth" && args[3] == "can-i":
+		if f.mayNot[args[4]+" "+args[5]] {
+			// kubectl prints no and exits 1.
+			return "", exec.Command("sh", "-c", "exit 1").Run()
+		}
+		return "yes", nil
 	case name == "helm" && args[0] == "list":
 		if slices.Contains(args, "--all") {
 			// Helm 4 dropped the flag; the states are named instead.
@@ -190,6 +211,10 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 			}
 		}
 		return strings.Join(out, "\n"), nil
+	case name == "kubectl" && strings.Contains(command, " get namespace ") && f.namespace == "missing":
+		return "", nil
+	case name == "kubectl" && strings.Contains(command, " get namespace ") && f.namespace != "":
+		return "", errors.New(f.namespace)
 	case name == "kubectl" && strings.Contains(command, " get namespace "):
 		return "6f1d0c1e-namespace-uid", nil
 	case name == "kubectl" && strings.Contains(command, " get deployment/"):

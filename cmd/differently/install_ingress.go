@@ -422,6 +422,11 @@ balancer, which a local cluster (kind, minikube) cannot give.`,
 			}
 			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 			state, err := readIngress(cmd.Context(), kubeContext)
+			if refused := asSignIn(kubeAccess(cmd.Context(), err, true)); refused != nil {
+				// Cut to one cell, the refusal would lose who may not do what.
+				refused.Then = fmt.Sprintf("The ingress controller, IngressClass differently and ClusterIssuer differently belong to the whole cluster, so a cluster admin installs them: run differently cloud ingress again with --context naming a cluster admin's kubectl context instead of %s.", kubeContext)
+				return fmt.Errorf("could not read %s: %w", kubeContext, refused)
+			}
 			if err != nil {
 				return fmt.Errorf("could not read %s: %s", kubeContext, toolProblem(err))
 			}

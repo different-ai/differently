@@ -1192,8 +1192,48 @@ unset variable, a missing file) is said the same way.
     Then give stack openwork, in the setup file, registry: {username: env:OPENWORK_REGISTRY_USERNAME, password: env:OPENWORK_REGISTRY_TOKEN}, and run the command again from this shell.
 ```
 
+**The cluster's roles.** When the Kubernetes API server refuses the
+stack's kubectl context, the refusal is said as who may not do what in
+which namespace, with the role binding a cluster admin runs to allow it:
+
+- a command that deploys (`diff`, `apply`, `update`) needs the built-in
+  `edit` role in the stack's namespace;
+- `status` needs to read Helm's releases, which Helm keeps as Secrets in
+  that namespace. The built-in `view` role reads no Secrets, so a viewer
+  gets a Role with `get` and `list` on Secrets, which also reads the
+  stack's own Secrets;
+- an object that belongs to no namespace (a ClusterRole, a
+  CustomResourceDefinition, an IngressClass) is a cluster admin's step:
+  no role in a namespace allows it.
+
+The namespace itself is then looked for with the same context. When it
+does not exist, the commands start with `kubectl create namespace`. A
+person whose role is bound in another namespace is usually refused that
+read too, whether or not the namespace is there. The message then says it
+cannot tell, and the first command makes the namespace only if it is
+missing.
+
+```text
+! stack/notes
+    Kubernetes user bob may not list secrets in namespace team-c. Helm keeps each release in a Secret there, and diff and apply also read and write the stack's Secrets. Deploying a stack takes the built-in edit role in team-c.
+    To fix it, a cluster admin runs:
+      kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=team-c
+    Then run the command again.
+```
+
+When the chart, rendered with the stack's values (`helm template`), holds
+objects that belong to no namespace, `diff` asks the cluster whether the
+stack's context may create them (`kubectl auth can-i`, and `patch` too
+when the stack is installed). If it may not, the stack is refused there,
+before `apply` writes its Secrets and needs and stops at `helm upgrade`.
+A value that a need fills is a placeholder in that rendering, and only the
+kinds Kubernetes and cert-manager define are checked: a cluster-wide kind
+from another CustomResourceDefinition is left to Helm to refuse.
+`differently cloud ingress` says the same for the ingress, which belongs
+to the whole cluster.
+
 With `-o json`, `diff` gives each such stack a `signIn` object
-(`problem`, `commands`, `then`, `note`), and `status` gives each stack it
+(`problem`, `commands`, `who`, `then`, `note`), and `status` gives each stack it
 could not read the same, so an agent can run the commands without parsing
 the text. The local console shows the problem and the commands apart, in a
 stack's review and on its chart. It reads `env:` references from the shell
