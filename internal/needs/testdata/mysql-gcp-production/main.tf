@@ -118,15 +118,11 @@ resource "google_compute_forwarding_rule" "database" {
   load_balancing_scheme = ""
 }
 
-# The module returns no DNS name for a MySQL instance; the instance does.
-data "google_sql_database_instance" "database" {
-  name = module.database.instance_name
-}
-
+# The module returns no DNS name for a MySQL instance; the instance it returns has one.
 # The instance's name, which its certificate carries, at the endpoint's address.
 resource "google_dns_managed_zone" "database" {
   name        = "acme-gcp-prod-openwork-database"
-  dns_name    = data.google_sql_database_instance.database.dns_name
+  dns_name    = nonsensitive(module.database.primary.dns_name)
   description = "The Cloud SQL instance acme-gcp-prod-openwork-database in the cluster's network"
   visibility  = "private"
   labels = {
@@ -144,7 +140,7 @@ resource "google_dns_managed_zone" "database" {
 
 resource "google_dns_record_set" "database" {
   managed_zone = google_dns_managed_zone.database.name
-  name         = data.google_sql_database_instance.database.dns_name
+  name         = nonsensitive(module.database.primary.dns_name)
   type         = "A"
   ttl          = 300
   rrdatas      = [google_compute_address.database.address]
