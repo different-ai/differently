@@ -94,9 +94,11 @@ func (u *consoleStackUpdates) withRecord(st *updateStore, now time.Time) {
 		return
 	}
 	// A version whose downtime a person accepted for the updater is said
-	// once, as accepted, and not asked again.
+	// once, as accepted, and not asked again: only while the acceptance
+	// is for its chart and every reason it waits for.
+	a := st.DowntimeAccepted
 	for _, h := range st.Waiting {
-		if a := st.DowntimeAccepted; h.Reason != holdDowntime || a == nil || a.Version != h.Version {
+		if !a.coversHold(h) {
 			u.Waiting = append(u.Waiting, h)
 		}
 	}
@@ -106,7 +108,7 @@ func (u *consoleStackUpdates) withRecord(st *updateStore, now time.Time) {
 	if st.Last != nil {
 		u.Last = sentence(st.Last.line())
 	}
-	if a := st.DowntimeAccepted; a != nil {
+	if a.stands(st.Waiting) {
 		u.Accepted = a.words()
 	}
 }
@@ -336,7 +338,7 @@ func (s *sampleStackEngine) updateRecord(_ context.Context, _ *manifest.Manifest
 		return nil, nil
 	}
 	checked := time.Now().Add(-2 * time.Hour)
-	h := downtimeHold(holdWordsOf(e.Name, e.Stack, time.Now()), next, []downtimeReason{{Kind: downtimeMigration,
+	h := downtimeHold(holdWordsOf(e.Name, e.Stack, time.Now()), candidate{version: next}, []downtimeReason{{Kind: downtimeMigration,
 		Why: fmt.Sprintf("the chart says its migration is not rolling (update.migration.rolling: false): %s's code does not work on the schema %s migrates to, so the application is down from the migration until %s is ready", base, next, next)}})
 	return &updateStore{Checked: &checked, Next: next, Waiting: []updateHold{h}}, nil
 }

@@ -68,6 +68,9 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// recordAtUpgrade is the stack's update record as the last helm
+	// upgrade found it.
+	recordAtUpgrade string
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
@@ -316,6 +319,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		// The chart registry holds the example chart.
 		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
 	case name == "helm" && args[0] == "upgrade":
+		f.recordAtUpgrade = f.objects["ConfigMap notes/notes-updates"]
 		values := map[string]any{}
 		for i, a := range args {
 			if a == "--values" {

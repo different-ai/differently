@@ -67,8 +67,11 @@ type updateHold struct {
 	// the setup file.
 	Setup *chart.SettingsChange `json:"setup,omitempty"`
 	Edit  []string              `json:"edit,omitempty"`
-	// Downtime is each reason the version stops the application.
+	// Downtime is each reason the version stops the application, and
+	// Digest the chart's sha256 in the signed feed: an acceptance is for
+	// that chart and those reasons only.
 	Downtime []downtimeReason `json:"downtime,omitempty"`
+	Digest   string           `json:"digest,omitempty"`
 	// Problems are the planner's own words, when they say more than the
 	// change above.
 	Problems []string `json:"problems,omitempty"`
@@ -192,12 +195,13 @@ func settingsHold(w holdWords, s chart.Stack, version, installed string, from *c
 
 // downtimeHold is a version that stops the application, which a person
 // accepts: now, or for the updater to take inside the window.
-func downtimeHold(w holdWords, version string, reasons []downtimeReason) updateHold {
+func downtimeHold(w holdWords, c candidate, reasons []downtimeReason) updateHold {
 	var why []string
 	for _, r := range reasons {
 		why = appendNew(why, downtimeShort(r))
 	}
-	h := updateHold{Version: version, Reason: holdDowntime, Downtime: reasons, Command: w.command("--accept-downtime"),
+	version := c.version
+	h := updateHold{Version: version, Digest: c.digest, Reason: holdDowntime, Downtime: reasons, Command: w.command("--accept-downtime"),
 		Why: fmt.Sprintf("%s is ready and needs your OK because %s.", version, strings.Join(why, ", and "))}
 	h.Do = []string{"Take it now: " + h.Command}
 	if w.auto {
@@ -474,6 +478,53 @@ func (a *downtimeAcceptance) covers(c candidate, reasons []downtimeReason) bool 
 		}
 	}
 	return true
+}
+
+// coversHold says whether the acceptance is for the version, the chart and
+// every reason of a downtime hold, as covers does for a candidate.
+func (a *downtimeAcceptance) coversHold(h updateHold) bool {
+	return h.Reason == holdDowntime && len(h.Downtime) > 0 && a.covers(candidate{version: h.Version, digest: h.Digest}, h.Downtime)
+}
+
+// stands says whether the acceptance is still what the updater would act
+// on, given what the record says waits: it covers the version's downtime
+// hold, or there is no hold of that version yet (just after --in-window).
+// An acceptance a hold of its version contradicts is never said as taken.
+func (a *downtimeAcceptance) stands(waiting []updateHold) bool {
+	if a == nil {
+		return false
+	}
+	for _, h := range waiting {
+		if h.Version == a.Version && !a.coversHold(h) {
+			return false
+		}
+	}
+	return true
+}
+
+// changed says how a candidate differs from what was accepted of its
+// version: another chart, or a reason nobody accepted.
+func (a *downtimeAcceptance) changed(c candidate, reasons []downtimeReason) string {
+	var what []string
+	if a.Digest == "" || a.Digest != c.digest {
+		what = append(what, fmt.Sprintf("its chart is now %s, and the acceptance was for %s", shaOrNone(c.digest), shaOrNone(a.Digest)))
+	}
+	for _, r := range reasons {
+		if !slices.Contains(a.Reasons, r.Why) {
+			what = append(what, "it now also needs downtime because "+downtimeShort(r)+", which was not accepted")
+		}
+	}
+	if len(what) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("A person accepted the downtime of %s on %s, but %s: that acceptance was withdrawn, and it waits for a person again.", a.Version, a.At.Format("2 Jan 2006 15:04 MST"), strings.Join(what, ", and "))
+}
+
+func shaOrNone(s string) string {
+	if s == "" {
+		return "no chart sha256"
+	}
+	return s
 }
 
 // words says what was accepted, for status and the console.

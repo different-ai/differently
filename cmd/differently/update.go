@@ -232,6 +232,10 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		return fmt.Errorf("stack %s has no updates.auto, so --due leaves it alone", only)
 	}
 	if len(names) == 0 {
+		if o.json {
+			_, err := fmt.Fprintln(o.out, "[]")
+			return err
+		}
 		what := "a version range"
 		if o.due {
 			what = "updates.auto"
@@ -536,7 +540,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		out.To = c.version
 		// Downtime is a person's to accept: such a version waits for one.
 		if len(w.downtime) > 0 && !o.check {
-			h := downtimeHold(hw, c.version, w.downtime)
+			h := downtimeHold(hw, c, w.downtime)
 			switch {
 			case o.inWindow:
 				if c.digest == "" {
@@ -559,6 +563,14 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			case o.due && st.DowntimeAccepted.covers(c, w.downtime):
 				by += ", taking the downtime a person accepted on " + st.DowntimeAccepted.At.Format("2 Jan 2006 15:04 MST")
 			case o.due:
+				// An acceptance of this version that no longer matches is
+				// withdrawn, and the hold says what changed.
+				if a := st.DowntimeAccepted; a != nil && a.Version == c.version {
+					if why := a.changed(c, w.downtime); why != "" {
+						h.Why += " " + why
+					}
+					st.DowntimeAccepted = nil
+				}
 				hold(h)
 				continue
 			case o.acceptDowntime:
@@ -569,7 +581,11 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 				}
 				if !asked {
 					out.Waiting = append(out.Waiting, h)
-					return done("stays"), fmt.Errorf("%s needs downtime (%s), and there is no terminal to ask at: nothing was changed. %s takes it", c.version, downtimeWhy(w.downtime), h.Command)
+					why := "there is no terminal to ask at"
+					if o.json {
+						why = "-o json does not ask"
+					}
+					return done("stays"), fmt.Errorf("%s needs downtime (%s), and %s: nothing was changed. %s takes it", c.version, downtimeWhy(w.downtime), why, h.Command)
 				}
 				if !yes {
 					return done("stays"), errors.New("the downtime was not accepted: nothing was changed")
@@ -596,7 +612,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			}
 			if len(w.downtime) > 0 {
 				// The updater leaves it, and a person accepts it.
-				hold(downtimeHold(hw, c.version, w.downtime))
+				hold(downtimeHold(hw, c, w.downtime))
 			}
 			return done("would-update"), nil
 		}
@@ -609,8 +625,15 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			return done("stays"), fmt.Errorf("to %s: %w", c.version, err)
 		}
 		// An acceptance is for one try: whatever happens, the next
-		// version that needs downtime waits for a person again.
-		st.DowntimeAccepted = nil
+		// version that needs downtime waits for a person again. It is
+		// written spent before anything starts, so a run that stops half
+		// way (a pod evicted, a rollback) cannot take it a second time.
+		if st.DowntimeAccepted != nil {
+			st.DowntimeAccepted = nil
+			if err := rec.write(ctx, st); err != nil {
+				return done("stays"), fmt.Errorf("the update record could not be written before the update, so nothing was changed: %w", err)
+			}
+		}
 		fmt.Fprintf(stackProgress, "Updating %s from %s to %s\n", name, installed, c.version)
 		if err := w.platform.Apply(ctx, w); err != nil {
 			st.Held = appendNew(st.Held, c.version)

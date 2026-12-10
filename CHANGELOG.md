@@ -29,8 +29,10 @@ All notable changes are recorded here. The format follows
     downtime ahead of time: nothing changes now, and the updater takes that
     version inside the window only while the version, its chart's sha256
     in the signed feed and every reason still match. Anything else waits
-    for a person again, and the acceptance is spent by the update that uses
-    it.
+    for a person again: the updater withdraws an acceptance that no longer
+    matches and says what changed, and `status` and the console never say
+    it is taken. The acceptance is written spent before the update that
+    uses it starts.
   - `differently update` takes the stack's name as an argument, as
     `status` does; `--stack` still works.
   - When the installed version refuses an entry written for a newer one,

@@ -209,12 +209,18 @@ func readStackWaiting(ctx context.Context, m *manifest.Manifest, name string, at
 // that instead of asking again.
 func waitingLines(waiting []updateHold, accepted *downtimeAcceptance) []string {
 	var out []string
+	said := false
 	for _, h := range waiting {
-		if h.Reason == holdDowntime && accepted != nil && accepted.Version == h.Version {
+		if accepted.coversHold(h) {
 			out = append(out, accepted.words())
+			said = true
 			continue
 		}
 		out = append(out, h.lines()...)
+	}
+	// Accepted before the updater recorded any hold of that version.
+	if !said && accepted.stands(waiting) {
+		out = append(out, accepted.words())
 	}
 	return out
 }

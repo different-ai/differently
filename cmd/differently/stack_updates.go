@@ -570,6 +570,11 @@ func recordApplied(ctx context.Context, m *manifest.Manifest, w *stackWork) erro
 	// before: a version this one reaches or passes no longer waits.
 	st.Next, st.Notes = "", nil
 	st.Waiting = slices.DeleteFunc(st.Waiting, func(h updateHold) bool { return !chart.VersionBefore(w.chartVersion, h.Version) })
+	// Downtime accepted for a version this one reaches or passes has
+	// nothing left to take.
+	if a := st.DowntimeAccepted; a != nil && !chart.VersionBefore(w.chartVersion, a.Version) {
+		st.DowntimeAccepted = nil
+	}
 	return rec.write(ctx, st)
 }
 

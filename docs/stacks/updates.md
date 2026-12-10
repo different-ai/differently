@@ -238,12 +238,16 @@ record that a person accepted that version's downtime: the version, its
 chart's sha256 from the signed feed, each reason, when and by whom. In the
 window the updater takes that version only when all three still match. A
 newer version, another chart under the same number, or another reason (the
-platform's rollout, a move between platforms) waits for a person again. The
-acceptance is spent by the update that uses it, whether it succeeds or not.
+platform's rollout, a move between platforms) waits for a person again:
+the updater withdraws an acceptance of that version that no longer
+matches, and its hold says what changed. The acceptance is written spent
+before the update that uses it starts, so it is used once whatever
+happens, and an apply that installs that version or a later one drops it.
 `--in-window` needs `updates.auto` and a signed feed, and refuses a version
 the updater would leave for another reason (one that asks for more, say).
 `differently status` and the console say the acceptance instead of asking
-again.
+again, only while it still matches the version's chart and every reason it
+waits for.
 
 ## What one update does
 
