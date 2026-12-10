@@ -220,6 +220,12 @@ func observeService(ctx context.Context, p environmentPlan, on platform.Name) (p
 		return o, nil
 	}
 	o.read = &serviceRead{latest: *latest, running: running}
+	switch {
+	case latest.Status == "deployed":
+		o.Version = latest.Version
+	case running != nil:
+		o.Version = running.Version
+	}
 	switch latest.Status {
 	case "deployed", "failed":
 		o.Deployment = latest.Status

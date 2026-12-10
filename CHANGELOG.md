@@ -6,6 +6,22 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Fixed
+
+- **The local console shows what runs from a setup file no project owns.**
+  Under **Setup files on this machine**, each file now lists its
+  applications, and each one has a status dot with the words a project's
+  status uses, the chart version that runs and its ready replicas, read
+  again every ten seconds (every two while a deployment is in progress).
+  **Installation** shows the same line on each application. The console
+  reads each stack at once with a bound, through the same read a project's
+  plan gets, changes nothing and writes nothing beside the file, and says
+  why when it cannot read one (no `kubectl` or `helm`, no kubectl context,
+  a sign-in to renew, a cluster that did not answer). A project still never
+  claims a hand-written file. **Summary** no longer says "Create your first
+  project" while such a file deploys applications: they come first, and
+  **New project** follows them.
+
 ## [0.1.0-rc.9] — release candidate
 
 ### Added

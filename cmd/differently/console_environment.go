@@ -56,7 +56,10 @@ type environmentPlan struct {
 	// Project is the project recorded beside a saved plan, when it is read back.
 	Project *environmentProject `json:"project,omitempty"`
 	// project is the project a plan is being saved for.
-	project  *environmentProject
+	project *environmentProject
+	// stack is the stack this plan reads in a setup file the console did
+	// not write (setupStackPlan): its release is the stack's own name.
+	stack    string
 	Location string `json:"location,omitempty"`
 	Preset   string `json:"preset,omitempty"`
 	// Template is the sandbox template a plan was started from, when it was.

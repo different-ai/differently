@@ -89,7 +89,7 @@
 .project-card li:first-child { color: var(--fg); font-size: 14px; }
 .empty-card { display: grid; justify-items: start; gap: 10px; padding: clamp(20px, 4vw, 34px); border: 1px dashed var(--line); border-radius: 12px; background: var(--card); }
 .empty-card h3 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
-.empty-card + .project-grid { margin-top: 14px; }
+.empty-card + .project-grid, .next-project + .project-grid { margin-top: 14px; }
 .empty-card p { max-width: 56ch; margin: 0; color: var(--muted); }
 .empty-card ul { display: grid; gap: 6px; margin: 2px 0 6px; padding: 0; list-style: none; }
 .empty-card li strong { font-weight: 600; }
@@ -100,6 +100,22 @@
 .file-list li + li { border-top: 1px solid var(--line); }
 .file-list div { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .file-list small { color: var(--muted); overflow-wrap: anywhere; }
+/* A setup file no project owns: its applications, each with what runs of it now. */
+[data-section=setup-files] > .ph-note { margin-bottom: 10px; }
+.setup-files-lead .ph-section-head { margin-bottom: 6px; }
+.setup-files-lead .ph-section-head h3 { margin: 0; font-size: 14px; }
+.file-list li.setup-file { align-items: flex-start; }
+.file-list .setup-stacks { display: grid; gap: 8px; margin: 10px 0 2px; padding: 0; list-style: none; }
+.file-list .setup-stacks li { display: grid; grid-template-columns: auto minmax(7em, max-content) 1fr; align-items: baseline; gap: 2px 10px; padding: 0; border: 0; }
+.file-list .setup-stacks .mark { align-self: center; }
+.setup-stack-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.file-list .setup-stack-where { grid-column: 3; }
+.file-list .setup-checked { margin-top: 4px; }
+.next-project { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }
+@media (max-width: 560px) {
+  .file-list .setup-stacks li { grid-template-columns: auto 1fr; }
+  .setup-stack-state, .file-list .setup-stack-where { grid-column: 2; }
+}
 .server-details { margin: 0; border-top: 1px solid var(--line); }
 .server-details > summary { padding: 14px 0; color: var(--muted); cursor: pointer; }
 .server-details > summary strong { color: var(--fg); font-weight: 600; }

@@ -196,7 +196,7 @@ func TestSavedPlansBelongOnlyToTheProjectTheyWereSavedFor(t *testing.T) {
 		return out
 	}
 	got := list(c, base)
-	if len(got.Plans) != 2 || len(got.SetupFiles) != 1 || !strings.HasSuffix(filepath.Dir(got.SetupFiles[0]), "by-hand") {
+	if len(got.Plans) != 2 || len(got.SetupFiles) != 1 || !strings.HasSuffix(filepath.Dir(got.SetupFiles[0].File), "by-hand") {
 		t.Fatalf("want two plans and one other setup file, got %+v", got)
 	}
 	for _, p := range got.Plans {

@@ -6,7 +6,7 @@ import { mountLocalSummary } from "/dashboard/summary.js";
 import { button, connectionReading, link, mark, post, projectHref, providerNames, planHref, setupHref, setupSteps, status } from "./cards.js";
 import { showDeployment } from "./deployment-overview.js";
 import { el, json } from "./local-dom.js";
-import { nothingYet, runningByProject } from "./project-activity.js";
+import { changing, runningByProject, summaryLead } from "./project-activity.js";
 import { paths, visit } from "./routes.js";
 
 const clouds = [["gcp", "gcloud"], ["azure", "az"], ["aws", "aws"], ["kubernetes", "kubectl"]];
@@ -191,13 +191,66 @@ export function projectGrid({ projects, activity, plans }) {
   return grid;
 }
 
-// Setup files nothing ties to a project stay apart from the projects.
-export function looseFiles({ loose, setupFiles }) {
+const clock = at => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+
+// followStates reads what runs of each stack of a setup file, now and again
+// while the list is on the page: every ten seconds, every two while one is
+// changing. The server only reads (console_setup_files.go).
+function followStates(item, file, draw) {
+  let timer = 0;
+  async function tick() {
+    clearTimeout(timer);
+    let read = null;
+    try { read = await json("/local/projects/setup-file-status?" + new URLSearchParams({ file })); } catch { /* Said below. */ }
+    if (!item.isConnected) return;
+    draw(read);
+    timer = setTimeout(tick, read?.stacks?.some(changing) ? 2000 : 10000);
+  }
+  tick();
+}
+
+// setupFileStacks lists a setup file's stacks, each with its state: the dot
+// and words a project's status uses, and the version that runs when it was
+// read.
+function setupFileStacks(item, file) {
+  const folder = file.file.split(/[\\/]/).at(-2) || file.file;
+  const list = el("ul", "", "setup-stacks");
+  list.setAttribute("aria-label", "Applications in " + folder);
+  const rows = new Map();
+  for (const s of file.stacks) {
+    const row = el("li"), state = el("span", "", "setup-stack-state");
+    row.dataset.stack = s.name;
+    state.append(status("wait", "Checking…"));
+    row.append(mark(s.cloud || "kubernetes", true), el("strong", s.name), state, el("small", s.where || "", "setup-stack-where"));
+    rows.set(s.name, state);
+    list.append(row);
+  }
+  const checked = el("small", "", "setup-checked");
+  followStates(item, file.file, read => {
+    if (!read) {
+      for (const state of rows.values()) state.replaceChildren(status("warn", "Couldn't check just now"));
+      checked.textContent = "";
+      return;
+    }
+    for (const s of read.stacks || []) {
+      const parts = [status(s.state.tone, s.state.text)];
+      if (s.version) parts.push(el("small", "Version " + s.version, "setup-stack-version"));
+      rows.get(s.stack)?.replaceChildren(...parts);
+    }
+    checked.textContent = read.problem || "Checked " + clock(read.at);
+  });
+  return [list, checked];
+}
+
+// Setup files nothing ties to a project stay apart from the projects, each
+// with its applications and what runs of them. lead draws them first inside
+// Summary's Projects section, while no project holds anything.
+export function looseFiles({ loose, setupFiles }, { lead = false } = {}) {
   if (!loose.length && !setupFiles.length) return null;
-  const section = el("section", "", "ph-section");
+  const section = el(lead ? "div" : "section", "", lead ? "setup-files-lead" : "ph-section");
   section.dataset.section = "setup-files";
   const head = el("div", "", "ph-section-head");
-  head.append(el("h2", "Setup files on this machine"));
+  head.append(el(lead ? "h3" : "h2", "Setup files on this machine"));
   const list = el("ul", "", "file-list");
   for (const plan of loose) {
     const item = el("li"), copy = el("div");
@@ -206,20 +259,37 @@ export function looseFiles({ loose, setupFiles }) {
     list.append(item);
   }
   for (const file of setupFiles) {
-    const item = el("li"), copy = el("div");
+    const item = el("li", "", "setup-file"), copy = el("div");
+    item.dataset.file = file.file;
     const open = button("Open", async () => {
       open.disabled = true;
       try {
-        await post("/local/installation/open", { dir: file });
+        await post("/local/installation/open", { dir: file.file });
         visit(paths.installation);
       } catch { open.disabled = false; open.textContent = "Try again"; }
     }, "btn btn-small");
-    copy.append(el("strong", file.split(/[\\/]/).at(-2) || file), el("small", file));
+    copy.append(el("strong", file.file.split(/[\\/]/).at(-2) || file.file), el("small", file.file));
+    if (file.problem) copy.append(status("warn", file.problem));
+    else if (file.stacks.length) copy.append(...setupFileStacks(item, file));
+    else copy.append(el("small", "Names no applications yet."));
     item.append(copy, open);
     list.append(item);
   }
-  section.append(head, el("p", "These files were found on this machine. None of them names a project, so they are listed apart.", "ph-note"), list);
+  const note = lead
+    ? "No project holds anything yet. These setup files on this machine name applications, each with its state read from where it runs."
+    : "Setup files this machine has opened, with the state of each application in them, read from where it runs. A project shows only the plans saved for it, so these are listed here.";
+  section.append(head, el("p", note, "ph-note"), list);
   return section;
+}
+
+// The offer of a new project after the applications of setup files, on a
+// Summary where no project holds anything yet.
+export function nextProject(server) {
+  const box = el("div", "", "next-project");
+  box.append(el("p", "A project holds an application or sandboxes on the server, and nothing is created until you have reviewed its plan.", "ph-note"));
+  if (canCreate(server)) box.append(link("New project", setupHref(), "btn-primary"));
+  else box.append(el("p", "This key can't create projects. Ask an administrator for one, or sign in with a key that can.", "ph-note"));
+  return box;
 }
 
 async function showHandoff(panel) {
@@ -293,6 +363,7 @@ export function mountHome(root, describe) {
     summary.replaceChildren(el("strong", "Server and capacity"), " · " + (!s?.reachable ? "server not answering" : !s.authenticated ? "not signed in" : "server answering"));
     create.hidden = !canCreate(s);
     let read = { loose: [], setupFiles: [] };
+    let lead = "";
     if (!s?.authenticated) {
       projBody.replaceChildren(serverMessage(s));
       try { const saved = await json("/local/projects/plans"); read = { loose: saved.plans, setupFiles: saved.setupFiles }; } catch { /* Listed when it can be read. */ }
@@ -300,16 +371,25 @@ export function mountHome(root, describe) {
       try {
         read = await readProjects(s);
         if (current !== run) return;
-        // The invitation stays until a project holds something, and carries the button while it shows.
-        const first = nothingYet(read);
-        projBody.replaceChildren(...(first ? [firstProject(s)] : []), ...(read.projects.length ? [projectGrid(read)] : []));
-        if (first) create.hidden = true;
+        lead = summaryLead(read);
+        if (lead === "applications") {
+          // No project holds anything, but setup files on this machine name
+          // applications: they come first, the offer of a new project after
+          // them, and then any project the server starts with.
+          projBody.replaceChildren(looseFiles(read, { lead: true }), nextProject(s), ...(read.projects.length ? [projectGrid(read)] : []));
+          create.hidden = true;
+        } else {
+          // The invitation stays until a project holds something, and carries the button while it shows.
+          const first = lead === "first";
+          projBody.replaceChildren(...(first ? [firstProject(s)] : []), ...(read.projects.length ? [projectGrid(read)] : []));
+          if (first) create.hidden = true;
+        }
       } catch {
         projBody.replaceChildren(el("p", "Couldn't read projects. Refresh to try again.", "ph-note"));
       }
     }
     if (current !== run) return;
-    const loose = looseFiles(read);
+    const loose = lead === "applications" ? null : looseFiles(read);
     files.replaceChildren(...(loose ? [loose] : []));
     refreshButton.disabled = false;
   }

@@ -258,6 +258,30 @@ test('the home page says what Differently does until a project holds something',
   assert.equal(nothingYet({projects, activity:null, plans:[]}), false);
 });
 
+test('Summary shows the applications of setup files before offering a first project', async () => {
+  const {summaryLead, looseStacks, changing} = await import('../../cmd/differently/localconsole/project-activity.js');
+  const handWritten = {file:'/work/ow-e2e/differently.yaml', stacks:[{name:'openwork'}, {name:'openwork-managed'}]};
+  const empty = {file:'/work/empty/differently.yaml', stacks:[]};
+  const idle = new Map();
+  assert.equal(looseStacks({setupFiles:[handWritten, empty]}), 2);
+  // No project on the server, and a setup file that names two stacks: those come first.
+  assert.equal(summaryLead({projects:[], activity:null, plans:[], setupFiles:[handWritten]}), 'applications');
+  // Truly nothing: a setup file with no stacks does not count.
+  assert.equal(summaryLead({projects:[], activity:null, plans:[], setupFiles:[empty]}), 'first');
+  assert.equal(summaryLead({projects:[], activity:null, plans:[], setupFiles:[]}), 'first');
+  // A server that starts with an empty project holds nothing yet either.
+  assert.equal(summaryLead({projects:[{id:'default'}], activity:idle, plans:[], setupFiles:[handWritten]}), 'applications');
+  assert.equal(summaryLead({projects:[{id:'default'}], activity:idle, plans:[], setupFiles:[]}), 'first');
+  // Once a project holds something, the projects lead and the setup files stay listed apart.
+  assert.equal(summaryLead({projects:[{id:'shop'}], activity:idle, plans:[{project:{projectId:'shop'}}], setupFiles:[handWritten]}), 'projects');
+  assert.equal(summaryLead({projects:[{id:'shop'}], activity:new Map([['shop', {count:1}]]), plans:[], setupFiles:[handWritten]}), 'projects');
+  // A page reads again sooner while a stack's state is moving.
+  assert.equal(changing({deployment:'in-progress'}), true);
+  assert.equal(changing({deployment:'deployed', workloads:true, ready:1, desired:2}), true);
+  assert.equal(changing({deployment:'deployed', workloads:true, ready:2, desired:2}), false);
+  assert.equal(changing({deployment:'unknown', reason:'no-context'}), false);
+});
+
 test('deployment costs need an amount for every component in one currency', async () => {
   const {monthlyEstimate, componentStatus} = await import('../../cmd/differently/localconsole/deployment-readings.js');
   const quoted = (amount,currency='USD') => ({estimate:{monthly:amount,currency}});
