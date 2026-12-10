@@ -93,7 +93,7 @@ func (clusterPlatform) Remove(ctx context.Context, at stackPlace) error {
 func releaseObjects(ctx context.Context, kube, namespace, name string, kinds ...string) ([]string, error) {
 	out, err := toolRun(ctx, "helm", "get", "manifest", name, "--kube-context", kube, "--namespace", namespace)
 	if err != nil {
-		return nil, fmt.Errorf("helm could not read what %s runs: %w", name, err)
+		return nil, kubeAt(kube, fmt.Errorf("helm could not read what %s runs: %w", name, err))
 	}
 	var objects []string
 	for _, part := range strings.Split("\n"+out, "\n---") {

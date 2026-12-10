@@ -204,7 +204,9 @@ func planStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 		}
 	}
 	if err != nil {
+		err = kubeAccess(ctx, err, kubeUse{Namespace: stackNamespace(name, m.Stacks[name]), Writes: kubeWrites(ctx)})
 		item.Action, item.Details = actBlocked, strings.Split(err.Error(), "\n")
+		item.SignIn = asSignIn(err)
 		item.steps = nil
 		w = nil
 	} else {
@@ -287,6 +289,10 @@ func readStack(ctx context.Context, m *manifest.Manifest, file, name string, srv
 func readStackAt(ctx context.Context, m *manifest.Manifest, file, name string, srv *stackServer, pin *stackPin) (*stackWork, []string, error) {
 	if _, err := toolLook("helm"); err != nil {
 		return nil, nil, fmt.Errorf("%s is not installed, and deploying a stack needs it", "helm")
+	}
+	// The target's cloud sign-in, before anything long reads the cloud.
+	if err := stackSignIn(ctx, m, name); err != nil {
+		return nil, nil, err
 	}
 	// Where it runs (docs/stacks/platforms.md). The rules read a chart only
 	// when the target's container service is built.
@@ -538,12 +544,17 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
+		var secretLines []string
 		switch {
 		case there == nil:
-			needLines = append([]string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}, needLines...)
+			secretLines = []string{fmt.Sprintf("image pull Secret %s: made for %s from registry.username and registry.password", name, s.RegistryHost())}
 		case !bytes.Equal(there[".dockerconfigjson"], config):
-			needLines = append([]string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}, needLines...)
+			secretLines = []string{fmt.Sprintf("image pull Secret %s: the sign-in to %s changed", name, s.RegistryHost())}
 		}
+		if line := ghcrOAuthToken(w.name, s, "the image pull Secret "+name); line != "" && secretLines != nil {
+			secretLines = append(secretLines, line)
+		}
+		needLines = append(secretLines, needLines...)
 	}
 
 	// The application's service account, and the stack identity it takes:
@@ -581,7 +592,15 @@ func (clusterPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error)
 	needLines = append(needLines, unused...)
 
 	// What is there now: the Helm release, its values and the Secrets.
-	return w.diffInstalled(ctx, w.clusterStack(), needLines)
+	lines, err := w.diffInstalled(ctx, w.clusterStack(), needLines)
+	if err == nil && len(lines) > 0 {
+		// Before anything is written: objects that belong to no
+		// namespace, which this context may not make.
+		if refused := w.clusterScopedRefusal(ctx); refused != nil {
+			return nil, refused
+		}
+	}
+	return lines, err
 }
 
 // stackProblems is every reason a planned stack cannot be deployed as
@@ -861,28 +880,7 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 	}
 	defer os.RemoveAll(staging)
 	pull := []string{"pull", s.Release, "--version", s.Version, "--untar", "--untardir", staging}
-	if s.Registry != nil {
-		// Helm signs in with a registry file of its own for this one pull:
-		// the person's own Helm sign-ins are neither read nor changed, and
-		// the password reaches Helm on its standard input.
-		host, user, password, err := registrySignIn(s)
-		if err != nil {
-			return "", err
-		}
-		dir, err := os.MkdirTemp("", "differently-registry-*")
-		if err != nil {
-			return "", err
-		}
-		defer os.RemoveAll(dir)
-		config := filepath.Join(dir, "config.json")
-		if _, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
-			// Helm's own words are left out: they are about a credential.
-			return "", fmt.Errorf("helm could not sign in to %s with registry.username and registry.password: check both, and that the password may read packages there", host)
-		}
-		pull = append(pull, "--registry-config", config)
-	}
-	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
-	if _, err := installExec(ctx, "pull the chart "+s.Release, nil, "helm", pull...); err != nil {
+	if err := helmPull(ctx, name, s, pull); err != nil {
 		return "", err
 	}
 	dir := pulledChart(staging)
@@ -896,6 +894,47 @@ func stackChart(ctx context.Context, file, root, name string, s chart.Stack) (st
 		return "", err
 	}
 	return filepath.Join(into, filepath.Base(dir)), nil
+}
+
+// helmPull runs helm pull for stack name's chart with a registry file of
+// its own (helmRegistryFile), which holds the stack's registry sign-in, or
+// nothing when it gives none: the person's own Helm and Docker sign-ins are
+// neither read nor changed, so a stale one saved for the same registry
+// cannot break the pull. The password reaches Helm on its standard input.
+// A registry's 401 or 403 is said as the sign-in to give.
+func helmPull(ctx context.Context, name string, s chart.Stack, pull []string) error {
+	dir, config, remove, err := helmRegistryFile()
+	if err != nil {
+		return err
+	}
+	defer remove()
+	ctx = withCommandEnv(ctx, "DOCKER_CONFIG="+dir)
+	host, repo := ociRepository(s.Release)
+	what := "the chart " + s.Release + " " + s.Version
+	if s.Registry != nil {
+		var user, password string
+		if host, user, password, err = registrySignIn(s); err != nil {
+			return err
+		}
+		if out, err := runInstallCommand(ctx, []byte(password), "helm", "registry", "login", host, "--username", user, "--password-stdin", "--registry-config", config); err != nil {
+			// Helm's own words are left out: they are about a credential.
+			// Only the status they name is kept.
+			status, _ := helmRefusal(append(out, err.Error()...))
+			return registryRefusal(name, s, host, repo, what, status, true)
+		}
+	}
+	fmt.Fprintf(stackProgress, "Pulling %s %s\n", s.Release, s.Version)
+	out, err := runInstallCommand(ctx, nil, "helm", append(pull, "--registry-config", config)...)
+	if err == nil {
+		return nil
+	}
+	if status, refused := helmRefusal(append(out, err.Error()...)); refused {
+		return registryRefusal(name, s, host, repo, what, status, s.Registry != nil)
+	}
+	if problem := commandProblem(string(out)); problem != "" {
+		return fmt.Errorf("pull the chart %s: %s", s.Release, problem)
+	}
+	return fmt.Errorf("pull the chart %s: %w", s.Release, err)
 }
 
 // registrySignIn reads a stack's registry sign-in from its references.
@@ -913,10 +952,10 @@ func registrySignIn(s chart.Stack) (host, user, password string, err error) {
 		}
 		v, err := readCredential(f.ref)
 		if err != nil {
-			return "", "", "", fmt.Errorf("registry.%s: %w", f.field, err)
+			return "", "", "", unreadRegistryRef(s, f.field, f.ref, err)
 		}
 		if *f.into = strings.TrimSpace(v); *f.into == "" {
-			return "", "", "", fmt.Errorf("registry.%s: %s is empty", f.field, f.ref)
+			return "", "", "", unreadRegistryRef(s, f.field, f.ref, fmt.Errorf("%s is empty", f.ref))
 		}
 	}
 	return host, user, password, nil
@@ -1005,7 +1044,7 @@ func helmRelease(ctx context.Context, kube, namespace, name, chartName string) (
 	// the states are named.
 	out, err := toolRun(ctx, "helm", "list", "--kube-context", kube, "--namespace", namespace, "--filter", "^"+name+"$", "--deployed", "--failed", "--pending", "--uninstalling", "-o", "json")
 	if err != nil {
-		return nil, fmt.Errorf("helm could not read the cluster: %w", err)
+		return nil, kubeAt(kube, fmt.Errorf("helm could not read the cluster: %w", err))
 	}
 	var list []struct {
 		Name   string `json:"name"`

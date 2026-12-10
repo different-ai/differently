@@ -100,3 +100,20 @@ func TestAdapterOwnershipConventions(t *testing.T) {
 		}
 	}
 }
+
+// A cloud that returns nothing to scan says which role lets the account
+// see a project or subscription, not only that nothing came back.
+func TestNoScopesNamesTheRoleThatShowsAProject(t *testing.T) {
+	got := noScopes("GCP", "dev-runner@acme-prod.iam.gserviceaccount.com")
+	for _, want := range []string{"dev-runner@acme-prod.iam.gserviceaccount.com can see no project", "resourcemanager.projects.get", "--member=serviceAccount:dev-runner@acme-prod.iam.gserviceaccount.com --role=roles/browser", "roles/cloudasset.viewer"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("GCP lacks %q: %s", want, got)
+		}
+	}
+	if got := noScopes("GCP", ""); !strings.Contains(got, "This account can see no project") || !strings.Contains(got, "--member=user:ACCOUNT") {
+		t.Errorf("GCP with no account: %s", got)
+	}
+	if got := noScopes("Azure", ""); !strings.Contains(got, "Reader role") {
+		t.Errorf("Azure: %s", got)
+	}
+}

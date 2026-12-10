@@ -129,6 +129,10 @@ func ListTags(ctx context.Context, client *http.Client, ref, user, password stri
 		link := resp.Header.Get("Link")
 		status := resp.Status
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, &registry.Refused{Status: resp.StatusCode, SignedIn: user != "",
+				Message: fmt.Sprintf("the registry %s answered %s for the tags of %s", host, status, repo)}
+		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("the registry %s answered %s for the tags of %s", host, status, repo)
 		}

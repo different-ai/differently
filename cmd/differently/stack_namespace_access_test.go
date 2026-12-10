@@ -100,6 +100,11 @@ func TestTheUpdaterRefusedByTheClusterSaysWhy(t *testing.T) {
 	if strings.Contains(said, "s3cret") || strings.Contains(said, "groups=") {
 		t.Fatalf("the refusal carries more than the refusal:\n%s", said)
 	}
+	// No role in the namespace lets a person grant the updater's rights:
+	// edit and view hold no roles, so neither is suggested.
+	if strings.Contains(said, "--clusterrole=") || strings.Contains(said, "kubectl create role") {
+		t.Errorf("a refused grant is said as a role to ask for:\n%s", said)
+	}
 }
 
 func TestRBACRefusals(t *testing.T) {

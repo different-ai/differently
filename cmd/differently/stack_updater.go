@@ -322,16 +322,7 @@ func updaterGrantsRefusal(ctx context.Context, kube, ns string, grants []map[str
 // bindings, and grant everything in the namespace, by holding it or by
 // the escalate verb. kubectl auth can-i answers no with exit status 1.
 func roleRefusal(ctx context.Context, kube, ns string) string {
-	can := func(verb, resource string) (yes, known bool) {
-		out, err := toolRun(ctx, "kubectl", "--context", kube, "auth", "can-i", verb, resource, "--namespace", ns)
-		switch {
-		case err == nil:
-			return strings.TrimSpace(out) == "yes", true
-		case err.Error() == "exit status 1":
-			return false, true
-		}
-		return false, false
-	}
+	can := func(verb, resource string) (yes, known bool) { return kubeCanI(ctx, kube, verb, resource, ns) }
 	for _, r := range []string{"roles.rbac.authorization.k8s.io", "rolebindings.rbac.authorization.k8s.io"} {
 		if yes, known := can("create", r); known && !yes {
 			return fmt.Sprintf("kubectl context %s may not create %s in the namespace %s", kube, strings.Split(r, ".")[0], ns)

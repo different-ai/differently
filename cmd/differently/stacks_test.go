@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,6 +69,16 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// forbidden is the API server's refusal Helm prints for a read of the
+	// release, "" when the context may read it.
+	forbidden string
+	// rendered is what helm template prints; "" makes it fail.
+	rendered string
+	// mayNot are the "verb resource" pairs kubectl auth can-i answers no.
+	mayNot map[string]bool
+	// namespaceRefused are the namespaces whose kubectl get namespace the
+	// context is refused, with the API server's refusal.
+	namespaceRefused map[string]string
 	// namespaces are there before anything is applied; a Namespace
 	// applied is there after.
 	namespaces []string
@@ -82,6 +93,13 @@ type fakeCluster struct {
 	// rolledBack is the description of the revision a rollback went back
 	// to, and attempted the version it rolled back from; "" before one.
 	rolledBack, attempted string
+}
+
+// fakeSignedIn says a helm call reads a registry file that helm registry
+// login wrote, not the empty one each pull gets.
+func fakeSignedIn(args []string) bool {
+	b, err := os.ReadFile(flag(args, "--registry-config"))
+	return err == nil && strings.Contains(string(b), "signed-in")
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
@@ -120,6 +138,16 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	switch {
 	case command == "kubectl config get-contexts -o name":
 		return strings.Join(f.contexts, "\n"), nil
+	case name == "helm" && f.forbidden != "" && slices.Contains([]string{"list", "history", "get", "status"}, args[0]):
+		return "", errors.New(f.forbidden)
+	case name == "helm" && args[0] == "template" && f.rendered != "":
+		return f.rendered, nil
+	case name == "kubectl" && len(args) == 6 && args[2] == "auth" && args[3] == "can-i":
+		if f.mayNot[args[4]+" "+args[5]] {
+			// kubectl prints no and exits 1.
+			return "", exec.Command("sh", "-c", "exit 1").Run()
+		}
+		return "yes", nil
 	case name == "kubectl" && strings.Contains(command, " auth can-i "):
 		// A context whose role covers only the namespace makes no roles;
 		// kubectl answers no with exit status 1.
@@ -237,6 +265,9 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return strings.Join(out, "\n"), nil
 	case name == "kubectl" && strings.Contains(command, " get namespace ") && strings.HasSuffix(command, " --ignore-not-found -o name"):
 		ns := args[len(args)-4]
+		if refusal, ok := f.namespaceRefused[ns]; ok {
+			return "", errors.New(refusal)
+		}
 		if slices.Contains(f.namespaces, ns) || slices.Contains(f.applied, "Namespace /"+ns) {
 			return "namespace/" + ns, nil
 		}
@@ -401,12 +432,14 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		// A private registry: the password comes on standard input.
 		f.logins = append(f.logins, string(input))
 		if string(input) == "wrong" {
-			return errors.New("Error: unauthorized: " + string(input))
+			// What Helm 4 prints, with the password in place of the
+			// registry's words, so a test sees it if it is ever printed.
+			return errors.New(`Error: login attempt to "ghcr.io" failed: response status code 401: unauthorized: ` + string(input))
 		}
-		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{}}`), 0o600)
+		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{"`+args[2]+`":{"auth":"signed-in"}}}`), 0o600)
 	case name == "helm" && args[0] == "pull" && flag(args, "--destination") != "":
-		if f.private && flag(args, "--registry-config") == "" {
-			return errors.New("Error: unauthorized")
+		if f.private && !fakeSignedIn(args) {
+			return errors.New(`Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/acme/charts/notes/manifests/1.4.2": response status code 403: denied: denied`)
 		}
 		v := flag(args, "--version")
 		archive := f.archives[v]
@@ -451,8 +484,8 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		}
 		return nil
 	case name == "helm" && args[0] == "pull":
-		if f.private && flag(args, "--registry-config") == "" {
-			return errors.New("Error: unauthorized")
+		if f.private && !fakeSignedIn(args) {
+			return errors.New(`Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/acme/charts/notes/manifests/1.4.2": response status code 403: denied: denied`)
 		}
 		// The chart registry holds the example chart.
 		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
@@ -820,11 +853,21 @@ func TestAPrivateRegistryGetsASignInAndAPullSecret(t *testing.T) {
 	}
 
 	// A sign-in the registry refuses: Helm's own words, which may repeat
-	// what it was given, are not shown.
+	// what it was given, are not shown. What is is which sign-in, and the
+	// commands that give a token that may read the chart.
 	t.Setenv("REGISTRY_TOKEN", "wrong")
 	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, body))
-	if !strings.Contains(out, "helm could not sign in to ghcr.io with registry.username and registry.password") || strings.Contains(out, "unauthorized: wrong") {
-		t.Errorf("diff with a refused sign-in:\n%s", out)
+	for _, want := range []string{
+		"ghcr.io did not accept the sign-in in registry.username (env:REGISTRY_USER) and registry.password (env:REGISTRY_TOKEN) (401) for the chart oci://ghcr.io/acme/charts/notes 1.4.2",
+		"gh auth refresh -h github.com -s read:packages",
+		`export REGISTRY_TOKEN="$(gh auth token)"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff with a refused sign-in lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "unauthorized: wrong") {
+		t.Errorf("diff with a refused sign-in repeats what helm was given:\n%s", out)
 	}
 }
 

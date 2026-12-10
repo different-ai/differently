@@ -179,8 +179,8 @@ func (e *Engine) stateBucketExists(ctx context.Context, c Config) (bool, error) 
 	case strings.Contains(text, "404") || strings.Contains(text, "Not Found") || strings.Contains(text, "not found") || strings.Contains(text, "NoSuchBucket"):
 		return false, nil
 	case strings.Contains(text, "403") || strings.Contains(text, "Forbidden") || strings.Contains(text, "does not have storage.buckets.get access"):
-		return false, refuse("Sign in to the account that owns it, or remove it if it is not yours to keep.",
-			"The state bucket %s exists and this sign-in may not use it, or it belongs to another account.", bucket)
+		message, fix := StateBucketRefusal(c.Target.Cloud, bucket, c.Target.Account, text)
+		return false, refuse(fix, "%s", message)
 	}
 	return false, cliProblem(c, text, err)
 }
@@ -389,3 +389,30 @@ func cliProblem(c Config, stderr string, err error) error {
 	}
 	return fmt.Errorf("aws: %s", lastLines(stderr, err))
 }
+
+// StateBucketRefusal is what to say when a target's state bucket exists
+// and the sign-in was refused it (403): which account, the permission the
+// cloud's CLI named, and the roles on that one bucket that let it read the
+// state and hold its lock. owner is the project or account the bucket is
+// in. The bucket holds the target's state, so removing it is never the fix.
+func StateBucketRefusal(cloud, bucket, owner, stderr string) (message, fix string) {
+	if cloud == "gcp" {
+		who, member, lacks := "this sign-in", "user:ACCOUNT", ""
+		if m := gcsRefusedRE.FindStringSubmatch(stderr); m != nil {
+			who, member, lacks = m[1], "user:"+m[1], " (it lacks "+m[2]+")"
+			if strings.HasSuffix(m[1], ".gserviceaccount.com") {
+				member = "serviceAccount:" + m[1]
+			}
+		}
+		message = fmt.Sprintf("The state bucket %s exists and %s may not use it%s. It holds the OpenTofu state Differently keeps for this target, so it stays.", bucket, who, lacks)
+		fix = fmt.Sprintf("Ask an owner of project %s to run gcloud storage buckets add-iam-policy-binding gs://%s --member=%s --role=roles/storage.objectUser, which reads the state and writes its lock, and the same with --role=roles/storage.legacyBucketReader, which gives storage.buckets.get for this check. Or sign in as an account that has them.", owner, bucket, member)
+		return message, fix
+	}
+	message = fmt.Sprintf("The state bucket %s exists and this sign-in may not use it, or it belongs to an account other than %s. It holds the OpenTofu state Differently keeps for this target, so it stays.", bucket, owner)
+	fix = fmt.Sprintf("Ask an administrator of account %s for s3:ListBucket on arn:aws:s3:::%s and s3:GetObject, s3:PutObject and s3:DeleteObject on arn:aws:s3:::%s/*, which read the state and hold its lock. Or sign in as an identity that has them.", owner, bucket, bucket)
+	return message, fix
+}
+
+// gcsRefusedRE is the account and permission in Cloud Storage's refusal:
+// "sa@p.iam.gserviceaccount.com does not have storage.buckets.get access".
+var gcsRefusedRE = regexp.MustCompile(`([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+) does not have ([a-z]+\.[A-Za-z.]+) access`)

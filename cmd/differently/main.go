@@ -1278,9 +1278,13 @@ func orgCreate(c context.Context, cl *client.Client, name, firstProject string, 
 }
 
 func doctorCmd() *cobra.Command {
-	return &cobra.Command{Use: "doctor", Short: "Check connectivity, credentials and the tools installed beside the CLI", RunE: func(cmd *cobra.Command, _ []string) error {
+	doctor := &cobra.Command{Use: "doctor", Short: "Check connectivity, credentials and the tools installed beside the CLI", RunE: func(cmd *cobra.Command, _ []string) error {
 		// The tools first: they are on this machine, whatever the server says.
 		printToolChecks(os.Stdout, toolsReport(cmd.Context()))
+		// Then the sign-ins the setup file's stacks deploy with.
+		if file, err := setupFilePath(cmd, "file"); err == nil {
+			printSignInChecks(cmd.Context(), os.Stdout, file)
+		}
 		s := load()
 		c := client.New(s.URL, s.APIKey)
 		var v api.VersionInfo
@@ -1306,4 +1310,6 @@ func doctorCmd() *cobra.Command {
 		}
 		return nil
 	}}
+	doctor.Flags().StringP("file", "f", defaultApplyFile, "the setup file whose stacks' sign-ins are checked (default: the installation's differently.yaml)")
+	return doctor
 }
