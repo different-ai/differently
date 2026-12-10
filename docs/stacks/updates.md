@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster (with an [identity on the cloud](#a-stack-with-managed-needs) for a stack's managed needs on AWS, Google Cloud and Azure), and the switch in the local console. [What is not built](#what-is-not-built). |
+| Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster (with an [identity on the cloud](#a-stack-with-managed-needs) for a stack's managed needs on AWS, Google Cloud and Azure), and the switch in the local console. Every report says why a newer version waits and what to change or run. [What is not built](#what-is-not-built). |
 | Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version, the updater's objects and its identity on each cloud against a fake cluster with real Helm and fake cloud CLIs; the console switch in a browser. On a real GKE cluster on 2026-12-10, with OpenWork's signed feed: the in-cluster updater reading and verifying the feed and refusing a version that asked for more, `update --check`, and `update --accept-downtime` with its watch. Not yet: an update the updater takes on its own, a rollback, or an updater identity in a real cloud account ([how it was checked](#how-it-was-checked)). |
 
 An application installed in a customer's own cloud is hard to keep current.
@@ -136,24 +136,77 @@ Four things decide what code runs. Each can be pinned.
 
 ## When an update waits for you
 
-`differently update --check` says what the updater would do now, what the
-last update did, and why it skips each newer version. The same lines are in
-the updater's job log and in the stack's update record: the ConfigMap
-`<stack>-updates` on a cluster, and `stacks/<stack>/updates.json` in the
-target's bucket on a container service.
+Every place that reports an update says why a newer version was not taken,
+and what to change or run so it can be: `differently update`, `update
+--check`, `update --due` and the updater's job log, `differently status`, and
+the **Updates** section of the stack on the local console's Applications
+page. They say it in the same words, because they read the same record: the
+ConfigMap `<stack>-updates` on a cluster, and `stacks/<stack>/updates.json`
+in the target's bucket on a container service. Each command names the
+stack, such as `differently update --accept-downtime openwork`.
+
+`differently update -o json` and `differently status -o json` give the same
+as data, so an agent can act on it. Each element of `update -o json` also
+has `ok` (nothing waits for a person and nothing failed), `reasons` (each
+`{code, text, subject}`, with a code such as `setup-file-change`,
+`downtime-not-accepted` or `feed-refused` that stays the same between
+releases) and `next` (the commands that move it on). Each newer version
+that waits for a person is an entry of `waiting`:
+
+| Field | Says |
+|---|---|
+| `version` | The version that waits; none for `feed`. |
+| `reason` | `settings`, `asks`, `downtime`, `held`, `updater`, `record`, `refused` or `feed`: the rows below. |
+| `why` | Why, in a sentence or two. |
+| `do` | The steps that move the stack on, in order. |
+| `command` | The command that takes the version once the steps before it are done. |
+| `inWindow` | For `downtime` on a stack with `updates.auto`: the command that leaves it to the updater, inside the window ([downtime](#downtime)). |
+| `setup`, `edit` | For `settings`: what the new version dropped and asks for now, read from the installed version's `stack.yaml` and the new one's, and the change to the setup file as lines. A value is never shown. |
+| `downtime` | For `downtime`: each reason, in `diff`'s words. |
+| `problems` | For `refused` and `feed`, the items of the reason, such as each item of the chart contract a version fails; otherwise the planner's own words, when they say more. |
+
+| Reason | What it says | What to do |
+|---|---|---|
+| `settings` | `0.18.79 is ready, and its description changes the settings stack openwork gives …: 0.18.79 no longer asks for inputs mailHost, mailPort, mailSecure and mailUser, Secret key SMTP_PASS; 0.18.79 now asks for Secret key EMAIL_URL` | Change the stack's entry as the lines under the first step say: what to remove, and what to add (a key as a credential reference). Then `differently update --check STACK` and `differently update STACK`. With the updater in the cluster, `differently apply` afterwards: the updater reads the copy of the setup file the last apply gave it. |
+| `asks` | `1.5.0 is ready and asks for Secret key SMTP_PASSWORD (you supply it) …` (or a need or a part) | The new version needs something the installed one did not, which only a person can decide. Give it in the setup file when it needs a value (the first step says whether the file gives it already), read `differently update --check STACK`, then run `differently update STACK`. The range and the switch stay as they are. |
+| `downtime` | `0.18.79 is ready and needs your OK because it stops the application for its migration (rolling: false)` | `differently update --accept-downtime STACK` takes it now. On a stack with `updates.auto`, `differently update --accept-downtime --in-window STACK` lets the updater take it in its next window ([downtime](#downtime)). |
+| `held` | `1.5.0 is held: the update to it on … did not stay healthy and was rolled back (…)` | Find out why (the job log, the application's logs). When it is fixed, or the author says it is safe, `differently update --retry STACK`. Otherwise wait for the next release: newer versions are still tried. |
+| `updater` | `1.5.0 is ready, and the updater in the cluster cannot install it: …` | Take it from a machine of yours with `differently update STACK`, or set `updates.runner: external`. |
+| `record` | `there is no record of what the installed version asks` | The stack was installed before updates were recorded: `differently apply` once. |
+| `refused` | `1.5.1 cannot be installed: …` | The chart, its registry or the platform refused it. A chart that fails the [chart contract](chart-contract.md) lists each item it fails: tell its author. A chart whose sha256 differs from the feed's was changed after it was signed, or the registry serves another: tell its author and check `release`. Either way another signed version in the range is still taken. Otherwise `differently update --check STACK` says the whole reason. When a need's cloud call fails in the updater in the cluster and reads from your machine, the updater's identity lost a right or its binding: `differently apply --stack STACK` gives it again. A refusal the needs explain themselves, such as a Workload Identity binding that is gone, says only its own fix. |
+| `feed` | `No version is taken: the update feed …: …` | The feed was refused, so nothing it lists is installed, and the command fails. Signed by a key the stack does not trust: ask the author, through a channel you already trust, whether they sign with a new key, and add it to `updates.keys` (or the chart's `update.keys`). A signature that does not match, an older copy, or an expired feed: tell the author, and check `updates.feed` names their feed. |
+
+Some newer versions are not waiting for anyone, and are only named:
 
 | What it says | Why | What to do |
 |---|---|---|
 | `outside its window` | | Nothing. |
-| `1.5.0 asks for key SMTP_PASSWORD …` (or a need, an input, a part) | The new version needs something the installed one did not, which only a person can decide. | Give it in the setup file when it needs a value, read `differently update --check`, then run `differently update`. The range and the switch stay as they are. |
-| `1.5.0 needs downtime (…), which a person decides` | The new version stops the application for a while: its migration is not rolling, or the platform's rollout cannot keep the old version serving ([downtime](#downtime)). | Read `differently update --check`, then `differently update`, which asks at a terminal, or `differently update --accept-downtime`. |
-| `1.5.0: held, an earlier update to it failed` | An update to it failed or did not stay ready. The `last:` line says how. | Find out why (the job log, the application's logs). When it is fixed, or the author says it is safe, `differently update --retry`. Otherwise wait for the next release: newer versions are still tried. |
 | `1.5.0: takes updates from 1.4.5 on` | The author requires a version in between. | Nothing: the updater tries the older versions first, so a stack far behind moves through them. |
 | `1.5.0: rolling out to 25% of installations, and not yet to this one` | A staged rollout, which a person's `differently update` keeps to as well. | Nothing: it arrives as the author raises the percentage. To take it now, write `version: 1.5.0` with `auto` off and apply. |
+| `2.0.0: outside the range ^1.4.0` | Your range stops before it. | Nothing, or write a range that takes it once you have read its release notes. |
 | `the installed 1.4.3 was yanked by its author` | The author withdrew it. | Nothing: the updater takes the next version the range allows. |
-| `there is no record of what the installed version asks` | The stack was installed before updates were recorded. | `differently apply` once. |
-| A feed error: expired, signed by no trusted key, an older sequence, another chart | The feed cannot be trusted, so nothing is installed. | Tell the author. Check `updates.feed` if you set one. |
+| `the installed 1.4.3 is not in the signed feed` | The author removed it from the feed, or never listed it. | Nothing, unless that is unexpected: then ask the author. |
+| `the installed 1.1.0 is outside the range ^0.9.0` | The range was changed to leave out the installed version, and an update only moves forward. | Write a range that holds it, such as `^1.1.0`; `differently diff` says what the range deploys as written. |
+| `chart: … 1.5.0 is sha256:…, the sha256 the signed feed (number 7) gives it` | The chart pulled is the one the author signed. | Nothing. |
 | `this release (…) needs rights the updater's identity on … was not given` | The updater's own release needs more on the cloud than the person's apply gave its identity ([below](#when-the-updater-needs-more-rights)). | `differently apply`, which shows the new grants on `updater:` lines and gives them. |
+
+### The updater's copy of the setup file
+
+The updater in the cluster reads a copy of the stack's entry, and of the
+files it names, that the last `differently apply` gave it. A change to the
+setup file reaches it only with the next apply. Apply records a digest of
+the copy on the updater's CronJob, and `differently status` and a person's
+`differently update` compare it with the file: when they differ they say
+`the updater's copy of the setup file is older than the file … differently
+apply --stack STACK refreshes it`, and `status -o json` gives
+`updaterCopyOlder: true`.
+
+A change to the entry that only a newer version takes (a setting that
+version renamed, say) cannot be applied while the installed version refuses
+it: `diff` and `apply` keep the installed version while it is in the range,
+and say so, with `differently update STACK` as what crosses to the newer
+one. Take it with `differently update`, then `differently apply` refreshes
+the updater's copy.
 
 To stop updates, turn the switch off (or remove `auto: true`) and apply:
 on a cluster the CronJob goes, an external runner leaves the stack alone
@@ -166,11 +219,35 @@ A version whose update stops the application for a while waits for a
 person, as `diff` and `apply` treat it ([downtime](deploy.md#downtime)):
 its chart says the migration is not rolling (`update.migration.rolling:
 false`), or the platform reports a rollout that cannot keep the old version
-serving. The updater (`--due`) never takes it, and says why; it still tries
-older versions in the range that need none. `differently update --check`
-shows the `downtime:` lines. A person runs `differently update`, which asks
-at a terminal, or `differently update --accept-downtime` where there is
-none. `--due --accept-downtime` is refused.
+serving. The updater (`--due`) never takes it on its own, and says why; it
+still tries older versions in the range that need none. `differently update
+--check` shows the `downtime:` lines. A person runs `differently update
+STACK`, which asks at a terminal, or `differently update --accept-downtime
+STACK` where there is none. `--due --accept-downtime` is refused.
+
+A person can also accept it ahead of time, so the updater takes it inside
+the window, when nobody is watching:
+
+```sh
+differently update --accept-downtime --in-window openwork
+```
+
+It changes nothing now. It reads the feed, chooses the version the updater
+would take, as the updater chooses, and writes into the stack's update
+record that a person accepted that version's downtime: the version, its
+chart's sha256 from the signed feed, each reason, when and by whom. In the
+window the updater takes that version only when all three still match. A
+newer version, another chart under the same number, or another reason (the
+platform's rollout, a move between platforms) waits for a person again:
+the updater withdraws an acceptance of that version that no longer
+matches, and its hold says what changed. The acceptance is written spent
+before the update that uses it starts, so it is used once whatever
+happens, and an apply that installs that version or a later one drops it.
+`--in-window` needs `updates.auto` and a signed feed, and refuses a version
+the updater would leave for another reason (one that asks for more, say).
+`differently status` and the console say the acceptance instead of asking
+again, only while it still matches the version's chart and every reason it
+waits for.
 
 ## What one update does
 
@@ -533,7 +610,7 @@ new key alone.
 | An exact version checked against the feed | An exact version is pulled as Helm pulls it; the sha256 check applies to versions taken from a range. |
 | More than one signature required (a threshold) | One trusted key's signature is enough. |
 | Notifications | The result is in the stack's update record (the ConfigMap `<stack>-updates` on a cluster, `stacks/<stack>/updates.json` in the target's bucket on a container service), `differently update --check` and the job's log. Nothing is sent. |
-| The last result on the console page | The page shows the switch and the window, not what the last update did. |
+| A button on the console page | The page says each version that waits, why, and the command to run, and what the last update did. It runs no update itself: accepting downtime, retrying or updating is a command. |
 | A newer version in `diff` when nothing else changed | `diff` shows the line only beside another change; `differently update --check` always shows it. |
 | Pod restarts in the watch | The watch reads readiness only: a pod that restarts and comes back ready passes. |
 | Updating Differently itself | Covers stacks only. |
@@ -553,7 +630,28 @@ packaged by real Helm, tests run:
 - a version that asks for more, waiting for the updater and taken by a
   person;
 - a version that needs downtime, left by the updater, shown by `--check`,
-  refused without a terminal and taken with `--accept-downtime`;
+  refused without a terminal and taken with `--accept-downtime`; the same
+  reason and commands in the record, `differently status` and `-o json`;
+  downtime accepted ahead with `--in-window` and taken by the updater
+  once, and an acceptance for another version, chart or reason taking
+  nothing;
+- a version whose `stack.yaml` traded a part's inputs and password for one
+  URL key (OpenWork's mail change), with the change to the setup file read
+  from both descriptions in the updater's run, `--check -o json`, the
+  record and `differently status`, and a person's update taking it once the
+  file is changed;
+- the console's Updates section showing what waits and the acceptance,
+  read from the record in the fake cluster;
+- `diff` naming `differently update STACK` when the installed version
+  refuses an entry written for a newer one; the chart's sha256 line; no
+  second restart when the update replaced the pods after the Secret was
+  written;
+- a feed signed by a key the stack does not trust, an older feed, a
+  tampered chart and a chart that fails the contract, each saying what to
+  do; a range that leaves out the installed version, and the installed
+  version taken out of the feed;
+- the updater's copy of the setup file called older in `status` and
+  `update` after the file changed, and refreshed by `apply`;
 - the updater's objects, its image by digest, and its removal;
 - the updater identity on AWS, Google Cloud and Azure against fake cloud
   CLIs and a fake Terraform: the plan `diff` shows, the order `apply`

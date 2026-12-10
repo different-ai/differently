@@ -244,7 +244,8 @@ func TestUpdateAStackOnAContainerService(t *testing.T) {
 			// a person, who takes it with --accept-downtime.
 			p.release("1.5.2", nil)
 			svc.rollout = "the fake platform replaces every task at once"
-			if out := mustCLI(t, "update", "-f", file, "--due"); svc.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "needs downtime") || !strings.Contains(out, "a person decides") {
+			if out := mustCLI(t, "update", "-f", file, "--due"); svc.stacks["notes"].version != "1.5.0" || !strings.Contains(out, "1.5.2 is ready and needs your OK because its rollout stops the application") ||
+				!strings.Contains(out, "downtime: the fake platform replaces every task at once") || !strings.Contains(out, "Take it now: differently update --accept-downtime notes") {
 				t.Fatalf("downtime waits for a person:\n%s", out)
 			}
 			if out := mustCLI(t, "update", "-f", file, "--accept-downtime"); svc.stacks["notes"].version != "1.5.2" {

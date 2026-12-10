@@ -720,17 +720,24 @@ signed update feed. A stack that has `ci` cannot have it (Task H).
 3. Check:
 
    ```bash
-   differently update --check
+   differently update --check -o json
    ```
 
    It says what the updater would do now, what the last update did and why
-   it skips each newer version.
+   it skips each newer version. Under `waiting` is each newer version that
+   waits for a person: its `reason`, `why`, the steps in `do` and the
+   `command` that takes it. `differently status -o json` reads the same from
+   the stack's update record.
 
-What waits for a person: a version that asks for something new (a need, an
-input or a Secret key), a version that needs downtime, and a version that
-failed. `differently update` takes such a version once the file gives what
-it asks for, `--accept-downtime` takes the downtime, and `--retry` tries a
-failed version again. A range without `auto` is also useful: a person runs
+What waits for a person: a version whose `stack.yaml` changed the settings
+the stack's entry gives (`reason: settings`, with the setup file's change
+in `edit`), a version that asks for something new (a need, an input or a
+Secret key), a version that needs downtime, and a version that failed.
+`differently update STACK` takes such a version once the file gives what it
+asks for, `--accept-downtime` takes the downtime, and `--retry` tries a
+failed version again. Downtime is the person's yes: `--accept-downtime
+--in-window` records it for the updater to take inside the window, and
+changes nothing now. A range without `auto` is also useful: a person runs
 `differently update` when they want the newest version it allows.
 
 A chart's author signs the feed with `differently feed keygen`, `add`,

@@ -446,8 +446,12 @@ func (d *Description) Plan(name string, s Stack, on platform.Name) *Deployment {
 		}
 	}
 	for _, in := range sortedKeys(eff.Inputs) {
-		if s.Inputs[in] == "" && !eff.Inputs[in].Optional {
-			bad("inputs.%s: %s", in, eff.Inputs[in].Description)
+		if def := eff.Inputs[in]; s.Inputs[in] == "" && !def.Optional {
+			example := ""
+			if def.Example != "" {
+				example = fmt.Sprintf(" For example: %s: %q", in, def.Example)
+			}
+			bad("inputs.%s: not given, and the chart needs it: %s%s", in, sentenceEnd(def.Description), example)
 		}
 	}
 	if len(eff.Addresses) > 0 {
@@ -1298,4 +1302,13 @@ func random(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// sentenceEnd ends words with a full stop when they end with none.
+func sentenceEnd(words string) string {
+	words = strings.TrimSpace(words)
+	if words == "" || strings.HasSuffix(words, ".") || strings.HasSuffix(words, "?") || strings.HasSuffix(words, "!") {
+		return words
+	}
+	return words + "."
 }

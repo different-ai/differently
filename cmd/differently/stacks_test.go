@@ -72,6 +72,9 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
+	// recordAtUpgrade is the stack's update record as the last helm
+	// upgrade found it.
+	recordAtUpgrade string
 	// forbidden is the API server's refusal Helm prints for a read of the
 	// release, "" when the context may read it.
 	forbidden string
@@ -304,7 +307,9 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		if f.notReady {
 			ready = 0
 		}
-		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"notes-web"},"spec":{"replicas":1},"status":{"readyReplicas":%d}}`, ready), nil
+		// The pod template follows the chart's version, as an image tag
+		// does: an update to another version replaces the pods.
+		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"notes-web"},"spec":{"replicas":1,"template":{"metadata":{"labels":{"version":%q}}}},"status":{"readyReplicas":%d}}`, f.version, ready), nil
 	}
 	// Nothing of the stack is on ECS: a first install on the cluster asks
 	// every other built platform (installedElsewhere).
@@ -525,6 +530,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		// The chart registry holds the example chart.
 		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
 	case name == "helm" && args[0] == "upgrade":
+		f.recordAtUpgrade = f.objects["ConfigMap notes/notes-updates"]
 		values := map[string]any{}
 		for i, a := range args {
 			if a == "--values" {
@@ -1031,7 +1037,7 @@ func TestAStackThatCannotBeDeployedBlocksApply(t *testing.T) {
 		{"a managed database on a bare context", "    profile: small\n    inputs: {address: notes.acme.com}\n", []string{"lab"}, nil,
 			[]string{"! stack/notes", "needs.database: a managed mysql is created in a target's cloud account, and this stack names only a kubectl context"}},
 		{"an input left out", "    profile: evaluation\n", []string{"lab"}, nil,
-			[]string{"inputs.address: The address people will open the notes at"}},
+			[]string{"inputs.address: not given, and the chart needs it: The address people will open the notes at"}},
 		{"a registry sign-in written out", evaluation + "    registry: {host: ghcr.io, username: acme-bot, password: env:TOKEN}\n", []string{"lab"}, nil,
 			[]string{"registry.username: give a credential reference (env:NAME or file:/path), never the value"}},
 		{"a registry with no host", evaluation + "    registry: {username: env:HOME, password: env:HOME}\n", []string{"lab"}, nil,

@@ -100,8 +100,15 @@ type updateStore struct {
 	// Next is the newest version the feed allowed at the last check, "" when
 	// the stack was current.
 	Next string `json:"next,omitempty"`
-	// Notes are why newer versions were not taken at the last check.
+	// Notes are why newer versions were not taken at the last check, one
+	// line each.
 	Notes []string `json:"notes,omitempty"`
+	// Waiting are the newer versions the last check left for a person:
+	// why, and what to do (update_holds.go).
+	Waiting []updateHold `json:"waiting,omitempty"`
+	// DowntimeAccepted is downtime a person accepted for the updater to
+	// take inside the window, nil when none is.
+	DowntimeAccepted *downtimeAcceptance `json:"downtimeAccepted,omitempty"`
 }
 
 // updateResult is one update's outcome.
@@ -121,6 +128,9 @@ func (r *updateResult) line() string {
 		result = r.Result
 	}
 	s := fmt.Sprintf("last: %s → %s %s, %s", r.From, r.To, result, r.At.Format("2 Jan 2006 15:04 MST"))
+	if r.From == "" {
+		s = fmt.Sprintf("last: %s %s, %s", r.To, result, r.At.Format("2 Jan 2006 15:04 MST"))
+	}
 	if r.By != "" {
 		s += ", by " + r.By
 	}
@@ -302,6 +312,15 @@ func resolveStackRange(ctx context.Context, m *manifest.Manifest, name string, s
 		v := strings.TrimPrefix(installed, "v")
 		if newest != "" && chart.VersionBefore(v, newest) {
 			line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s: differently update takes it", r, v, newest, source)
+			// A version an update failed on is not what update takes.
+			if st != nil && slices.Contains(st.Held, newest) {
+				held := setOf(st.Held)
+				take := r.Newest(slices.DeleteFunc(slices.Clone(available), func(a string) bool { return held[a] }))
+				line = fmt.Sprintf("version: %s is %s (installed); %s is the newest it allows, from %s, and it is held because an update to it failed: differently update --retry %s tries it again", r, v, newest, source, name)
+				if take != "" && chart.VersionBefore(v, take) {
+					line += fmt.Sprintf(", and differently update takes %s", take)
+				}
+			}
 		}
 		return v, digests[v], line, nil
 	}
@@ -421,7 +440,7 @@ func stackChartVerified(ctx context.Context, file, name string, s chart.Stack, d
 		return "", err
 	}
 	if got := updates.Digest(b); got != digest {
-		return "", fmt.Errorf("the chart %s %s the registry sent is %s, and the signed feed says %s: it is not the chart its author signed, so it is not deployed", s.Release, s.Version, got, digest)
+		return "", &errChartDigest{release: s.Release, version: s.Version, got: got, signed: digest}
 	}
 	tree := filepath.Join(staging, "chart")
 	if err := untarChart(b, tree); err != nil {
@@ -536,7 +555,15 @@ func recordApplied(ctx context.Context, m *manifest.Manifest, w *stackWork) erro
 	st.Asks = asksOf(w)
 	st.Held = slices.DeleteFunc(st.Held, func(v string) bool { return v == w.chartVersion })
 	st.Last = &updateResult{At: timeNow().UTC(), From: w.installed, To: w.chartVersion, Result: "applied", By: "a person, with differently apply"}
-	st.Next = ""
+	// What the last check left for a person is about the version that ran
+	// before: a version this one reaches or passes no longer waits.
+	st.Next, st.Notes = "", nil
+	st.Waiting = slices.DeleteFunc(st.Waiting, func(h updateHold) bool { return !chart.VersionBefore(w.chartVersion, h.Version) })
+	// Downtime accepted for a version this one reaches or passes has
+	// nothing left to take.
+	if a := st.DowntimeAccepted; a != nil && !chart.VersionBefore(w.chartVersion, a.Version) {
+		st.DowntimeAccepted = nil
+	}
 	return rec.write(ctx, st)
 }
 
@@ -606,4 +633,12 @@ func inClusterRefusal(w *stackWork) string {
 		return w.needs.engine.UpdaterRefusal(w.needs.req)
 	}
 	return ""
+}
+
+// errChartDigest is a chart the registry sent that is not the one the
+// signed feed names for its version: nothing of it is deployed.
+type errChartDigest struct{ release, version, got, signed string }
+
+func (e *errChartDigest) Error() string {
+	return fmt.Sprintf("the chart %s %s the registry sent is %s, and the signed feed says %s: it is not the chart its author signed, so it is not deployed", e.release, e.version, e.got, e.signed)
 }

@@ -40,6 +40,10 @@ const (
 	inClusterContext = "in-cluster"
 	// updaterSpecAnnotation holds the hash of what apply last installed.
 	updaterSpecAnnotation = "differently.dev/updater-spec"
+	// updaterSetupAnnotation holds the digest of the setup file apply gave
+	// the updater (updaterSetupDigest), which status and update compare
+	// with the file to say when the updater's copy is older.
+	updaterSetupAnnotation = "differently.dev/updater-setup"
 	// updaterGrantsAnnotation holds the hash of the rights apply last gave
 	// the updater: its Role, ClusterRole and their bindings.
 	updaterGrantsAnnotation = "differently.dev/updater-grants"
@@ -141,11 +145,16 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	if err != nil {
 		return nil, err
 	}
+	setupDigest, err := updaterSetupDigest(m, file, w.name)
+	if err != nil {
+		return nil, err
+	}
 	build := func(cloud *updaterCloud) ([]map[string]any, map[string][]byte, string, error) {
 		objects, secretData, err := updaterObjects(m, file, w, image, cloud)
 		if err != nil {
 			return nil, nil, "", err
 		}
+		setAnnotation(objects[len(objects)-1], updaterSetupAnnotation, setupDigest)
 		spec := specHash(objects)
 		setAnnotation(objects[len(objects)-1], updaterSpecAnnotation, spec)
 		setAnnotation(objects[len(objects)-1], updaterGrantsAnnotation, specHash(updaterGrants(objects, true)))
@@ -708,6 +717,63 @@ func sameSecret(have map[string][]byte, want map[string][]byte) bool {
 // the updater's Secret, and the files it names beside it. It returns the
 // ConfigMap's data and the Secret's.
 func updaterSetup(m *manifest.Manifest, file, name string) (map[string]string, map[string][]byte, error) {
+	return updaterSetupWith(m, file, name, readCredential)
+}
+
+// updaterSetupDigest is a digest of the setup file the updater of a stack
+// is given from this file: the entry and the files it names, never a
+// credential's value, which is read from where it is referenced.
+func updaterSetupDigest(m *manifest.Manifest, file, name string) (string, error) {
+	files, _, err := updaterSetupWith(m, file, name, func(string) (string, error) { return "", nil })
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(files)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return fmt.Sprintf("%x", sum[:12]), nil
+}
+
+// updaterCopyOlder says whether the updater of a stack in its cluster was
+// given a setup file older than this one: apply recorded the digest of
+// the copy, and a later change to the entry, or to a file it names, is
+// not in the cluster until the next apply. False when there is no updater
+// or it records no digest.
+func updaterCopyOlder(ctx context.Context, m *manifest.Manifest, file, name string, at stackPlace) (bool, error) {
+	if !m.Stacks[name].Updates.InCluster() || at.Kube == "" {
+		return false, nil
+	}
+	out, err := toolRun(ctx, "kubectl", "--context", at.Kube, "--namespace", at.Namespace, "get", "cronjob", updaterName(name), "--ignore-not-found", "-o", "json")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return false, err
+	}
+	var cj struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(out), &cj); err != nil {
+		return false, fmt.Errorf("the CronJob %s: %w", updaterName(name), err)
+	}
+	have := cj.Metadata.Annotations[updaterSetupAnnotation]
+	if have == "" {
+		return false, nil
+	}
+	want, err := updaterSetupDigest(m, file, name)
+	if err != nil {
+		return false, err
+	}
+	return have != want, nil
+}
+
+// updaterCopyWords says the updater's copy is older, and what refreshes it.
+func updaterCopyWords(name string) string {
+	return fmt.Sprintf("the updater's copy of the setup file is older than the file: it keeps the copy the last differently apply gave it, and reads none of the changes since. differently apply --stack %s refreshes it", name)
+}
+
+func updaterSetupWith(m *manifest.Manifest, file, name string, readCredential func(string) (string, error)) (map[string]string, map[string][]byte, error) {
 	entry := m.Stacks[name]
 	root := filepath.Dir(manifest.RootFile(file))
 	entry.Target, entry.Context = "", inClusterContext

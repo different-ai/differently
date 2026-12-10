@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -409,32 +410,184 @@ func TestTheUpdaterLeavesDowntimeToAPerson(t *testing.T) {
 	p.release("1.4.2", nil)
 	file := setup(t, rangedStack("^1.4.0", p.updatesBlock("      auto: true\n      runner: external\n")))
 	mustCLI(t, "apply", "-f", file)
-	archive, _ := packageChart("../../examples/stacks/notes", "1.5.0", func(name string, b []byte) []byte {
-		if name == "stack.yaml" {
-			return bytes.Replace(b, []byte("rolling: true"), []byte("rolling: false"), 1)
-		}
-		return b
-	})
-	p.release("1.5.0", archive)
+	notRollingAt := func(version string) []byte {
+		archive, _ := packageChart("../../examples/stacks/notes", version, func(name string, b []byte) []byte {
+			if name == "stack.yaml" {
+				return bytes.Replace(b, []byte("rolling: true"), []byte("rolling: false"), 1)
+			}
+			return b
+		})
+		return archive
+	}
+	p.release("1.5.0", notRollingAt("1.5.0"))
 
+	// The updater leaves it, and says why and what to run, in the words
+	// every place that reports an update uses.
 	out := mustCLI(t, "update", "-f", file, "--due")
-	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 needs downtime (the chart says its migration is not rolling") || !strings.Contains(out, "which a person decides: differently update --accept-downtime takes it") {
+	if f.version != "1.4.2" ||
+		!strings.Contains(out, "1.5.0 is ready and needs your OK because it stops the application for its migration (rolling: false).") ||
+		!strings.Contains(out, "  downtime: the chart says its migration is not rolling") ||
+		!strings.Contains(out, "1. Take it now: differently update --accept-downtime notes") ||
+		!strings.Contains(out, "2. Or let the updater take it inside its window (every day, 02:00 for 3 hours, UTC): differently update --accept-downtime --in-window notes") {
 		t.Fatalf("the updater took downtime, or did not say why it waits, at %s:\n%s", f.version, out)
+	}
+	st := f.record(t)
+	if st.Next != "1.5.0" || len(st.Waiting) != 1 || st.Waiting[0].Reason != holdDowntime || st.Waiting[0].Command != "differently update --accept-downtime notes" ||
+		st.Waiting[0].InWindow != "differently update --accept-downtime --in-window notes" || len(st.Waiting[0].Downtime) != 1 || st.Waiting[0].Downtime[0].Kind != downtimeMigration {
+		t.Fatalf("the record keeps the hold: %+v", st)
 	}
 	if _, _, err := runCLI(t, "", "update", "-f", file, "--due", "--accept-downtime"); err == nil {
 		t.Error("the updater must not take --accept-downtime")
 	}
+
+	// differently status reads the record on a cluster and says the same.
+	status, _, _ := runCLI(t, "", "status", "-f", file, "notes")
+	if !strings.Contains(status, "  1.5.0 is ready and needs your OK because it stops the application for its migration (rolling: false).") ||
+		!strings.Contains(status, "Take it now: differently update --accept-downtime notes") || !strings.Contains(status, "from the update record, as the last update or check left it") {
+		t.Errorf("status:\n%s", status)
+	}
+	raw, _, _ := runCLI(t, "", "status", "-f", file, "-o", "json")
+	var statuses []stackStatus
+	if err := json.Unmarshal([]byte(raw), &statuses); err != nil || len(statuses) != 1 || len(statuses[0].Waiting) != 1 || statuses[0].Waiting[0].Command != "differently update --accept-downtime notes" || statuses[0].UpdateChecked == "" {
+		t.Errorf("status -o json: %v\n%s", err, raw)
+	}
+
+	// --check shows the downtime lines, and the same hold.
 	out = mustCLI(t, "update", "-f", file, "--check")
-	if !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "  downtime: the chart says its migration is not rolling") || !strings.Contains(out, "the updater leaves it for a person") {
+	if !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "  downtime: the chart says its migration is not rolling") ||
+		!strings.Contains(out, "1.5.0 is ready and needs your OK because it stops the application for its migration (rolling: false).") {
 		t.Errorf("check:\n%s", out)
 	}
+	// -o json gives an agent the reason and the commands.
+	raw = mustCLI(t, "update", "notes", "-f", file, "--check", "-o", "json")
+	var outcomes []updateOutcome
+	if err := json.Unmarshal([]byte(raw), &outcomes); err != nil || len(outcomes) != 1 || outcomes[0].Result != "would-update" || outcomes[0].To != "1.5.0" ||
+		len(outcomes[0].Waiting) != 1 || outcomes[0].Waiting[0].Reason != holdDowntime || outcomes[0].Waiting[0].Command != "differently update --accept-downtime notes" {
+		t.Errorf("update --check -o json: %v\n%s", err, raw)
+	}
 	// A person without a terminal gives the flag.
-	if out, _, err := runCLI(t, "", "update", "-f", file); err == nil || !strings.Contains(out, "1.5.0 needs downtime (the chart says its migration is not rolling") || !strings.Contains(out, "no terminal to ask at: nothing was changed. differently update --accept-downtime takes it") || f.version != "1.4.2" {
+	if out, _, err := runCLI(t, "", "update", "-f", file); err == nil || !strings.Contains(out, "1.5.0 needs downtime (the chart says its migration is not rolling") || !strings.Contains(out, "no terminal to ask at: nothing was changed. differently update --accept-downtime notes takes it") || f.version != "1.4.2" {
 		t.Fatalf("update without the flag: %v, at %s:\n%s", err, f.version, out)
 	}
-	if out := mustCLI(t, "update", "-f", file, "--accept-downtime"); f.version != "1.5.0" {
+	// -o json never asks, and says so rather than blaming a terminal.
+	raw, _, _ = runCLI(t, "", "update", "notes", "-f", file, "-o", "json")
+	if err := json.Unmarshal([]byte(raw), &outcomes); err != nil || len(outcomes) != 1 || !strings.Contains(outcomes[0].Error, "and -o json does not ask: nothing was changed") || f.version != "1.4.2" {
+		t.Errorf("update -o json with downtime: %v\n%s", err, raw)
+	}
+	// With no stack to update, -o json prints an empty list.
+	if out := mustCLI(t, "update", "-f", setup(t, rangedStack("1.4.2", "")), "-o", "json"); strings.TrimSpace(out) != "[]" {
+		t.Errorf("update -o json with nothing to update: %q", out)
+	}
+
+	// Accepted ahead of time, for the updater to take in its window:
+	// nothing changes now, and the record holds that one version.
+	if _, _, err := runCLI(t, "", "update", "notes", "-f", file, "--in-window"); err == nil {
+		t.Error("--in-window without --accept-downtime must be refused")
+	}
+	out = mustCLI(t, "update", "notes", "-f", file, "--accept-downtime", "--in-window")
+	if f.version != "1.4.2" || !strings.Contains(out, "accepted the downtime of 1.5.0") || !strings.Contains(out, "the updater takes 1.5.0 in its next window, Sun 6 Dec 02:00 UTC") {
+		t.Fatalf("accept for the window, at %s:\n%s", f.version, out)
+	}
+	st = f.record(t)
+	if a := st.DowntimeAccepted; a == nil || a.Version != "1.5.0" || a.Digest != p.feed.Releases[1].Digest || len(a.Reasons) != 1 || !strings.Contains(a.By, "a person") {
+		t.Fatalf("the acceptance: %+v", st.DowntimeAccepted)
+	}
+	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); !strings.Contains(status, "The downtime of 1.5.0 was accepted on 5 Dec 2026 02:30 UTC by a person, with differently update --accept-downtime --in-window: the updater takes 1.5.0 inside its window") || strings.Contains(status, "Take it now") {
+		t.Errorf("status after the acceptance:\n%s", status)
+	}
+
+	// Accepted before any hold of the version is recorded, status says the
+	// acceptance too.
+	before := f.record(t)
+	writeRecord(t, f, updateStore{Asks: before.Asks, Sequence: before.Sequence, Feed: before.Feed, Keys: before.Keys, DowntimeAccepted: before.DowntimeAccepted})
+	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); !strings.Contains(status, "The downtime of 1.5.0 was accepted on 5 Dec 2026 02:30 UTC") {
+		t.Errorf("status with an acceptance and no hold yet:\n%s", status)
+	}
+	writeRecord(t, f, before)
+
+	// A newer version that needs downtime is not covered: it waits, and the
+	// updater takes the one accepted, and only once.
+	p.release("1.5.1", notRollingAt("1.5.1"))
+	out = mustCLI(t, "update", "-f", file, "--due")
+	if f.version != "1.5.0" || !strings.Contains(out, "1.5.1 is ready and needs your OK") {
+		t.Fatalf("the updater takes the version accepted, and leaves the newer one, at %s:\n%s", f.version, out)
+	}
+	// The acceptance was written spent before the update started.
+	if strings.Contains(f.recordAtUpgrade, "downtimeAccepted") {
+		t.Errorf("helm upgrade ran while the record still held the acceptance:\n%s", f.recordAtUpgrade)
+	}
+	st = f.record(t)
+	if st.DowntimeAccepted != nil || st.Last == nil || st.Last.To != "1.5.0" || st.Last.By != "an external runner, with differently update --due, taking the downtime a person accepted on 5 Dec 2026 02:30 UTC" {
+		t.Fatalf("after the update the acceptance is spent: %+v %+v", st.DowntimeAccepted, st.Last)
+	}
+	if out := mustCLI(t, "update", "-f", file, "--due"); f.version != "1.5.0" || !strings.Contains(out, "1.5.1 is ready and needs your OK") {
+		t.Fatalf("1.5.1 still waits, at %s:\n%s", f.version, out)
+	}
+
+	// An acceptance for another chart, or another reason, covers nothing:
+	// the updater withdraws it and says what changed, and status and the
+	// console never say the updater takes the version.
+	st = f.record(t)
+	if st.Waiting[0].Digest != p.feed.Releases[2].Digest {
+		t.Fatalf("the downtime hold does not carry the chart's sha256: %+v", st.Waiting[0])
+	}
+	why := st.Waiting[0].Downtime[0].Why
+	for _, c := range []struct {
+		a    *downtimeAcceptance
+		says string
+	}{
+		{&downtimeAcceptance{Version: "1.5.1", Digest: "sha256:0000", Reasons: []string{why}, At: p.clock}, "its chart is now " + p.feed.Releases[2].Digest + ", and the acceptance was for sha256:0000"},
+		{&downtimeAcceptance{Version: "1.5.1", Digest: p.feed.Releases[2].Digest, Reasons: []string{"another reason"}, At: p.clock}, "it now also needs downtime because it stops the application for its migration (rolling: false), which was not accepted"},
+		{&downtimeAcceptance{Version: "1.5.1", Reasons: []string{why}, At: p.clock}, "and the acceptance was for no chart sha256"},
+	} {
+		st.DowntimeAccepted = c.a
+		writeRecord(t, f, st)
+		taken := "The downtime of 1.5.1 was accepted"
+		if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); strings.Contains(status, taken) || !strings.Contains(status, "1.5.1 is ready and needs your OK") {
+			t.Errorf("status says the updater takes a version it refuses (%+v):\n%s", c.a, status)
+		}
+		up := consoleStackUpdates{}
+		if up.withRecord(&st, p.clock); up.Accepted != "" || len(up.Waiting) != 1 {
+			t.Errorf("the console says the updater takes a version it refuses (%+v): %+v", c.a, up)
+		}
+		out := mustCLI(t, "update", "-f", file, "--due")
+		if f.version != "1.5.0" || !strings.Contains(out, "1.5.1 is ready and needs your OK") || !strings.Contains(out, "A person accepted the downtime of 1.5.1 on 5 Dec 2026") ||
+			!strings.Contains(out, c.says) || !strings.Contains(out, "that acceptance was withdrawn, and it waits for a person again") {
+			t.Fatalf("an acceptance that does not match took downtime, or the hold does not say why (%+v), at %s:\n%s", c.a, f.version, out)
+		}
+		if f.record(t).DowntimeAccepted != nil {
+			t.Fatalf("an acceptance that does not match was kept: %+v", f.record(t).DowntimeAccepted)
+		}
+	}
+
+	// A stack the updater does not keep up to date has nothing to accept for.
+	manual := setup(t, rangedStack("^1.4.0", p.updatesBlock("      runner: external\n")))
+	if _, _, err := runCLI(t, "", "update", "notes", "-f", manual, "--accept-downtime", "--in-window"); err == nil {
+		t.Error("--in-window without updates.auto must be refused")
+	}
+	if out := mustCLI(t, "update", "-f", file, "--accept-downtime"); f.version != "1.5.1" {
 		t.Fatalf("a person takes it:\n%s", out)
 	}
+
+	// apply that installs the version accepted, or a later one, leaves no
+	// acceptance behind.
+	p.release("1.5.2", notRollingAt("1.5.2"))
+	st = f.record(t)
+	st.DowntimeAccepted = &downtimeAcceptance{Version: "1.5.2", Digest: p.feed.Find("1.5.2").Digest, Reasons: []string{"the chart says"}, At: p.clock}
+	writeRecord(t, f, st)
+	pinned := setup(t, rangedStack("^1.5.2", p.updatesBlock("      auto: true\n      runner: external\n")))
+	if out := mustCLI(t, "apply", "-f", pinned, "--accept-downtime"); f.version != "1.5.2" || f.record(t).DowntimeAccepted != nil {
+		t.Fatalf("apply to 1.5.2 kept the acceptance (%+v), at %s:\n%s", f.record(t).DowntimeAccepted, f.version, out)
+	}
+}
+
+// writeRecord replaces a stack's update record in the fake cluster.
+func writeRecord(t *testing.T, f *fakeCluster, st updateStore) {
+	t.Helper()
+	b, _ := json.Marshal(st)
+	cm, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": "notes-updates", "namespace": "notes"}, "data": map[string]string{"state.json": string(b)}})
+	f.objects["ConfigMap notes/notes-updates"] = string(cm)
 }
 
 func TestNothingRunsWithDowntimeNotAccepted(t *testing.T) {
