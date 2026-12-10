@@ -24,6 +24,11 @@ const (
 	planResource  = "google_backup_dr_backup_plan.files"
 )
 
+// KeyTargets are the keys' secrets and who may read them: a targeted
+// apply of these alone takes away the secret of a key the configuration
+// no longer keeps, and changes nothing else.
+var KeyTargets = []string{secretResource, secretAccessResource}
+
 // Annotations every revision and execution carries: what is deployed.
 const (
 	ChartAnnotation   = "differently.dev/chart"

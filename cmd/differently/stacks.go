@@ -71,6 +71,9 @@ type stackWork struct {
 	// once the new version stayed healthy (removeStaleKeys).
 	stale     []stackSecret
 	holdStale bool
+	// cloudRun is what the last Apply on Cloud Run rolled out, which its
+	// removeStaleKeys needs.
+	cloudRun *cloudRunRollout
 	// needs is the stack's managed needs, nil when it has none.
 	needs *stackNeeds
 	// sandboxes is the stack's sandboxes needs, nil when it has none and
@@ -1139,10 +1142,11 @@ func readSecret(ctx context.Context, kube, namespace, name string) (map[string][
 // chart version adds.
 const madeAnnotation = "differently.dev/generated-keys"
 
-// writtenAnnotation is the record, on each of a stack's Secrets on a
-// cluster, of the keys Differently wrote there from the description
-// (chart.Written): the keys it takes away once a later description no
-// longer reads them. A key in neither record is someone else's and stays.
+// writtenAnnotation is the record, on each of a stack's Secrets, of the
+// keys Differently wrote there from the description (chart.Written): the
+// keys it takes away once a later description no longer reads them. A key
+// in neither record is someone else's and stays. A container service
+// keeps it where it keeps madeAnnotation.
 const writtenAnnotation = "differently.dev/written-keys"
 
 // madeKeys reads the record of generated keys from a Secret's annotations.
@@ -1411,8 +1415,7 @@ type stackSecret struct {
 	keyIDs string
 	// written is the record of the keys written from the description
 	// (writtenAnnotation), with stale ones until they are taken away;
-	// stale are those the description no longer reads. Only the cluster
-	// keeps the record so far (keepsWritten).
+	// stale are those the description no longer reads (keysWritten).
 	written []string
 	stale   []string
 	// write says the platform must write it: a value, the record or the
@@ -1539,17 +1542,9 @@ func (w *stackWork) applySecrets(ctx context.Context, r stackReader, afterNeeds 
 		out := stackSecret{name: secret.Name, data: data, differs: differs, created: have == nil, made: chart.Made(secret.Keys, data)}
 		recorded := !slices.Equal(out.made, madeKeys(notes))
 		if w.keepsWritten() {
-			var kept []string
-			out.stale, kept = chart.Stale(secret.Keys, data, writtenKeys(notes), madeKeys(notes))
-			out.written = slices.Compact(slices.Sorted(slices.Values(append(chart.Written(secret.Keys, data), out.stale...))))
-			_, has := notes[writtenAnnotation]
-			if !has && have != nil {
-				w.sayUnread(secret, have, notes, say)
-			}
-			recorded = recorded || !has || !slices.Equal(out.written, writtenKeys(notes))
-			if len(kept) > 0 {
-				say("Keeping %s in Secret %s: generated here, and Differently never takes away a generated value, though the description no longer reads it", strings.Join(kept, ", "), secret.Name)
-			}
+			var changed bool
+			out.written, out.stale, changed = w.keysWritten(secret, data, have, notes, say)
+			recorded = recorded || changed
 		}
 		if i == 0 && w.sandboxes != nil {
 			if len(keyIDs) > 0 {

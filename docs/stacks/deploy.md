@@ -82,7 +82,8 @@ For each stack, in this order:
    because pods read a Secret only when they start. It restarts the
    Deployments, StatefulSets and DaemonSets Helm lists for the release.
 9. **Takes out the keys the chart no longer reads** that it wrote itself
-   ([a key the chart no longer reads](#a-key-the-chart-no-longer-reads)).
+   ([a key the chart no longer reads](#a-key-the-chart-no-longer-reads)),
+   as it does on every platform.
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
@@ -257,11 +258,12 @@ you: taking the key out is the act.
 ### A key the chart no longer reads
 
 A newer chart version can stop reading a key, as a mail server's settings
-become one `EMAIL_URL`. On a cluster, `apply` takes such a key out of the
-Secret if it wrote it, and only then. Beside the record of generated keys it
-keeps a second, `differently.dev/written-keys`: the keys it wrote from a
-need's connection, an input or address, or a credential you supply. `diff`
-lists what goes and what stays:
+become one `EMAIL_URL`. `apply` takes such a key away if it wrote it, and
+only then, on every platform. Beside the record of generated keys it keeps a
+second: the keys it wrote from a need's connection, an input or address, or
+a credential you supply. On a cluster that is the Secret's annotation
+`differently.dev/written-keys`; a container service keeps it where it keeps
+the record of generated keys (below). `diff` lists what goes and what stays:
 
 ```text
 ~ stack/notes
@@ -269,25 +271,37 @@ lists what goes and what stays:
     secret keys: OLD_TOKEN kept; the description no longer reads them, and Differently never takes away a value it generated
 ```
 
-- **A key it wrote** goes after `helm upgrade --wait` has rolled the
-  services out, so pods of the old version that start meanwhile still find
-  it. [`differently update`](updates.md) takes it out only once the new
+- **A key it wrote** goes once the services run the new version, so
+  instances of the old version that start meanwhile still find it: on a
+  cluster after `helm upgrade --wait` has rolled them out, on a container
+  service once every service is on its new revision.
+  [`differently update`](updates.md) takes it away only once the new
   version stayed healthy for its watch, because a rollback runs the old
-  version, which reads it. A merge patch names the keys; no value is sent.
-  The same patch takes away `kubectl.kubernetes.io/last-applied-configuration`,
-  where `kubectl apply` keeps a copy of the whole Secret it last wrote,
-  values included, so the removed value does not stay readable there. The
-  next write puts the copy back, without it.
+  version, which reads it. Just before, Differently reads the record again
+  and takes away only a key it still names as written.
 - **A key it generated** stays: a later version may read it again, and a
   new value would lose what the old one protects. It is named once, and
   the record of generated keys no longer lists it.
 - **A key in neither record** is someone else's, and stays without a word.
   A Secret written before Differently kept the second record has no key it
   can tell as its own: the first `apply` that writes it names the keys the
-  description does not read, with the `kubectl patch` that takes them out
-  of the data and of that copy, and keeps the record from then on.
+  description does not read, with the command that takes them out where
+  there is a short one, and keeps the record from then on.
 
-On Amazon ECS, Cloud Run and Azure Container Apps no key is taken away yet.
+Each platform keeps the record, and takes a key away, in its own way:
+
+| Platform | The record of written keys | A stale key goes by |
+|---|---|---|
+| Cluster | The Secret's annotation `differently.dev/written-keys`. | A merge patch that names the keys; no value is sent. The same patch takes away `kubectl.kubernetes.io/last-applied-configuration`, where `kubectl apply` keeps a copy of the whole Secret it last wrote, values included, so the removed value does not stay readable there. The next write puts the copy back, without it. |
+| Amazon ECS | The `differently.notes` key of the stack's Secrets Manager secret, beside the record of generated keys. | A new version of that secret without the key. A task reads only the keys its task definition names, so none is restarted. Secrets Manager keeps the version before as `AWSPREVIOUS`, as it does for any value replaced, until the next write moves that label on. |
+| Cloud Run | `written` in the stack's release record, beside `made`. | Destroying the key's Secret Manager secret, every version with it: the stack's configuration stops keeping it, and an apply of the keys' secrets alone takes it away. Until then, the configuration keeps the secret of every key the record names that no container reads any more: a stale key's until it goes, a generated key's and one in no record for good. |
+| Azure Container Apps | `written` in the stack's release record, beside `made`. | Deleting the key's Key Vault secret. The vault keeps it for its retention, 7 days, and `az keyvault secret recover` brings it back; a later version that writes the key again recovers it first, since the name is the deleted secret's until then. |
+
+The hint for a Secret from before the record is a `kubectl patch` on a
+cluster, the keys to take out of the Secrets Manager secret's JSON on ECS,
+and a `gcloud secrets delete` for each key on Cloud Run. On Container Apps
+Differently reads only the keys the description and the records name, so a
+key from before the record is never seen, and stays.
 
 ## The entry
 
@@ -1354,7 +1368,7 @@ What each rendered object becomes:
 | The Ingresses | One external Application Load Balancer: one URL map routing every host through a serverless network endpoint group per service, and one Google-managed certificate for every host. A wildcard host, a route with no host and more than 100 hosts are refused. |
 | The migration Job | A Cloud Run job that `apply` runs and waits for, never tried again by itself. |
 | A CronJob | A Cloud Run job that Cloud Scheduler starts, in the CronJob's `timeZone` (UTC when it gives none), as the stack's identity. A suspended one (`suspend: true`) keeps its scheduler job, paused. |
-| Each key of each Secret | A Secret Manager secret, `STACK-SECRET-KEY`. OpenTofu creates it with no version; `apply` writes the value with `gcloud secrets versions add --data-file`, from a file only you can read, so no value is in the state, an argument or the output. Services and jobs read the version written, never `latest`, so a changed value alone makes a new revision that reads it. |
+| Each key of each Secret | A Secret Manager secret, `STACK-SECRET-KEY`. OpenTofu creates it with no version; `apply` writes the value with `gcloud secrets versions add --data-file`, from a file only you can read, so no value is in the state, an argument or the output. Services and jobs read the version written, never `latest`, so a changed value alone makes a new revision that reads it. A key no container reads any more keeps its secret until Differently takes it away ([a key the chart no longer reads](#a-key-the-chart-no-longer-reads)). |
 | An image not on Artifact Registry or Docker Hub | Pulled through an Artifact Registry remote repository in front of its registry, which signs in with the stack's `registry` password, kept as a secret. |
 | A claim one pod writes | A Filestore basic HDD share over NFS (1 TiB at the least), backed up daily by Backup and DR and kept `storage.backupDays` days. Never a Cloud Storage bucket: it has no file locks, so nothing like SQLite may keep its files there. A claim larger than 63.9 TiB is refused. |
 | A ReadWriteMany claim several pods share | A Cloud Storage bucket, mounted with Cloud Storage FUSE. |

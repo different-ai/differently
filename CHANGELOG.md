@@ -44,7 +44,25 @@ All notable changes are recorded here. The format follows
   generated is kept and named once, and a key in neither record is left. A
   Secret from before the record keeps every key, and the first apply says
   which ones the description does not read and how to take them out.
-  Container services take no key away yet.
+
+- **On Amazon ECS, Cloud Run and Azure Container Apps a key the chart no
+  longer reads goes too, after the rollout.** Each keeps the record of
+  written keys where it keeps the record of generated ones: the stack's
+  Secrets Manager secret on ECS, the release record on Cloud Run and
+  Container Apps. `apply` takes a stale key away once every service runs
+  on its new revision, and `differently update` once the new version
+  stayed healthy. ECS writes a new version of the stack's secret without
+  the key, Container Apps deletes the key's Key Vault secret (the vault
+  keeps it 7 days, and a later version that writes the key again recovers
+  it first), and Cloud Run destroys the key's Secret Manager secret. Before
+  taking a key away, Differently reads the record again and takes only a
+  key it still names as written and not generated; a key in no record
+  stays. On Cloud Run this also ends a worse loss: the configuration
+  destroyed a key's secret, every version with it, as soon as no container
+  read the key, in the first step of the rollout, before the services had
+  moved and for a generated key as well. A key's secret now stays until
+  Differently takes it away, and a generated key's stays for good. On ECS
+  a change to the records alone no longer restarts the services.
 
 - **A stack applies into a namespace someone else made, with a role that
   covers only that namespace.** Someone given the `edit` or `admin` role in

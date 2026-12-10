@@ -42,6 +42,8 @@ type fakeECS struct {
 	unlocked, locked int
 	objects          map[string]string // s3 key → body
 	secrets          map[string]string // secret name → value
+	// atWait is the stack's secret as the services were last waited for.
+	atWait string
 	// secretFiles are the modes of the files secrets were written from.
 	secretFiles []os.FileMode
 	cluster     string // status of the target's cluster, "" for none
@@ -355,6 +357,7 @@ func (f *fakeECS) aws(args []string) (string, error) {
 		return arg(args, "--service"), nil
 	case strings.HasPrefix(command, "ecs wait services-stable"):
 		f.event("wait for services")
+		f.atWait = f.secrets["differently/acme/prod/notes"]
 		return "", nil
 	case strings.HasPrefix(command, "ecs describe-services") && strings.Contains(command, "rolloutState"):
 		serving := f.serving[ecs.StateKey("notes")]

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -909,6 +910,9 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	}
 	next := map[string]string{}
 	var changed []string
+	// stale are the Secrets whose keys the description no longer reads:
+	// they go once the services run without them.
+	var stale []stackSecret
 	for i, secret := range p.AllSecrets() {
 		have := now[secret.Name]
 		if w.sandboxes != nil {
@@ -926,7 +930,13 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 		for k, v := range data {
 			next[secret.Name+"/"+k] = string(v)
 		}
-		note := map[string]string{}
+		// Always, even empty: the record being there says it is kept, so
+		// a key it does not name is not one Differently wrote.
+		written, keys, _ := w.keysWritten(secret, data, have, notes[secret.Name], say)
+		if len(keys) > 0 {
+			stale = append(stale, stackSecret{name: secret.Name, written: written, stale: keys})
+		}
+		note := map[string]string{writtenAnnotation: strings.Join(written, ",")}
 		if made := chart.Made(secret.Keys, data); len(made) > 0 {
 			note[madeAnnotation] = strings.Join(made, ",")
 		}
@@ -937,11 +947,7 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 			}
 			note[sandboxKeysAnnotation] = string(b)
 		}
-		if len(note) > 0 {
-			notes[secret.Name] = note
-		} else {
-			delete(notes, secret.Name)
-		}
+		notes[secret.Name] = note
 	}
 	if len(notes) > 0 {
 		b, err := json.Marshal(notes)
@@ -996,8 +1002,10 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	var defs map[string]string
 
 	// A task reads the secret's values when it starts, so a service whose
-	// task definition stays the same is restarted when they change.
+	// task definition stays the same is restarted when they change: not
+	// when only the records beside them do.
 	secretChanged := !equalSecret(all, next) || len(changed) > 0
+	valuesChanged := !equalSecret(withoutNotes(all), withoutNotes(next)) || len(changed) > 0
 
 	// The configuration that writes the secret's container and registry
 	// sign-in first: the secret's values go in only once it exists.
@@ -1055,7 +1063,7 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 				w.ecsFailed(ctx, last, values)
 				return fmt.Errorf("%w%s", err, snapshots)
 			}
-			if secretChanged {
+			if valuesChanged {
 				for _, s := range t.Services {
 					if current[s.Key] == "" || current[s.Key] != serving[s.Key] {
 						continue // its new tasks read the new values
@@ -1099,6 +1107,14 @@ func (ecsPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err != nil {
 		return err
 	}
+	// The keys the description no longer reads go once the services run
+	// without them, or, in an update, once they stayed healthy.
+	w.stale = stale
+	if !w.holdStale {
+		if err := w.removeStaleKeys(ctx); err != nil {
+			return err
+		}
+	}
 	// A load balancer of the stack's own that no listener of it is on any
 	// more goes once the services' configuration took the listeners off.
 	if !ownBalancer {
@@ -1128,6 +1144,57 @@ func equalSecret(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// withoutNotes is the stack's secret without the records kept beside the
+// values (ecsNotes).
+func withoutNotes(all map[string]string) map[string]string {
+	out := maps.Clone(all)
+	delete(out, ecsNotes)
+	return out
+}
+
+// removeStaleFromECS takes the stale keys out of the stack's secret: a new
+// version of it without them, read again first, so a value written since
+// Apply is kept, and a key its record no longer names as written is not
+// taken. Secrets Manager keeps the version before as AWSPREVIOUS, as it
+// does for any value replaced, until the next write moves that on. A task
+// reads only the keys its definition names, so none restarts.
+func (w *stackWork) removeStaleFromECS(ctx context.Context) error {
+	pl := w.at.ECS
+	all, err := pl.readSecret(ctx, w.name)
+	if err != nil || all == nil {
+		return err
+	}
+	notes := map[string]map[string]string{}
+	if raw := all[ecsNotes]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &notes); err != nil {
+			return fmt.Errorf("the secret's %s key is unreadable: %w", ecsNotes, err)
+		}
+	}
+	removed := false
+	for _, s := range w.stale {
+		note := notes[s.name]
+		gone := stillWritten(s.stale, note)
+		if len(gone) == 0 {
+			continue
+		}
+		sayTaking(s.name, gone)
+		for _, k := range gone {
+			delete(all, s.name+"/"+k)
+		}
+		note[writtenAnnotation] = strings.Join(without(writtenKeys(note), gone), ",")
+		removed = true
+	}
+	if !removed {
+		return nil
+	}
+	b, err := json.Marshal(notes)
+	if err != nil {
+		return err
+	}
+	all[ecsNotes] = string(b)
+	return pl.writeSecret(ctx, pl.secretName(w.name), all)
 }
 
 // keep is what each service and schedule runs now, for those the new

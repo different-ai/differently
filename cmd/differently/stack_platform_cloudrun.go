@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -144,8 +145,13 @@ type cloudRunRecord struct {
 }
 
 type cloudRunSecret struct {
-	Made     []string          `json:"made,omitempty"`
-	KeyIDs   string            `json:"keyIDs,omitempty"`
+	Made   []string `json:"made,omitempty"`
+	KeyIDs string   `json:"keyIDs,omitempty"`
+	// Written is the record of written keys (writtenAnnotation), always
+	// written, even empty: nil means a record from before it was kept.
+	Written []string `json:"written"`
+	// Versions are the version of each key's secret the services read:
+	// every key whose secret Differently made and wrote.
 	Versions map[string]string `json:"versions,omitempty"`
 }
 
@@ -340,6 +346,8 @@ type cloudRunStack struct {
 	w      *stackWork
 	at     stackPlace
 	record *cloudRunRecord
+	// found, when not nil, keeps each Secret as it was read, by name.
+	found map[string]map[string][]byte
 }
 
 func (c cloudRunStack) release(ctx context.Context) (*installedRelease, error) {
@@ -353,8 +361,10 @@ func (c cloudRunStack) values(context.Context) (map[string]string, error) {
 	return c.record.Values, nil
 }
 
-// secret reads each key of one of the stack's Secrets from its secret.
-// The values stay in memory: they are compared, never printed.
+// secret reads each key of one of the stack's Secrets from its secret:
+// those the description reads, and those the record names, which may no
+// longer be read. The values stay in memory: they are compared, never
+// printed.
 func (c cloudRunStack) secret(ctx context.Context, name string) (map[string][]byte, map[string]string, error) {
 	var keys []string
 	for _, s := range c.w.dep.AllSecrets() {
@@ -364,8 +374,11 @@ func (c cloudRunStack) secret(ctx context.Context, name string) (map[string][]by
 			}
 		}
 	}
+	r := c.record.Secrets[name]
+	keys = append(keys, recordKeys(r)...)
+	slices.Sort(keys)
 	var data map[string][]byte
-	for _, key := range keys {
+	for _, key := range slices.Compact(keys) {
 		value, ok, err := readSecretVersion(ctx, c.at, cloudrun.SecretID(c.at.Stack, name, key), "latest")
 		if err != nil {
 			return nil, nil, err
@@ -378,12 +391,153 @@ func (c cloudRunStack) secret(ctx context.Context, name string) (map[string][]by
 		}
 		data[key] = value
 	}
-	r := c.record.Secrets[name]
 	notes := map[string]string{madeAnnotation: strings.Join(r.Made, ",")}
+	if r.Written != nil {
+		notes[writtenAnnotation] = strings.Join(r.Written, ",")
+	}
 	if r.KeyIDs != "" {
 		notes[sandboxKeysAnnotation] = r.KeyIDs
 	}
+	if c.found != nil {
+		c.found[name] = data
+	}
 	return data, notes, nil
+}
+
+// recordKeys are the keys a Secret's record names: those with a secret
+// Differently wrote, generated or wrote from the description, sorted.
+func recordKeys(r cloudRunSecret) []string {
+	keys := slices.Concat(slices.Collect(maps.Keys(r.Versions)), r.Made, r.Written)
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// cloudRunKeep are the keys of each of the stack's Secrets whose secrets
+// the configuration keeps though the description no longer reads them
+// (cloudrun.Settings.Keep): each key the record names, unless gone names
+// it. found are the Secrets as they were read, by name: a key not there
+// has no secret to keep. A Secret not read keeps every key its record
+// names.
+func cloudRunKeep(w *stackWork, record *cloudRunRecord, found, gone map[string][]string) map[string][]string {
+	keep := map[string][]string{}
+	for _, secret := range w.dep.AllSecrets() {
+		read := map[string]bool{}
+		for _, k := range secret.Keys {
+			read[k.Key] = true
+		}
+		there, wasRead := found[secret.Name]
+		for _, k := range recordKeys(record.Secrets[secret.Name]) {
+			if read[k] || slices.Contains(gone[secret.Name], k) || wasRead && !slices.Contains(there, k) {
+				continue
+			}
+			keep[secret.Name] = append(keep[secret.Name], k)
+		}
+	}
+	return keep
+}
+
+// foundKeys are the keys of each Secret read, by name.
+func foundKeys(found map[string]map[string][]byte) map[string][]string {
+	out := map[string][]string{}
+	for name, data := range found {
+		out[name] = slices.Sorted(maps.Keys(data))
+	}
+	return out
+}
+
+// cloudRunStaleKeys are the keys of each Secret that are stale, as diff
+// shows them going: from the Secrets as read, or, for one not read, from
+// its record alone.
+func cloudRunStaleKeys(w *stackWork, record *cloudRunRecord, found map[string]map[string][]byte) map[string][]string {
+	gone := map[string][]string{}
+	for _, secret := range w.dep.AllSecrets() {
+		r := record.Secrets[secret.Name]
+		data, read := found[secret.Name]
+		if !read {
+			data = map[string][]byte{}
+			for _, k := range r.Written {
+				data[k] = nil
+			}
+		}
+		if stale, _ := chart.Stale(secret.Keys, data, r.Written, r.Made); len(stale) > 0 {
+			gone[secret.Name] = stale
+		}
+	}
+	return gone
+}
+
+// cloudRunRollout is what the last Apply on Cloud Run rolled out: the
+// settings, with the secrets' versions, and the chart as rendered.
+// removeStaleKeys translates it again without the stale keys' secrets.
+type cloudRunRollout struct {
+	settings cloudrun.Settings
+	rendered []byte
+}
+
+// removeStaleFromCloudRun takes away the secret of each stale key that the
+// record, read again, still names as written and not generated: the
+// configuration as rolled out, without those secrets, applied to the
+// keys' secrets alone, which destroys them, every version with them. The
+// record then drops them.
+func (w *stackWork) removeStaleFromCloudRun(ctx context.Context) error {
+	last := w.cloudRun
+	if last == nil {
+		return nil
+	}
+	record, err := readCloudRunRecord(ctx, w.at)
+	if err != nil {
+		return err
+	}
+	gone := map[string][]string{}
+	for _, s := range w.stale {
+		r := record.Secrets[s.name]
+		if r.Written == nil {
+			continue
+		}
+		if keys := stillWritten(s.stale, map[string]string{writtenAnnotation: strings.Join(r.Written, ","), madeAnnotation: strings.Join(r.Made, ",")}); len(keys) > 0 {
+			gone[s.name] = keys
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	settings := last.settings
+	settings.Keep = map[string][]string{}
+	for name, keys := range last.settings.Keep {
+		settings.Keep[name] = without(keys, gone[name])
+	}
+	form, err := chart.PortableOf(last.rendered, w.dep.Namespace)
+	if err != nil {
+		return err
+	}
+	recipe, err := cloudrun.Translate(form, settings)
+	if err != nil {
+		return err
+	}
+	cfg, err := writeCloudRunFiles(w, recipe.Main)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(gone)) {
+		sayTaking(name, gone[name])
+	}
+	engine := cloudRunEngine()
+	plan, err := engine.Plan(ctx, cfg, tfrun.PlanOptions{CreateState: true, Targets: cloudrun.KeyTargets})
+	if err != nil {
+		return err
+	}
+	if err := engine.Apply(ctx, cfg, plan); err != nil {
+		return err
+	}
+	for name, keys := range gone {
+		r := record.Secrets[name]
+		r.Written = append([]string{}, without(r.Written, keys)...)
+		for _, k := range keys {
+			delete(r.Versions, k)
+		}
+		record.Secrets[name] = r
+	}
+	return writeCloudRunRecord(ctx, w.at, record)
 }
 
 func (c cloudRunStack) unfinished(r *installedRelease) error {
@@ -478,7 +632,7 @@ var stackRender = func(release, namespace string) chart.Renderer { return chart.
 // cloudRunRecipe renders the chart with the stack's values and the needs'
 // connections, and translates it. versions are the secret versions the
 // services read; with none they read the latest.
-func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]chart.Connection, record *cloudRunRecord) (*cloudrun.Recipe, cloudrun.Settings, []byte, error) {
+func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]chart.Connection, record *cloudRunRecord, keep map[string][]string) (*cloudrun.Recipe, cloudrun.Settings, []byte, error) {
 	values, err := w.dep.HelmValues(connections)
 	if err != nil {
 		return nil, cloudrun.Settings{}, nil, err
@@ -512,7 +666,7 @@ func cloudRunRecipe(ctx context.Context, w *stackWork, connections map[string]ch
 	c := w.at.Cloud
 	s := cloudrun.Settings{Images: images, Installation: c.Installation, Target: c.Target.Name, Stack: w.name, Project: c.Target.Account, ProjectNumber: c.Number,
 		Region: c.Region, Zone: c.Zone, Chart: w.chartName, Version: w.chartVersion, BackupDays: cloudrun.DefaultBackupDays,
-		SecretKeys: map[string][]string{}, SecretVersions: map[string]string{}}
+		SecretKeys: map[string][]string{}, SecretVersions: map[string]string{}, Keep: keep}
 	if strings.HasPrefix(w.stack.Release, "oci://") {
 		s.Source = w.stack.Release
 	}
@@ -628,7 +782,7 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	recipe, _, _, err := cloudRunRecipe(ctx, w, connections, record)
+	recipe, settings, rendered, err := cloudRunRecipe(ctx, w, connections, record, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -649,8 +803,19 @@ func (cloudRunPlatform) Diff(ctx context.Context, w *stackWork) ([]string, error
 		}
 		needLines = append(needLines, registry...)
 	}
-	lines, err := w.diffInstalled(ctx, cloudRunStack{w: w, at: w.at, record: record}, needLines)
+	reader := cloudRunStack{w: w, at: w.at, record: record, found: map[string]map[string][]byte{}}
+	lines, err := w.diffInstalled(ctx, reader, needLines)
 	if err != nil {
+		return nil, err
+	}
+	// The plan keeps the secret of each key the description no longer
+	// reads, as apply does, but for the stale ones, which go after it.
+	settings.Keep = cloudRunKeep(w, record, foundKeys(reader.found), cloudRunStaleKeys(w, record, reader.found))
+	form, err := chart.PortableOf(rendered, w.dep.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	if recipe, err = cloudrun.Translate(form, settings); err != nil {
 		return nil, err
 	}
 	cfg, err := writeCloudRunFiles(w, recipe.Main)
@@ -714,7 +879,14 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err != nil {
 		return err
 	}
-	recipe, settings, rendered, err := cloudRunRecipe(ctx, w, connections, record)
+	// Every key the description no longer reads keeps its secret through
+	// the rollout: a stale one until removeStaleKeys takes it away, any
+	// other for good.
+	found := map[string][]string{}
+	for _, s := range secrets {
+		found[s.name] = slices.Sorted(maps.Keys(s.data))
+	}
+	recipe, settings, rendered, err := cloudRunRecipe(ctx, w, connections, record, cloudRunKeep(w, record, found, nil))
 	if err != nil {
 		return err
 	}
@@ -819,6 +991,14 @@ func (p cloudRunPlatform) Apply(ctx context.Context, w *stackWork) error {
 	if err != nil {
 		return err
 	}
+	// The keys the description no longer reads go once the services run
+	// without them, or, in an update, once they stayed healthy.
+	w.stale, w.cloudRun = staleSecrets(secrets), &cloudRunRollout{settings: settings, rendered: rendered}
+	if !w.holdStale {
+		if err := w.removeStaleKeys(ctx); err != nil {
+			return err
+		}
+	}
 	// A bucket's old access keys go once every service runs on its new
 	// revision, which reads the new key's secret version.
 	return w.needs.retireKeys(ctx, say)
@@ -840,7 +1020,7 @@ func writeCloudRunSecrets(ctx context.Context, w *stackWork, recipe *cloudrun.Re
 	for _, s := range secrets {
 		ours[s.name] = s
 		sr := record.Secrets[s.name]
-		sr.Made, sr.KeyIDs = s.made, s.keyIDs
+		sr.Made, sr.KeyIDs, sr.Written = s.made, s.keyIDs, append([]string{}, s.written...)
 		record.Secrets[s.name] = sr
 	}
 	charts := renderedSecrets(rendered)

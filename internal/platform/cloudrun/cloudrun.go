@@ -21,7 +21,9 @@
 //   - The migration Job is a Cloud Run job, and each CronJob a Cloud Run job
 //     that Cloud Scheduler starts.
 //   - Each key of each Secret is a Secret Manager secret, created here with
-//     no version; its values are written apart, never through Terraform.
+//     no version; its values are written apart, never through Terraform. A
+//     key no container reads any more keeps its secret while
+//     Settings.Keep names it.
 //   - An image on a registry Cloud Run cannot pull from goes through an
 //     Artifact Registry remote repository in front of that registry.
 //   - A claim one pod writes is a Filestore share over NFS, backed up daily;
@@ -34,6 +36,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"regexp"
@@ -89,6 +92,13 @@ type Settings struct {
 	// read, by its ID. A secret with none reads "latest", which only a
 	// preview made before anything was written does.
 	SecretVersions map[string]string
+	// Keep are keys of the stack's Secrets, by the Secret's name, whose
+	// secrets stay though no container reads them: a key a chart stops
+	// reading keeps its secret until Differently takes it away, and a
+	// generated one keeps it for good. Without them the configuration
+	// would destroy the secret, every version with it, as soon as no
+	// container named it.
+	Keep map[string][]string
 	// Images are the reference each image of the chart is deployed as,
 	// name@sha256:…, by the reference the chart renders. Cloud Run runs an
 	// image by its digest only: one missing here is refused.
@@ -301,6 +311,11 @@ func Translate(p *chart.Portable, s Settings) (*Recipe, error) {
 	t.jobs()
 	t.hosts()
 	t.collect()
+	for _, name := range slices.Sorted(maps.Keys(s.Keep)) {
+		for _, key := range slices.Sorted(slices.Values(s.Keep[name])) {
+			t.secret(name, key)
+		}
+	}
 	t.r.Main = []byte(t.render())
 	if len(t.problems) > 0 {
 		return nil, errors.New(strings.Join(append([]string{"the chart cannot run on Cloud Run as rendered:"}, t.problems...), "\n"))
