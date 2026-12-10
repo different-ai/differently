@@ -93,6 +93,15 @@ type recipe struct {
 	// last of which returns when it is complete.
 	snapshot func(c renderContext, name string) [][]string
 	restore  string
+	// What becomes of a snapshot once the need itself is deleted, as
+	// differently remove deletes it. snapshotOutlives says the cloud keeps
+	// it as it is (RDS); keepSnapshots are the commands that make the
+	// cloud keep it, run before the delete (Cloud SQL). With neither, the
+	// cloud deletes a need's backups with it (Azure's flexible servers).
+	// restoreRemoved says how to restore one once the need is gone.
+	snapshotOutlives bool
+	keepSnapshots    func(c renderContext) [][]string
+	restoreRemoved   func(c renderContext) string
 	// registrations are the Azure resource providers the recipe uses. A
 	// subscription that never used one refuses the first create, and the
 	// generated files register none, so an apply registers them first.
@@ -446,4 +455,26 @@ func sortedKeys(m map[string]any) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// cloudSQLRestoreRemoved says how to restore a backup of a Cloud SQL
+// instance that is deleted, which the project keeps once the instance was
+// set to keep its backups.
+func cloudSQLRestoreRemoved(c renderContext) string {
+	return fmt.Sprintf("Cloud SQL keeps it in project %[1]s after instance %[2]s is deleted, until you delete it: `gcloud sql backups list --project %[1]s --filter=instance:%[2]s` names it, and `gcloud sql backups restore BACKUP --restore-instance NEW --project %[1]s` restores it into a new instance. Check the data, then point the stack at it with `existing:`.",
+		c.req.Target.Account, c.name)
+}
+
+// rdsRestoreRemoved says how to restore a snapshot of an RDS database that
+// is deleted, with the network and parameters the stack's own had: they go
+// with it. tls says the database required TLS through its parameter group.
+func rdsRestoreRemoved(tls bool) func(c renderContext) string {
+	return func(c renderContext) string {
+		parameters := "a parameter group of your own"
+		if tls {
+			parameters = "a parameter group with require_secure_transport = 1"
+		}
+		return fmt.Sprintf("RDS keeps it after the database is deleted, until you delete it (`aws rds delete-db-snapshot --db-snapshot-identifier NAME --region %[1]s`). It restores into a new database: `aws rds restore-db-instance-from-db-snapshot --db-snapshot-identifier NAME --db-instance-identifier NEW --db-subnet-group-name GROUP --vpc-security-group-ids SG --db-parameter-group-name PARAMETERS --no-publicly-accessible --region %[1]s`, with a subnet group and security group of your network and %[2]s: the stack's went with the database. Check the data, then point the stack at it with `existing:`.",
+			c.req.Target.Location, parameters)
+	}
 }

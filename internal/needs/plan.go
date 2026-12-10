@@ -94,6 +94,27 @@ func parsePlan(raw []byte, req Request, res Resolution) (Plan, error) {
 				plan.Irreversible = append(plan.Irreversible, fmt.Sprintf("This lifts the protection against deletion of the %s of stack %s (deletionProtection is off): Differently still never deletes it, but the cloud no longer refuses to.", c.Role, req.Stack))
 			}
 		}
+		if action == ActionDestroy && rc.Type == "google_sql_database_instance" {
+			c.FinalBackupDays = finalBackupDays(rc.Change.Before)
+		}
+		if action == ActionDestroy && rc.Type == "aws_db_instance" && rc.Change.Before["skip_final_snapshot"] == false {
+			c.FinalSnapshot, _ = rc.Change.Before["final_snapshot_identifier"].(string)
+		}
+		if action == ActionDestroy {
+			if why := protectedBy(rc.Type, rc.Change.Before); why != "" {
+				what := c.Type
+				if c.Name != "" {
+					what += " " + c.Name
+				}
+				if role := formerRole(rc.Address, rc.Name); c.Role != "" || role != "" {
+					if c.Role != "" {
+						role = c.Role
+					}
+					what = "needs." + role + " (" + what + ")"
+				}
+				plan.Protected = append(plan.Protected, what+": "+why)
+			}
+		}
 		// A removed need can still hold data in the state, even when the
 		// file reuses its role for a different kind of managed resource.
 		if !c.Primary && (action == ActionDestroy || action == ActionReplace) && holdsData(rc.Type, req.Target.Cloud) {
@@ -144,6 +165,46 @@ func liftsProtection(c Change, n ResolvedNeed) bool {
 		}
 	}
 	return false
+}
+
+// finalBackupDays reads a Cloud SQL instance's final backup from its state:
+// the days the backup it takes when deleted is kept, 0 for none.
+func finalBackupDays(before map[string]any) int {
+	first := func(v any) map[string]any {
+		switch v := v.(type) {
+		case []any:
+			if len(v) > 0 {
+				m, _ := v[0].(map[string]any)
+				return m
+			}
+		case map[string]any:
+			return v
+		}
+		return nil
+	}
+	config := first(first(before["settings"])["final_backup_config"])
+	if config["enabled"] != true {
+		return 0
+	}
+	days, _ := config["retention_days"].(float64)
+	return max(int(days), 1)
+}
+
+// protectedBy says why the cloud refuses to delete a resource as the state
+// holds it, "" when nothing does: its deletion protection on, a bucket
+// that may not be emptied, or a CanNotDelete lock.
+func protectedBy(resourceType string, before map[string]any) string {
+	switch {
+	case before["deletion_protection"] == true:
+		return "deletion protection is on"
+	case before["deletion_protection_enabled"] == true:
+		return "deletion protection is on in the cloud's own API"
+	case (resourceType == "aws_s3_bucket" || resourceType == "google_storage_bucket") && before["force_destroy"] == false:
+		return "deletion protection is on: the bucket keeps its objects, so the cloud refuses to delete it while it holds any"
+	case resourceType == "azurerm_management_lock":
+		return "deletion protection is on: a CanNotDelete lock"
+	}
+	return ""
 }
 
 // holdsData reports whether a resource type is some recipe's own need on

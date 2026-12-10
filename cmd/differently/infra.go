@@ -384,6 +384,9 @@ type infraTargetPlan struct {
 	// clusterless marks a target that gets no cluster: its rendered files
 	// hold the network alone.
 	clusterless bool
+	// connected says kubectl's context for the target points at the
+	// cluster the cloud describes, its endpoint being the context's server.
+	connected bool
 }
 
 type infraPlan struct {
@@ -696,6 +699,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 		}
 	}
 	connected := infraContextMatches(ctx, p.Context, observed.Endpoints)
+	p.connected = connected
 	if _, err := toolLook("gke-gcloud-auth-plugin"); err != nil && !connected && t.Cloud == "gcp" {
 		// Without it every kubectl and helm call against GKE fails.
 		p.Actions = append(p.Actions, infraAction{Description: "Install gke-gcloud-auth-plugin, which kubectl needs to reach GKE (if gcloud came from a package manager, install the plugin with it instead)",

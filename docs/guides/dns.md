@@ -193,6 +193,10 @@ says when this can happen:
   with its value: remove it with the provider's own tools, then run diff
   again. The old deployment keeps running and keeps the address until you
   take it down, so repoint the records before you do.
+- **A stack you remove.** `differently remove` shows a `dns:` line for
+  each DNS entry that names the stack, in the plan and again once the stack
+  is removed. Delete the records with the provider's own tools, then take
+  the entry out of the setup file.
 - **A stack that is gone.** When the stack's platform holds nothing of it
   (no Ingress of its release, no certificate on ECS, no recorded host on
   Cloud Run or Container Apps), `cloud dns diff` says that the records an

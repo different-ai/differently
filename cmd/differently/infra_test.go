@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +27,11 @@ type fakeClouds struct {
 	// groupTags are an existing group's tags, for az group show.
 	groupTags map[string]map[string]string
 	contexts  map[string]string // context -> server host
-	runtimes  map[string]bool   // context -> OpenSandbox installed
+	// current is the kubeconfig's current context; users are the user
+	// entries of contexts whose user is not named as the context is.
+	current  string
+	users    map[string]string
+	runtimes map[string]bool // context -> OpenSandbox installed
 	// ingress is each context's ingress; values are the Traefik values
 	// files helm was given, by context.
 	ingress map[string]ingressState
@@ -43,12 +49,134 @@ type fakeClouds struct {
 	// more answers other reads, such as a target's existing pieces
 	// (infra_clusterless_test.go); nil answers none.
 	more func(command string, args []string) (string, error, bool)
+	// services and volumes are each context's LoadBalancer Services and
+	// PersistentVolumes, as cloud destroy reads and deletes them;
+	// orphaned are what the cloud would keep of them once their cluster
+	// is deleted: load balancers and disks.
+	services map[string][]fakeService
+	volumes  map[string][]fakeVolume
+	orphaned []string
+}
+
+// fakeService is a LoadBalancer Service, with the load balancer the cloud
+// made for it.
+type fakeService struct{ Namespace, Name string }
+
+// fakeVolume is a PersistentVolume with its claim and its disk.
+type fakeVolume struct {
+	Name, Policy, ClaimNamespace, Claim string
+	// Released is set once its claim is gone while the policy kept it, or
+	// while the cloud is slow to delete it (Stuck).
+	Released, Stuck bool
+}
+
+// readKubernetes answers kubectl's reads of Services and volumes.
+func (f *fakeClouds) readKubernetes(kube, what string) string {
+	var items []map[string]any
+	if what == "services" {
+		for _, s := range f.services[kube] {
+			items = append(items, map[string]any{"metadata": map[string]string{"name": s.Name, "namespace": s.Namespace}, "spec": map[string]string{"type": "LoadBalancer"}})
+		}
+		items = append(items, map[string]any{"metadata": map[string]string{"name": "kubernetes", "namespace": "default"}, "spec": map[string]string{"type": "ClusterIP"}})
+	} else {
+		for _, v := range f.volumes[kube] {
+			spec := map[string]any{"persistentVolumeReclaimPolicy": v.Policy, "capacity": map[string]string{"storage": "10Gi"}}
+			// A released volume keeps naming the claim it had.
+			if v.Claim != "" {
+				spec["claimRef"] = map[string]string{"name": v.Claim, "namespace": v.ClaimNamespace}
+			}
+			items = append(items, map[string]any{"metadata": map[string]string{"name": v.Name}, "spec": spec})
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"items": items})
+	return string(raw)
+}
+
+// kubectlVerb is the verb of a kubectl command that names its context:
+// the first word after the context and namespace flags.
+func kubectlVerb(args []string) string {
+	if len(args) < 3 || args[0] != "--context" {
+		return ""
+	}
+	for i := 2; i < len(args); i++ {
+		if args[i] == "--namespace" {
+			i++
+			continue
+		}
+		return args[i]
+	}
+	return ""
+}
+
+// changeKubernetes does what kubectl's patch, delete and wait do to the
+// Services and volumes, and the cloud with their load balancers and disks.
+func (f *fakeClouds) changeKubernetes(kube string, args []string) error {
+	namespace := flag(args, "--namespace")
+	verb := ""
+	var rest []string
+	for i := 2; i < len(args); i++ {
+		if args[i] == "--namespace" {
+			i++
+			continue
+		}
+		if verb == "" {
+			verb = args[i]
+			continue
+		}
+		if !strings.HasPrefix(args[i], "-") {
+			rest = append(rest, args[i])
+		}
+	}
+	releaseClaims := func(gone func(v fakeVolume) bool) {
+		var kept []fakeVolume
+		for _, v := range f.volumes[kube] {
+			switch {
+			case !gone(v):
+				kept = append(kept, v)
+			case v.Policy == "Delete" && !v.Stuck:
+				// The cloud deletes the disk with the volume.
+			default:
+				v.Released = true
+				kept = append(kept, v)
+			}
+		}
+		f.volumes[kube] = kept
+	}
+	switch {
+	case verb == "patch" && rest[0] == "persistentvolume":
+		for i, v := range f.volumes[kube] {
+			if v.Name == rest[1] {
+				f.volumes[kube][i].Policy = "Delete"
+			}
+		}
+		// A released volume set to Delete goes, with its disk.
+		f.volumes[kube] = slices.DeleteFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Released && v.Policy == "Delete" })
+	case verb == "delete" && rest[0] == "namespace":
+		names := rest[1:]
+		f.services[kube] = slices.DeleteFunc(f.services[kube], func(s fakeService) bool { return slices.Contains(names, s.Namespace) })
+		releaseClaims(func(v fakeVolume) bool { return !v.Released && slices.Contains(names, v.ClaimNamespace) })
+	case verb == "delete" && rest[0] == "service":
+		f.services[kube] = slices.DeleteFunc(f.services[kube], func(s fakeService) bool { return s.Namespace == namespace && s.Name == rest[1] })
+	case verb == "delete" && rest[0] == "persistentvolumeclaim":
+		releaseClaims(func(v fakeVolume) bool { return !v.Released && v.ClaimNamespace == namespace && v.Claim == rest[1] })
+	case verb == "wait":
+		name := strings.TrimPrefix(rest[0], "persistentvolume/")
+		// A released volume set to Delete goes once the cloud gets to it.
+		f.volumes[kube] = slices.DeleteFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Released && v.Policy == "Delete" && !v.Stuck })
+		if slices.ContainsFunc(f.volumes[kube], func(v fakeVolume) bool { return v.Name == name }) {
+			return errors.New("error: timed out waiting for the condition on persistentvolumes/" + name)
+		}
+	default:
+		return errors.New("the fake cluster does not do kubectl " + strings.Join(args, " "))
+	}
+	return nil
 }
 
 func newFakeClouds(t *testing.T) *fakeClouds {
 	t.Helper()
 	f := &fakeClouds{clusters: map[string]map[string]any{}, groups: map[string]bool{}, contexts: map[string]string{},
-		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, releases: map[string][2]string{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012"}
+		runtimes: map[string]bool{}, ingress: map[string]ingressState{}, releases: map[string][2]string{}, values: map[string]string{}, readErr: map[string]string{}, awsAccount: "123456789012",
+		services: map[string][]fakeService{}, volumes: map[string][]fakeVolume{}}
 	oldLook, oldRun, oldExec := toolLook, toolRun, runInstallCommand
 	t.Cleanup(func() { toolLook, toolRun, runInstallCommand = oldLook, oldRun, oldExec })
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
@@ -133,6 +261,19 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return strings.Join(names, "\n"), nil
 	case strings.HasPrefix(command, "kubectl config view --context "):
 		return "https://" + f.contexts[args[3]], nil
+	case command == "kubectl config view -o json":
+		// Each context's cluster entry is named as it is; its user entry
+		// too, unless users names another.
+		type entry struct {
+			Name    string            `json:"name"`
+			Context map[string]string `json:"context"`
+		}
+		var contexts []entry
+		for _, c := range slices.Sorted(maps.Keys(f.contexts)) {
+			contexts = append(contexts, entry{c, map[string]string{"cluster": c, "user": cmp.Or(f.users[c], c)}})
+		}
+		raw, _ := json.Marshal(map[string]any{"current-context": f.current, "contexts": contexts})
+		return string(raw), nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service opensandbox-server"):
 		if f.runtimes[args[1]] {
 			return "service/opensandbox-server", nil
@@ -163,6 +304,10 @@ func (f *fakeClouds) read(name string, args []string) (string, error) {
 		return `{"metadata":{"name":"differently"},"spec":{"selfSigned":{}}}`, nil
 	case strings.HasPrefix(command, "kubectl --context ") && strings.Contains(command, "get service "+clusterIngressService):
 		return "LoadBalancer|" + f.ingress[args[1]].Address, nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.HasSuffix(command, " get services --all-namespaces -o json"):
+		return f.readKubernetes(args[1], "services"), nil
+	case strings.HasPrefix(command, "kubectl --context ") && strings.HasSuffix(command, " get persistentvolumes -o json"):
+		return f.readKubernetes(args[1], "volumes"), nil
 	}
 	if f.networks != nil {
 		if out, err, ok := f.networks.read(command, args); ok {
@@ -182,7 +327,18 @@ func (f *fakeClouds) change(name string, args []string) error {
 	defer f.mu.Unlock()
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
+	if verb := kubectlVerb(args); name == "kubectl" && slices.Contains([]string{"patch", "delete", "wait"}, verb) {
+		return f.changeKubernetes(args[1], args)
+	}
 	switch {
+	case strings.HasPrefix(command, "kubectl config delete-context "):
+		if _, ok := f.contexts[args[2]]; !ok {
+			return errors.New("error: cannot delete context " + args[2] + ", not in /home/operator/.kube/config")
+		}
+		delete(f.contexts, args[2])
+	case strings.HasPrefix(command, "kubectl config delete-cluster "), strings.HasPrefix(command, "kubectl config delete-user "):
+	case command == "kubectl config unset current-context":
+		f.current = ""
 	case strings.HasPrefix(command, "aws eks update-kubeconfig "):
 		f.contexts[flag(args, "--alias")] = flag(args, "--name") + ".eks.test"
 	case strings.HasPrefix(command, "aws eks update-nodegroup-config "):
