@@ -686,7 +686,8 @@ func TestInfraAWSApplyShowsThePlanThenAppliesIt(t *testing.T) {
 				t.Fatalf("%s: missing %q:\n%s", command, want, out)
 			}
 		}
-		if err != nil || len(clouds.ran) != 0 || len(tf.buckets) != 0 || tf.applied() != 0 {
+		// apply without --yes exits 3, having changed nothing.
+		if command == "diff" && err != nil || command == "apply" && exitCodeOf(err) != exitNotApplied || len(clouds.ran) != 0 || len(tf.buckets) != 0 || tf.applied() != 0 {
 			t.Fatalf("%s changes nothing: %v %v %v\n%s", command, err, clouds.ran, tf.ran, out)
 		}
 	}

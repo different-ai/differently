@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -427,6 +428,23 @@ func TestDoctorChecksTheSetupFilesSignIns(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("doctor lacks %q:\n%s", want, out.String())
 		}
+	}
+
+	// doctor -o json gives the same checks, a reason for each that fails,
+	// and the commands the caller runs itself as next steps.
+	a := runDoctor(context.Background(), settings{URL: "http://127.0.0.1:1"}, toolReport{}, signInChecks(context.Background(), file))
+	if len(a.SignIns) != 2 || a.SignIns[0].Status != "failed" || a.SignIns[0].Target != "aws-prod" || a.SignIns[0].SignIn == nil ||
+		a.SignIns[1].Status != "failed" || a.SignIns[1].Stack != "openwork" {
+		t.Errorf("signIns = %+v", a.SignIns)
+	}
+	failed := 0
+	for _, r := range a.Reasons {
+		if r.Code == "sign-in-failed" {
+			failed++
+		}
+	}
+	if failed != 2 || !slices.Contains(a.Next, "aws sso login --profile prod") {
+		t.Errorf("reasons = %+v, next = %v", a.Reasons, a.Next)
 	}
 }
 

@@ -518,31 +518,44 @@ func commandEnv(ctx context.Context) []string {
 	return append([]string(nil), env...)
 }
 
-// printSignInChecks says, for the stacks in a setup file, whether each
+// signInCheck is one sign-in that doctor checked for a setup file's stacks.
+type signInCheck struct {
+	// Check says which sign-in it is: "target gcp: signed in to Google
+	// Cloud", or why it was skipped.
+	Check string `json:"check"`
+	// Status is ok, failed, or skipped when the environment gives the
+	// credentials and the CLI's sign-in is not used.
+	Status  string `json:"status"`
+	Target  string `json:"target,omitempty"`
+	Stack   string `json:"stack,omitempty"`
+	Problem string `json:"problem,omitempty"`
+	// SignIn is the fix when the failure is a sign-in: the commands that
+	// fix it and who runs them.
+	SignIn *signInError `json:"signIn,omitempty"`
+}
+
+// signInChecks checks, for the stacks in a setup file, whether each
 // target's cloud sign-in works and each registry sign-in's references
 // read, with the commands that fix one that does not. It reaches no
 // registry: whether a token may read a chart is known only by pulling it,
 // which diff does. A file that cannot be read is left to diff to explain.
-func printSignInChecks(ctx context.Context, out io.Writer, file string) {
+func signInChecks(ctx context.Context, file string) []signInCheck {
 	d, err := readApplyFile(file)
 	if err != nil || d.manifest == nil || len(d.manifest.Stacks) == 0 {
-		return
+		return nil
 	}
 	m := d.manifest
-	report := func(what string, err error) {
-		if err == nil {
-			fmt.Fprintf(out, "[ok  ] %s\n", what)
-			return
+	var checks []signInCheck
+	check := func(c signInCheck, err error) {
+		switch c.Status = "ok"; {
+		case err == nil:
+		case asSignIn(err) != nil:
+			c.Status, c.SignIn = "failed", asSignIn(err)
+			c.Problem = c.SignIn.Problem
+		default:
+			c.Status, c.Problem = "failed", firstLine(err.Error())
 		}
-		signIn := asSignIn(err)
-		if signIn == nil {
-			fmt.Fprintf(out, "[FAIL] %s: %s\n", what, firstLine(err.Error()))
-			return
-		}
-		fmt.Fprintf(out, "[FAIL] %s: %s\n", what, signIn.Problem)
-		for _, line := range strings.Split(signIn.Fix(), "\n") {
-			fmt.Fprintf(out, "       %s\n", line)
-		}
+		checks = append(checks, c)
 	}
 	targets := map[string]bool{}
 	for _, name := range manifest.Names(m.Stacks) {
@@ -553,14 +566,39 @@ func printSignInChecks(ctx context.Context, out io.Writer, file string) {
 			switch {
 			case !cloud:
 			case pipelineSignIn(t.Cloud):
-				fmt.Fprintf(out, "[--  ] target %s: the environment gives the %s credentials, so the CLI's sign-in is not checked\n", s.Target, host.name)
+				checks = append(checks, signInCheck{Check: fmt.Sprintf("target %s: the environment gives the %s credentials, so the CLI's sign-in is not checked", s.Target, host.name), Status: "skipped", Target: s.Target})
 			default:
-				report(fmt.Sprintf("target %s: signed in to %s", s.Target, host.name), targetSignIn(ctx, s.Target, t))
+				check(signInCheck{Check: fmt.Sprintf("target %s: signed in to %s", s.Target, host.name), Target: s.Target}, targetSignIn(ctx, s.Target, t))
 			}
 		}
 		if s.Registry != nil {
 			_, _, _, err := registrySignIn(s)
-			report(fmt.Sprintf("stack %s: its registry sign-in for %s reads", name, s.RegistryHost()), err)
+			check(signInCheck{Check: fmt.Sprintf("stack %s: its registry sign-in for %s reads", name, s.RegistryHost()), Stack: name}, err)
+		}
+	}
+	return checks
+}
+
+// printSignInChecks prints signInChecks for a setup file, one line each,
+// with the commands that fix a sign-in that fails.
+func printSignInChecks(ctx context.Context, out io.Writer, file string) {
+	printSignIns(out, signInChecks(ctx, file))
+}
+
+func printSignIns(out io.Writer, checks []signInCheck) {
+	for _, c := range checks {
+		switch {
+		case c.Status == "skipped":
+			fmt.Fprintf(out, "[--  ] %s\n", c.Check)
+		case c.Status == "ok":
+			fmt.Fprintf(out, "[ok  ] %s\n", c.Check)
+		default:
+			fmt.Fprintf(out, "[FAIL] %s: %s\n", c.Check, c.Problem)
+			if c.SignIn != nil {
+				for _, line := range strings.Split(c.SignIn.Fix(), "\n") {
+					fmt.Fprintf(out, "       %s\n", line)
+				}
+			}
 		}
 	}
 }

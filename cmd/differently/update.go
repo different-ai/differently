@@ -244,6 +244,9 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		return nil
 	}
 	var failed []string
+	// notAppliedOnly stays true while every stack that failed only waits for a
+	// person's yes: then the whole command exits 3, as apply does.
+	notAppliedOnly := true
 	var all []updateOutcome
 	for _, name := range names {
 		out, err := updateStack(ctx, m, file, name, srv, o)
@@ -262,6 +265,7 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		if err != nil {
 			out.Result, out.Error = "failed", err.Error()
 			failed = append(failed, name)
+			notAppliedOnly = notAppliedOnly && exitCodeOf(err) == exitNotApplied
 		}
 		out.agentFields()
 		if o.json {
@@ -288,7 +292,11 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		if o.check {
 			return fmt.Errorf("the check of %s failed", strings.Join(failed, ", "))
 		}
-		return fmt.Errorf("the update of %s failed", strings.Join(failed, ", "))
+		err := fmt.Errorf("the update of %s failed", strings.Join(failed, ", "))
+		if notAppliedOnly {
+			return notApplied(err)
+		}
+		return err
 	}
 	return nil
 }
@@ -597,10 +605,10 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 					if o.json {
 						why = "-o json does not ask"
 					}
-					return done("stays"), fmt.Errorf("%s needs downtime (%s), and %s: nothing was changed. %s takes it", c.version, downtimeWhy(w.downtime), why, h.Command)
+					return done("stays"), notApplied(fmt.Errorf("%s needs downtime (%s), and %s: nothing was changed. %s takes it", c.version, downtimeWhy(w.downtime), why, h.Command))
 				}
 				if !yes {
-					return done("stays"), errors.New("the downtime was not accepted: nothing was changed")
+					return done("stays"), notApplied(errors.New("the downtime was not accepted: nothing was changed"))
 				}
 			}
 		}

@@ -129,7 +129,7 @@ be read, or when a DNS entry's records differ.
 			if flagOutput == "json" {
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
-				if err := enc.Encode(out); err != nil {
+				if err := enc.Encode(statusAnswers(out, fileArgs(cmd, file))); err != nil {
 					return err
 				}
 			} else {

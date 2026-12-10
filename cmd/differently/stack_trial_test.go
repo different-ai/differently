@@ -458,3 +458,30 @@ func TestASecretKeyIsReadWithThePersonsOwnCommand(t *testing.T) {
 		}
 	}
 }
+
+// apply -o json gives what its "Next for stack" lines say in open, by
+// stack, and still says the lines on standard error.
+func TestApplyJSONSaysWhereToOpenTheStack(t *testing.T) {
+	needHelm(t)
+	realServer(t)
+	newFakeCluster(t, "lab")
+	file := setup(t, stackFile(notesWithSteps(t), trialStack))
+
+	stackProgress = io.Discard
+	out, errOut, err := runCLI(t, "", "apply", "-f", file, "-o", "json")
+	if err != nil {
+		t.Fatalf("apply -o json: %v\n%s", err, errOut)
+	}
+	var a applyAnswer
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatalf("apply -o json: %v\n%s", err, out)
+	}
+	n := a.Open["notes"]
+	if !a.OK || n == nil || !n.Trial || len(n.Addresses) != 1 || n.Addresses[0].URL != "https://notes.203.0.113.7.sslip.io" || len(n.Steps) != 2 ||
+		!strings.HasPrefix(n.Steps[1].Command, "kubectl --context lab --namespace notes get secret notes") {
+		t.Errorf("apply -o json open = %+v\n%s", n, out)
+	}
+	if !strings.Contains(errOut, "Next for stack notes:") {
+		t.Errorf("apply -o json does not say the next steps on standard error:\n%s", errOut)
+	}
+}

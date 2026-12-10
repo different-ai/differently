@@ -45,7 +45,7 @@ Where it can run does not change the exit status: ` + docsBase + `stacks/platfor
 				return err
 			}
 			if flagOutput == "json" {
-				if err := writeJSON(cmd.OutOrStdout(), report); err != nil {
+				if err := writeJSON(cmd.OutOrStdout(), chartCheckAnswer(report, args[0])); err != nil {
 					return err
 				}
 			} else {
