@@ -421,10 +421,10 @@ What the releases so far have shown:
 - Nothing moved the Homebrew formula after a release, so
   `brew install different-ai/tap/differently` installed `v0.1.0-rc.1` of
   December 1 while the releases reached `v0.1.0-rc.10`.
-  [different-ai/homebrew-tap#6](https://github.com/different-ai/homebrew-tap/pull/6)
-  gives the tap two workflows, so that it follows a release without anyone
-  remembering it. Until that pull request is merged, run its
-  `scripts/update-formula.sh` and open the tap's pull request by hand.
+  [different-ai/homebrew-tap#6](https://github.com/different-ai/homebrew-tap/pull/6),
+  merged on December 10, gives the tap two workflows, so that it follows a
+  release without anyone remembering it. It also moved the formula to
+  `v0.1.0-rc.11`.
 
   The tap's `update` workflow runs every hour. It takes the highest
   version among the releases, with `install.sh`'s ordering. When the
@@ -432,7 +432,10 @@ What the releases so far have shown:
   that release's `checksums.txt` into `Formula/differently.rb` and opens a
   pull request from the tap's branch `update/differently`. The tap's
   `check` workflow installs that formula on macOS and Linux and runs
-  `brew test`, `brew style` and `brew audit --strict`.
+  `brew test`, `brew style` and `brew audit --strict`. After the merge the
+  `update` workflow ran once on the tap's `main` and changed nothing,
+  because the formula already named the highest release. It has not yet
+  opened a pull request against `main`.
 
   The tap's `main` is under the same ruleset as this repository's. It
   needs one approving review, from someone who neither opened the pull
@@ -443,6 +446,14 @@ What the releases so far have shown:
   organization owner sets up the updater app that the tap's README
   describes. With the app, the app opens the update, the check approves it
   and the workflow merges it. No app is set up, so that has not run.
+
+  The check gives no review to a pull request that changes anything else,
+  the tap's workflows included. That one needs a person's review, or the
+  owner's word that it may merge without one. #6 was such a pull request,
+  and the owner gave that word. A workflow on a branch of its own, deleted
+  after one run, then approved #6 once it had confirmed that every check on
+  the pull request's last commit had passed. That is the approval
+  `approve when CI passes` gives a pull request here.
 
   The workflow finds a release within the hour. A job at the end of
   `release.yml` could start it at once, the way the `site` job starts
