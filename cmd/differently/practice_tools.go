@@ -875,7 +875,12 @@ func (p *practice) kubectl(ctx context.Context, input []byte, args []string) (st
 			}
 		}
 		return "", nil
-	case "label", "annotate", "patch", "delete", "wait", "scale", "set":
+	case "patch":
+		if len(words) > 2 && (words[1] == "secret" || words[1] == "secrets") && flagValue(args, "--type") == "merge" {
+			p.patchSecretLocked(kube+"/"+namespace+"/"+words[2], flagValue(args, "-p"))
+		}
+		return "", nil
+	case "label", "annotate", "delete", "wait", "scale", "set":
 		return "", nil
 	}
 	p.mu.Unlock()
@@ -887,6 +892,42 @@ func (p *practice) kubectl(ctx context.Context, input []byte, args []string) (st
 type practiceSecret struct {
 	data        map[string]string
 	annotations map[string]string
+}
+
+// patchSecretLocked applies a merge patch to a Secret held in memory: a
+// null takes a key or an annotation away, as the API server does.
+func (p *practice) patchSecretLocked(id, raw string) {
+	secret, ok := p.secrets[id]
+	if !ok {
+		return
+	}
+	var patch struct {
+		Metadata struct {
+			Annotations map[string]*string `json:"annotations"`
+		} `json:"metadata"`
+		Data map[string]*string `json:"data"`
+	}
+	if json.Unmarshal([]byte(raw), &patch) != nil {
+		return
+	}
+	for k, v := range patch.Data {
+		if v == nil {
+			delete(secret.data, k)
+		} else if b, err := base64.StdEncoding.DecodeString(*v); err == nil {
+			secret.data[k] = string(b)
+		}
+	}
+	for k, v := range patch.Metadata.Annotations {
+		if secret.annotations == nil {
+			secret.annotations = map[string]string{}
+		}
+		if v == nil {
+			delete(secret.annotations, k)
+		} else {
+			secret.annotations[k] = *v
+		}
+	}
+	p.secrets[id] = secret
 }
 
 // applyLocked keeps what kubectl apply was given: workloads, and Secrets in

@@ -81,6 +81,8 @@ For each stack, in this order:
 8. **Restarts the services** if the Secret changed under a running release,
    because pods read a Secret only when they start. It restarts the
    Deployments, StatefulSets and DaemonSets Helm lists for the release.
+9. **Takes out the keys the chart no longer reads** that it wrote itself
+   ([a key the chart no longer reads](#a-key-the-chart-no-longer-reads)).
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
@@ -235,6 +237,37 @@ is made at that update like any other.
 
 Nothing replaces a value on a schedule, and no command replaces one for
 you: taking the key out is the act.
+
+### A key the chart no longer reads
+
+A newer chart version can stop reading a key, as a mail server's settings
+become one `EMAIL_URL`. On a cluster, `apply` takes such a key out of the
+Secret if it wrote it, and only then. Beside the record of generated keys it
+keeps a second, `differently.dev/written-keys`: the keys it wrote from a
+need's connection, an input or address, or a credential you supply. `diff`
+lists what goes and what stays:
+
+```text
+~ stack/notes
+    secret keys: SMTP_HOST, SMTP_PASS → (removed); the description no longer reads them, and they go once the new version runs without them
+    secret keys: OLD_TOKEN kept; the description no longer reads them, and Differently never takes away a value it generated
+```
+
+- **A key it wrote** goes after `helm upgrade --wait` has rolled the
+  services out, so pods of the old version that start meanwhile still find
+  it. [`differently update`](updates.md) takes it out only once the new
+  version stayed healthy for its watch, because a rollback runs the old
+  version, which reads it. A merge patch names the keys; no value is sent.
+- **A key it generated** stays: a later version may read it again, and a
+  new value would lose what the old one protects. It is named once, and
+  the record of generated keys no longer lists it.
+- **A key in neither record** is someone else's, and stays without a word.
+  A Secret written before Differently kept the second record has no key it
+  can tell as its own: the first `apply` that writes it names the keys the
+  description does not read, with the `kubectl patch` that takes them out,
+  and keeps the record from then on.
+
+On Amazon ECS, Cloud Run and Azure Container Apps no key is taken away yet.
 
 ## The entry
 

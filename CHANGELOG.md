@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **A key the chart no longer reads leaves the stack's Secret.** After
+  OpenWork 0.18.79 moved its mail settings to `EMAIL_URL`, `SMTP_HOST`,
+  `SMTP_PASS`, `SMTP_PORT`, `SMTP_SECURE` and `SMTP_USER` stayed in the
+  Secret. On a cluster each Secret now records the keys Differently wrote
+  there (`differently.dev/written-keys`); `diff` lists a written key the
+  description no longer reads as removed, and `apply` takes it out once
+  the new version has rolled out, or, in `differently update`, once it
+  stayed healthy, since a rollback runs the old version. A key Differently
+  generated is kept and named once, and a key in neither record is left. A
+  Secret from before the record keeps every key, and the first apply says
+  which ones the description does not read and how to take them out.
+  Container services take no key away yet.
+
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
