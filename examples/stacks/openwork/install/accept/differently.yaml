@@ -1,9 +1,10 @@
 # Level 1, accept. The chart and its version, where it runs, a size and the
-# two answers only you have. Everything else is the chart's description and
-# Differently's recipe: on this target the `small` profile runs the database
-# as Cloud SQL for MySQL.
+# two answers only you have. Everything else is the chart's own description
+# (since 0.18.79 the chart carries one) and Differently's recipe: on this
+# target the `small` profile runs the database as Cloud SQL for MySQL.
 #
-# Built, and not yet run on a real account. See ../../README.md.
+# Run on Google Cloud on 2026-12-10, with deletion protection turned off for
+# the teardown (docs/stacks/verification.md). See ../../README.md.
 version: 2
 installation: acme
 
@@ -13,7 +14,7 @@ targets:
 stacks:
   openwork:
     release: oci://ghcr.io/different-ai/charts/openwork-ee
-    version: 0.18.75
+    version: 0.18.79
     # The chart and its images are private: a GitHub login and a token that
     # may read packages, each in an environment variable.
     registry:

@@ -6,8 +6,46 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **A release candidate's prep pull request takes one command.**
+  `scripts/release-prep.sh vX.Y.Z-rc.N` replaces the version where the 14
+  files that name the current release name it, adds the changelog heading
+  and starts the readiness page's section with the commits merged since the
+  previous tag. A heading such as `### Added` that pull requests repeated
+  under Unreleased becomes one, with every entry in order. It refuses a
+  working tree that is not clean, a branch without the tip of `pre-release`
+  and a version that does not follow the current one. `make
+  release-versions`, and a CI job on every pull request, fail when those
+  files name different releases.
+### Changed
+
+- The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
+  replace levels use the description the chart now carries. The full
+  example keeps this folder's copy, the same with Workbot's Ingress added.
+  Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
+  2026-12-10 on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
+  on Cloud SQL and Memorystore with verified TLS.
+
 ### Fixed
 
+- **`diff` sees when the in-cluster updater lost its rights.** A deleted or
+  edited Role, ClusterRole or binding of the updater, or its
+  ServiceAccount, left `diff` saying the stack matched while every run of
+  the updater failed in its Job's log. `diff` now reads those objects and
+  names each one that is missing or whose rules, role or subjects differ,
+  and `apply` puts back what it gives. A binding given another role is
+  deleted and made again, since Kubernetes refuses to change a binding's
+  role in place. What the kubectl context may not read is left uncompared.
+- **`diff` after a rollback asks for no second apply.** `helm
+  rollback`, which an update that does not stay healthy runs, describes the
+  revision it makes as "Rollback to N" and records no chart source. `diff`
+  read the source from that description and showed "chart source:
+  (previous source unrecorded) → …" with one change to apply, even when
+  nothing differed. It now follows the rollback to the revision it went
+  back to and takes that revision's source.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
@@ -34,6 +72,12 @@ All notable changes are recorded here. The format follows
   reads GKE clusters, Cloud SQL instances and VPC networks directly, keeps
   those with Differently's labels or names, and marks the project's
   coverage partial. `differently cloud inventory` prints the same command.
+- **The website names a new release as soon as it is published.** The site
+  run that merging a release prep pull request starts finished before the
+  release existed, so the website kept the previous release's pages and
+  install guide until someone ran the site workflow by hand, as after rc.8
+  and rc.9. The release workflow now publishes the site once the archives
+  and images are out.
 - **A first Cloud SQL for MySQL on Google Cloud is created.** The recipe
   read the instance's DNS name, which its private zone and verified TLS
   need, through a data source named by the instance. The first plan read
