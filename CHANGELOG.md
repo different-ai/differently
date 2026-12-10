@@ -46,6 +46,28 @@ All notable changes are recorded here. The format follows
   which ones the description does not read and how to take them out.
   Container services take no key away yet.
 
+- **A stack applies into a namespace someone else made, with a role that
+  covers only that namespace.** Someone given the `edit` or `admin` role in
+  one namespace could not apply a stack there: `apply` patched the
+  Namespace, which belongs to no namespace, and listed the cluster's
+  storage classes, and both were refused. `apply` now creates the namespace
+  only when it is missing and leaves one that is there as it is. When it
+  may not list storage classes, it says so, goes on, and names the
+  `kubectl get pvc` that shows a disk waiting for a class. When the cluster
+  refuses a request, `apply` and the install wizard now print what it
+  refused (the user, the verb and the object), where the updater's install
+  used to say only "exit status 1" because its input holds a Secret. That
+  refusal also says why the in-cluster updater needs a cluster admin once
+  (its ClusterRole, and a Role that grants everything in the namespace) and
+  that `updates.runner: external` is the way without one. The updater's
+  ClusterRole no longer patches its namespace; it only reads it. Once the
+  updater is there, `apply` gives its Role and ClusterRole again only when
+  they change or `diff` finds one missing or changed in the cluster, so a
+  person with `edit` can change the stack; when they are given again,
+  `diff` asks the cluster with a server-side dry run and stops the
+  stack before Helm runs if it is refused. When a step fails after the
+  stack was deployed, `apply` says what was already done instead of "the
+  rest is unchanged".
 - **`diff` sees when the in-cluster updater lost its rights.** A deleted or
   edited Role, ClusterRole or binding of the updater, or its
   ServiceAccount, left `diff` saying the stack matched while every run of
