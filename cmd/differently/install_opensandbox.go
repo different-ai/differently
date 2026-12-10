@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/different-ai/differently/deploy/opensandbox"
 	"github.com/different-ai/differently/internal/id"
+	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 )
 
@@ -210,4 +213,134 @@ func openSandboxKey(ctx context.Context, kubeContext string) (string, error) {
 		return "", fmt.Errorf("the %s Secret is unreadable", openSandboxKeySecret)
 	}
 	return string(key), nil
+}
+
+// openSandboxWhere says where an installed runtime answers and where its
+// key is kept, never the key itself.
+func openSandboxWhere(kubeContext, keyNamespace string) string {
+	where := "OpenSandbox " + openSandboxRelease.Version + " runs on " + kubeContext + ": its API is " + openSandboxDefaultURL +
+		" inside the cluster, sandboxes run in namespace " + openSandboxSandboxes + ", and its API key is in Secret " + openSandboxKeySecret +
+		" (namespace " + openSandboxSystem + ", key api-key)."
+	if keyNamespace == "" {
+		return where + " Differently's chart needs that key in its own namespace: run this again with --key-namespace NAMESPACE, then install the chart there with opensandbox.existingSecret=" +
+			openSandboxKeySecret + " and opensandbox.lineEndings=kept."
+	}
+	return where + " Namespace " + keyNamespace + " holds the same key in a Secret of the same name: install Differently's chart there with opensandbox.existingSecret=" +
+		openSandboxKeySecret + " and opensandbox.lineEndings=kept."
+}
+
+// openSandboxShareKey copies the runtime's API key into the namespace
+// Differently's chart is installed in, as a Secret of the same name. The
+// key travels on standard input and is never printed. A Secret that is
+// already there is left as it is.
+func openSandboxShareKey(ctx context.Context, kubeContext, namespace string, progress func(string)) error {
+	key, err := openSandboxKey(ctx, kubeContext)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return fmt.Errorf("the OpenSandbox server on %s was not installed by Differently: Secret %s is not in namespace %s. Store its API key yourself: kubectl --context %s -n %s create secret generic %s --from-file=api-key=FILE",
+			kubeContext, openSandboxKeySecret, openSandboxSystem, kubeContext, namespace, openSandboxKeySecret)
+	}
+	kubectl := func(step string, input []byte, args ...string) ([]byte, error) {
+		return installExec(ctx, step, input, "kubectl", append([]string{"--context", kubeContext}, args...)...)
+	}
+	object, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]string{"name": namespace}})
+	if _, err := kubectl("apply namespace "+namespace, object, "apply", "-f", "-"); err != nil {
+		return err
+	}
+	found, err := kubectl("check "+openSandboxKeySecret, nil, "-n", namespace, "get", "secret", openSandboxKeySecret, "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(found)) > 0 {
+		progress("Namespace " + namespace + " already has Secret " + openSandboxKeySecret + ": left as it is")
+		return nil
+	}
+	progress("Copying the OpenSandbox API key into Secret " + openSandboxKeySecret + " in namespace " + namespace)
+	secret, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+		"metadata": map[string]string{"name": openSandboxKeySecret, "namespace": namespace},
+		"data":     map[string]string{"api-key": base64.StdEncoding.EncodeToString([]byte(key))}})
+	_, err = kubectl("create secret "+openSandboxKeySecret, secret, "-n", namespace, "create", "-f", "-")
+	return err
+}
+
+// openSandboxCmd installs the same OpenSandbox runtime on a cluster named
+// by its kubectl context: one Differently did not create, or a local one.
+func openSandboxCmd() *cobra.Command {
+	var kubeContext, keyNamespace string
+	var yes bool
+	cmd := &cobra.Command{Use: "opensandbox", Short: "Show or install the OpenSandbox sandbox runtime on one kubectl context", Args: cobra.NoArgs,
+		Long: `differently cloud apply installs OpenSandbox on every cluster of a setup
+file that has runtime.opensandbox. This command does the same on a cluster
+named by its kubectl context: one you created yourself, or a local one
+(kind, minikube, k3s).
+
+It installs OpenSandbox ` + openSandboxRelease.Version + `'s Kubernetes runtime from charts built into this
+command line: the CRDs, the controller and the API server in namespace
+` + openSandboxSystem + `, sandboxes in namespace ` + openSandboxSandboxes + `, images from Docker Hub
+pinned by digest, and a generated API key kept in Secret ` + openSandboxKeySecret + `.
+Sandboxes are containers that share the node's kernel. It creates no load
+balancer and no cloud resource. Without --yes it reports whether the runtime
+is there and prints the steps. A cluster that already has the server is left
+as it is.
+
+Differently's server reads the runtime's API key from a Secret in its own
+namespace. With --key-namespace the key is copied there as Secret
+` + openSandboxKeySecret + `, on a cluster this command or differently cloud apply
+installed the runtime on. The key is never printed, and a Secret that is
+already there is left as it is.`,
+		Example: `  differently cloud opensandbox --context kind-dev
+  differently cloud opensandbox --context kind-dev --key-namespace differently --yes
+  helm install dly deploy/helm/differently -n differently \
+    --set opensandbox.existingSecret=` + openSandboxKeySecret + ` --set opensandbox.lineEndings=kept`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if kubeContext == "" || strings.HasPrefix(kubeContext, "-") {
+				return errors.New("name the cluster with --context, as kubectl config get-contexts lists it")
+			}
+			if keyNamespace != "" && (!helmSetupName.MatchString(keyNamespace) || keyNamespace == openSandboxSystem) {
+				return errors.New("--key-namespace names the namespace Differently's chart is installed in, in lowercase letters, digits and hyphens")
+			}
+			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+			progress := func(step string) { fmt.Fprintln(errOut, step) }
+			present, err := infraOpenSandboxPresent(cmd.Context(), kubeContext)
+			if err != nil {
+				return fmt.Errorf("could not read %s: %s", kubeContext, toolProblem(err))
+			}
+			run, cancel := context.WithTimeout(cmd.Context(), 20*time.Minute)
+			defer cancel()
+			if !present {
+				action := infraOpenSandboxAction(kubeContext)
+				fmt.Fprintf(out, "+ %s\n", action.Description)
+				for _, c := range action.Commands {
+					fmt.Fprintf(out, "    %s\n", strings.Join(c, " "))
+				}
+				if keyNamespace != "" {
+					fmt.Fprintf(out, "+ Copy its API key into Secret %s in namespace %s (created when missing)\n", openSandboxKeySecret, keyNamespace)
+				}
+				if !yes {
+					// Exit 3: nothing was installed, which a script must not
+					// take for done.
+					return notApplied(errors.New("nothing was installed: review the steps above, then run again with --yes"))
+				}
+				if err := installOpenSandbox(run, kubeContext, progress); err != nil {
+					return err
+				}
+			}
+			if keyNamespace != "" {
+				if !yes {
+					fmt.Fprintf(out, "+ Copy the OpenSandbox API key into Secret %s in namespace %s (created when missing), unless the Secret is there\n", openSandboxKeySecret, keyNamespace)
+					return notApplied(errors.New("nothing was copied: run again with --yes"))
+				}
+				if err := openSandboxShareKey(run, kubeContext, keyNamespace, progress); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintln(out, openSandboxWhere(kubeContext, keyNamespace))
+			return nil
+		}}
+	cmd.Flags().StringVar(&kubeContext, "context", "", "the kubectl context of the cluster")
+	cmd.Flags().StringVar(&keyNamespace, "key-namespace", "", "also copy the runtime's API key into this namespace, where Differently's chart is installed")
+	cmd.Flags().BoolVar(&yes, "yes", false, "run the listed steps")
+	return cmd
 }

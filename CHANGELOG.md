@@ -21,6 +21,22 @@ All notable changes are recorded here. The format follows
   "where do I change this?") to screens, and never to open the console in a
   browser of their own.
 
+- **The sandbox runtime on any cluster, with one command.**
+  `differently cloud opensandbox --context CONTEXT` installs OpenSandbox
+  1.2.0's Kubernetes runtime on a cluster named by its kubectl context, the
+  same install `differently cloud apply` runs with `runtime.opensandbox`:
+  one you created yourself, an EKS cluster the install wizard does not
+  serve, or a local one. Without `--yes` it lists the steps and exits 3.
+  `--key-namespace NAMESPACE` copies the runtime's API key into the
+  namespace Differently's chart is installed in, without printing it, so
+  the chart needs only `opensandbox.existingSecret=opensandbox-api-key`.
+  A new check, `make opensandbox-cluster-check`, runs the whole path on a
+  kind cluster and in CI: the runtime, the chart and server image from the
+  checkout, a healthy pool, a sandbox whose output comes back byte for
+  byte, a pool with `egress: none` that opens no connection out, and a pod
+  with a key for one project that starts a sandbox and is refused on an
+  admin route. Nothing here has run on EKS or AKS.
+
 ### Changed
 
 - **The console window is a temporary app.** `differently console` starts

@@ -35,6 +35,24 @@ ones the [install wizard](install-wizard.md) uses. No Differently server is
 needed. Applying the same file again changes nothing, so it can run on
 every merge.
 
+**From the runtime to a first sandbox.** `runtime.opensandbox` gives the
+cluster the sandbox runtime; sandboxes also need Differently's server on
+the cluster, with the runtime as its pool. `cloud apply` does not install
+the server. On Google Cloud and Azure the
+[install wizard](install-wizard.md) does. On any cluster, AWS included:
+
+```bash
+differently cloud opensandbox --context CONTEXT --key-namespace differently --yes
+helm install dly deploy/helm/differently -n differently \
+  --set opensandbox.existingSecret=opensandbox-api-key --set opensandbox.lineEndings=kept
+```
+
+The first command finds the runtime `cloud apply` installed (or installs
+it on a cluster Differently did not create) and copies its API key, without
+printing it, to a Secret in the namespace the chart is installed in. Then
+[log in, create an organization and run a sandbox](../deploy/kubernetes.md#6-log-in-and-create-an-organization).
+This path runs on kind in CI and has not run on EKS or AKS.
+
 `--add-only` creates what is missing with the cloud CLIs directly instead,
 the same commands as the wizard's **Create a Kubernetes cluster** and
 **Install OpenSandbox** steps, and never changes what exists

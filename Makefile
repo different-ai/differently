@@ -164,7 +164,7 @@ e2e-down:
 #   make compose-lint          the part that needs no Docker (in `make verify`)
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
-.PHONY: compose-check compose-check-built ingress-check
+.PHONY: compose-check compose-check-built ingress-check opensandbox-cluster-check
 
 # Stacks on a real cluster: test/stacks/check.sh creates a kind cluster,
 # deploys the chart in test/stacks/hello with `differently apply`, changes
@@ -202,6 +202,13 @@ compose-check:
 # deletes: needs docker, kind, helm and kubectl.
 ingress-check:
 	test/ingress/check.sh
+
+# A private sandbox pool inside one cluster, on a local kind cluster it
+# creates and deletes: OpenSandbox from `differently cloud opensandbox`, the
+# chart and server image from this checkout, and a sandbox that runs a
+# command. Needs docker, kind, helm, kubectl and jq.
+opensandbox-cluster-check:
+	test/opensandbox/cluster-check.sh
 
 compose-check-built:
 	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null

@@ -121,8 +121,14 @@ allow the instance's range in `networkPolicy.server.egress.databaseCIDRs`.
 
 ## 4. Install OpenSandbox
 
-Follow OpenSandbox's documentation and
-[kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime),
+For the Kubernetes runtime (containers), `differently cloud apply` installs
+OpenSandbox on a cluster it created when the file has `runtime.opensandbox`
+(run once on GKE, on 2026-12-04), and
+`differently cloud opensandbox --context CONTEXT --key-namespace differently --yes`
+does the same on any cluster and stores the API key for Differently
+([kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime)).
+
+Otherwise follow OpenSandbox's documentation and kubernetes.md, step 2,
 then store its API key for Differently:
 
 ```sh
