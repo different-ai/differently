@@ -54,7 +54,8 @@ All notable changes are recorded here. The format follows
   - `diff -o json` and `status -o json` carry a `signIn` object with the
     commands, for agents.
   - The console shows the problem and the commands apart, in a stack's
-    review and on its chart, and beside a cluster's Sign in button.
+    review and on its chart, beside a cluster's Sign in button, and on an
+    application of a setup file no project owns.
   - `differently doctor` checks each target's sign-in and each registry
     reference of the setup file.
   - A `ghcr.io` password that is a GitHub OAuth token (`gho_…`, what
