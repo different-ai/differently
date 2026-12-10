@@ -157,7 +157,7 @@ Ask first for each of these:
 
 | Command | What it does |
 |---|---|
-| `differently cloud apply --yes` | Creates or changes each target's network, NAT gateway, state bucket and, when one is needed, a cluster with its nodes. Billable. Show `differently cloud diff` first, and for a target that gets a cluster, `differently cloud estimate`, which prices the cluster's nodes only. |
+| `differently cloud apply --yes` | Creates or changes each target's network, NAT gateway, state bucket and, when one is needed, a cluster with its nodes. Billable. Show `differently cloud diff` first, and `differently cloud estimate`, which prices what each target gets: a cluster's nodes, or without one the NAT gateway on AWS and each stack's services and load balancer. |
 | `differently apply` | Deploys each stack: load balancers, running services, managed databases, caches and buckets, and on a container service the health job. Billable, and no command removes a stack afterwards: taking it out of the file removes nothing. It also writes the stack's secrets into the cloud's secret store, and changes the server's pools, policy and templates when the file names them. Show `differently diff` first. |
 | `differently update` | Moves a stack to a newer version: a database snapshot, the migration, then the new version. |
 | `differently cloud dns apply NAME --review VALUE` | Writes public DNS records in the person's zone. |
@@ -615,12 +615,12 @@ billable resources.
    ```
 
    Show the plan: a network, a NAT gateway and a state bucket, and a
-   cluster only when something needs one. For a target that gets a cluster,
-   `differently cloud estimate` prices its nodes at public reference rates;
-   it prices nothing else, so do not quote it for a target with no cluster.
-   The local console's **Costs** tab on a project prices the stack itself
-   at reference rates: its services, managed needs and, on ECS, its load
-   balancer and NAT gateway. After a yes:
+   cluster only when something needs one. `differently cloud estimate`
+   prices what the target gets at public reference rates and says whether
+   it gets a cluster: a cluster's nodes, or without one the NAT gateway on
+   AWS and the stack's services and load balancer. It leaves out the
+   stack's managed needs, which the local console's **Costs** tab on a
+   project prices. After a yes:
 
    ```bash
    differently cloud apply --yes

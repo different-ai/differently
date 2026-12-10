@@ -26,6 +26,18 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **`differently cloud estimate` no longer prices a cluster a target never
+  gets.** A target whose stacks all run on its cloud's container service
+  was priced as two nodes and a control plane (about USD 353 a month on
+  AWS, 660 on Google Cloud), though `cloud apply` creates no cluster there.
+  Each target is now priced as `cloud apply` places it and says which rule
+  decides: a cluster's nodes, or the NAT gateway of the network Differently
+  creates on AWS. A stack on a container service adds its services, sized
+  from its chart as Helm renders it, and the load balancer its public
+  address creates, with the same rates and code as a project's Costs tab
+  in the console. A chart that cannot be rendered leaves its services named
+  as unpriced and the total a subtotal. `-o json` gives each target's
+  parts.
 - **The CLI reference lists every command.** It listed only
   `differently` itself, since the top-level help groups its commands under
   titles of their own; it now has all 182 pages of help.

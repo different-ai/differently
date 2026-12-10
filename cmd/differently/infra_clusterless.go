@@ -84,6 +84,29 @@ func targetClusterNeed(ctx context.Context, m *manifest.Manifest, file string, t
 	return platform.TargetNeed(t.Name, t.Cloud, facts)
 }
 
+// targetServiceStacks are the stacks on a target that run on its cloud's
+// container service, by the same rules and read the same way as
+// targetClusterNeed: the cloud is not asked whether a cluster is there now,
+// and cloud apply keeps one that is. A stack that names a kubectl context
+// runs on that cluster, and one whose platform this build refuses runs
+// nowhere, so neither is listed.
+func targetServiceStacks(ctx context.Context, m *manifest.Manifest, file string, t infraTarget) map[string]platform.Name {
+	facts := stackFacts(ctx, m, func(stack string) (*stackWork, error) {
+		return readStackChart(ctx, m, file, stack, nil, nil, nil)
+	})
+	facts.HasCluster = nil
+	out := map[string]platform.Name{}
+	for name, s := range m.Stacks {
+		if s.Target != t.Name || s.Context != "" || platform.Problem(manifest.PlatformStack(m, s)) != "" {
+			continue
+		}
+		if c := platform.Choose(name, facts); c.Platform != platform.Cluster && platform.Refusal(c, platformBuilt) == "" {
+			out[name] = c.Platform
+		}
+	}
+	return out
+}
+
 // targetOffCluster is what to write so that a target gets no cluster, when
 // the only thing that needs one is what its stacks ask themselves (rule 3):
 // which stack, what to take out, and where the stacks then run. It is ""

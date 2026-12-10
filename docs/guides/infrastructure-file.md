@@ -893,11 +893,33 @@ labels, and `--compare` reports drift against a saved copy.
 
 ## Estimate the monthly cost
 
-Run `differently cloud estimate -f differently.yaml` to compare cluster compute
-for every target. Use `--target NAME` for one target or `-o json` for the numbers
-and assumptions. The estimate uses the machine type and node count in the file
-and works offline. A regional GKE plan counts the nodes in all three default
-zones. The default AKS plan uses the Free control plane tier.
+Run `differently cloud estimate -f differently.yaml` to price every target as
+`differently cloud apply` places it. Each target says whether it gets a cluster
+and which rule decides
+([what the customer writes](../stacks/platforms.md#what-the-customer-writes)).
+Use `--target NAME` for one target or `-o json` for the numbers and assumptions.
+
+- A target that gets a cluster is priced for its nodes and cluster management,
+  from the machine type and node count in the file. A regional GKE plan counts
+  the nodes in all three default zones. The default AKS plan uses the Free
+  control plane tier.
+- A target that gets no cluster, because its stacks all run on its cloud's
+  container service, is priced for what it gets instead. On AWS that is the
+  NAT gateway of the network Differently creates for it; a network the target
+  names is yours and adds nothing.
+- A stack on a container service, on either kind of target, adds its services
+  and the load balancer its public address creates: Fargate tasks and an
+  Application Load Balancer on ECS, Cloud Run services and the load balancer's
+  forwarding rules on Cloud Run, and container apps on Container Apps, whose
+  own ingress adds nothing.
+
+The estimate reads no cloud and needs no sign-in. Like `differently cloud
+render`, it does not see a cluster that already exists, which `cloud apply`
+keeps. A stack's services are sized from its chart as Helm renders it, pulled
+first as `differently diff` pulls it. Where that cannot be done (no `helm`, a
+chart that cannot be read, a stack entry with a problem), the services are
+named as unpriced and the total is a subtotal. The stacks' managed needs are
+not counted here.
 
 A project's **Costs** tab in the local console uses the same reference prices
 and shows each component's share
@@ -911,9 +933,10 @@ bill is outside the plan.
 
 Reference prices checked December 4, 2026 assume 730 hours of Linux on-demand
 capacity per month. Machines in other regions use the named reference region
-as a planning estimate. Kubernetes totals cover nodes and cluster management.
-Boot disks, NAT gateways, load balancers, data transfer, backups, variable I/O,
-credits, discounts and taxes can change the bill.
+as a planning estimate. Kubernetes totals cover nodes and cluster management;
+the cluster's boot disks, NAT gateways and load balancers are not counted.
+Data transfer, backups, variable I/O, credits, discounts and taxes can change
+the bill.
 
 - AWS uses Northern Virginia rates from the [AWS Price List](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/price-changes.html) for EC2, RDS and ElastiCache, plus [EKS standard support](https://aws.amazon.com/eks/pricing/) and [gp3 volume pricing](https://aws.amazon.com/ebs/pricing/). A stack on ECS adds [Fargate](https://aws.amazon.com/fargate/pricing/) (Linux/X86, per vCPU-hour and GB-hour), the [Application Load Balancer](https://aws.amazon.com/elasticloadbalancing/pricing/) hour and the [NAT gateway](https://aws.amazon.com/vpc/pricing/) hour, read on December 7, 2026; their LCUs, processed data and public IPv4 addresses are left out.
 - Azure uses East US rates for Linux VMs, MySQL Flexible Server, Azure Managed Redis and Standard SSD from the [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) and the [AKS Free tier](https://azure.microsoft.com/en-us/pricing/details/kubernetes-service/).

@@ -168,8 +168,9 @@ differently apply                       # after a yes; billable
 differently status                      # exits 0 when every stack is healthy
 ```
 
-`differently cloud estimate` prices a cluster's nodes only: use it for a
-target that gets a cluster, never for one without. Without a terminal,
+`differently cloud estimate` prices what each target gets: a cluster's
+nodes, or without one the NAT gateway on AWS and each stack's services and
+load balancer. Managed needs are not in it. Without a terminal,
 `apply` needs `--accept-downtime` for a change that stops the application;
 add it only when the person accepts the downtime. On ECS on Fargate,
 `apply` waits up to 40 minutes for ACM's validation record: run it in the
