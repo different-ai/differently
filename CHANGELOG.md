@@ -6,6 +6,37 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **An agent shows you a screen in the console.**
+  `differently console show SCREEN [PROJECT] [--highlight WORDS]` moves the
+  running console's window to a screen, brings it to the front on macOS,
+  and outlines the first thing on the screen whose words match. A project is
+  named by its name or ID; any console address works too. With `-o json` the
+  answer says where the window is, whether it answered and what it
+  outlined, with `ok`, `reasons` and `next`. With no window open, the
+  console opens one at the screen. The agents guide, the agent skill and
+  `llms.txt` now tell agents to work in the CLI and show the person in the
+  console, mapping questions ("what is connected?", "what is deployed?",
+  "where do I change this?") to screens, and never to open the console in a
+  browser of their own.
+
+### Changed
+
+- **The console window is a temporary app.** `differently console` starts
+  the window's browser with a profile folder made for that run, so it runs
+  apart from your own browser, with none of your tabs, extensions or
+  sign-ins. Ctrl-C closes the window and deletes the folder.
+- **One console per machine.** A running console records itself in
+  `~/.differently/console.json` (readable by you alone), and a second
+  `differently console` brings its window forward instead of starting
+  another. When port 7878 is taken and no `--port` is given, the console
+  picks a free port.
+- **No token in the output while a window is open.** `differently console`
+  prints the window's address without a token; the session link is printed
+  only with `--no-open` or when no window could open. The control token in
+  the record opens the console's control routes and nothing else.
+
 ## [0.1.0-rc.10] — release candidate
 
 ### Added

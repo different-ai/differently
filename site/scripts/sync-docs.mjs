@@ -243,7 +243,7 @@ Copy into a coding agent:
 
 > Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.
 
-The agent can complete setup and management in the terminal. Ask it to open \`differently console\` to review sandbox placement and launch your first sandbox in the browser.
+For agents: the CLI covers everything, so do setup and management in the terminal, with \`-o json\` and \`differently wait\`. The local console is for the person, and much of Differently's care went into making their clouds and deployments plain to read there. \`differently console\` opens it in a window of its own on their machine; \`differently console show SCREEN [PROJECT] [--highlight WORDS]\` brings that window to the screen that answers their question (what is connected, what is deployed, where to change a setting). Never open the console in a browser of your own.
 
 Every page below is Markdown. Add \`index.md\` to a docs page address to read its Markdown version.
 
@@ -252,7 +252,7 @@ Every page below is Markdown. Add \`index.md\` to a docs page address to read it
 ${link('explainer/', 'what a sandbox is, where it runs and how placement works')}
 ${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
 ${link('guides/quickstart/', 'install the CLI, run a first sandbox and open the local console')}
-${link('guides/local-console/', 'how differently console opens its own window, the session link, and the address of every screen')}
+${link('guides/local-console/', 'how differently console opens its own window, how an agent shows a screen with differently console show, the session link, and the address of every screen')}
 - [Instructions for agents](${ORIGIN}${BASE}/agents.txt): which option fits a person, then step-by-step tasks with checks: install, call it from code, run sandboxes for a team, deploy an application from its chart with or without a cluster, automatic updates, DNS for a stack's domain and GitHub Actions
 - [Agent skill](${ORIGIN}${BASE}/skills/differently/SKILL.md): the same as an Agent Skill (agentskills.io) to add to Claude Code or any agent that reads skills, so it knows Differently without being pointed at this page
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check

@@ -328,6 +328,7 @@ func TestConsoleStartLink(t *testing.T) {
 func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 	fakeTools(t, nil, nil)
 	t.Setenv("DIFFERENTLY_URL", "http://127.0.0.1:1")
+	t.Setenv(homeEnv, t.TempDir())
 	opened := make(chan string, 1)
 	open := openBrowser
 	openBrowser = func(address string) error { opened <- address; return nil }
@@ -364,10 +365,10 @@ func TestConsoleCommandPrintsItsAddressAndStops(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("console did not stop when its context ended")
 	}
-	// The printed link carries the session's token; the opened one a code that
-	// worked once and is printed nowhere.
+	// The opened address carries a code that worked once and is printed
+	// nowhere; with a window open, no token is printed at all.
 	host := strings.SplitN(address, "/?token=", 2)[0]
-	if !strings.Contains(out.String(), "Local console: "+host+"/?token=") || strings.Contains(out.String(), address) {
+	if !strings.Contains(out.String(), "Local console: opened in your default browser at "+host+"/") || strings.Contains(out.String(), "token=") {
 		t.Errorf("output = %q", out.String())
 	}
 }

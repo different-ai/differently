@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,6 +99,13 @@ type localConsole struct {
 	// this code, which is spent on first use, and never the token.
 	launchMu sync.Mutex
 	launch   string
+	// control opens the /local/control/ routes, which `differently console
+	// show` uses, and nothing else (console_show.go).
+	control string
+	// window is the window this run opens (console_window.go), and windows
+	// the pages connected to it.
+	window  *consoleWindow
+	windows *consoleWindows
 	// port is the listener's. Cookies are shared by every port of a host, so
 	// both cookies carry it: two runs do not clash, and a dashboard served by
 	// a real server on another port does not take itself for this one.
@@ -123,13 +131,16 @@ type localConsole struct {
 }
 
 func newLocalConsole(upstream settings, addr net.Addr) (*localConsole, error) {
-	b := make([]byte, 24)
+	b := make([]byte, 48)
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
 	_, port, _ := net.SplitHostPort(addr.String())
 	return &localConsole{
-		token:    hex.EncodeToString(b),
+		token:    hex.EncodeToString(b[:24]),
+		control:  hex.EncodeToString(b[24:]),
+		window:   &consoleWindow{mode: "app"},
+		windows:  newConsoleWindows(),
 		port:     port,
 		hosts:    map[string]bool{"127.0.0.1:" + port: true, "localhost:" + port: true},
 		upstream: upstream,
@@ -163,6 +174,7 @@ func (a *localConsole) handler() http.Handler {
 	a.stackRoutes(mux)
 	a.installRoutes(mux)
 	a.toolRoutes(mux)
+	a.windowRoutes(mux)
 	localLaunchRoutes(mux, a.connection)
 	localDemoRoutes(mux, a.connection, a.run)
 	mux.HandleFunc("GET /local/setup/export", a.downloadPlacement)
@@ -220,6 +232,16 @@ func (a *localConsole) guard(next http.Handler) http.Handler {
 			http.Error(w, "this address is not the local console's", http.StatusForbidden)
 			return
 		}
+		// The control token opens /local/control/ only, and a page's cookie
+		// never does: what a later command asks goes through these routes.
+		if strings.HasPrefix(r.URL.Path, "/local/control/") {
+			if !a.isControl(r) {
+				http.Error(w, "send the control token from this console's record", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		// The token opens a page only: it is not a password for the API.
 		if _, page := consolePage(r.URL.Path); page && r.Method == http.MethodGet && r.URL.Query().Has("token") {
 			query := r.URL.Query()
@@ -259,7 +281,15 @@ func (a *localConsole) isToken(s string) bool {
 // address is the link to a page that the command prints. It carries the
 // session's token, so it can be opened again for as long as the command runs.
 func (a *localConsole) address(page string) string {
-	return "http://127.0.0.1:" + a.port + page + "?token=" + a.token
+	return "http://127.0.0.1:" + a.port + withToken(page, a.token)
+}
+
+// withToken is page with a token added to its query.
+func withToken(page, token string) string {
+	if strings.Contains(page, "?") {
+		return page + "&token=" + token
+	}
+	return page + "?token=" + token
 }
 
 // launchAddress is the link the command opens itself. Its code works once.
@@ -272,7 +302,7 @@ func (a *localConsole) launchAddress(page string) (string, error) {
 	a.launch = hex.EncodeToString(b)
 	code := a.launch
 	a.launchMu.Unlock()
-	return "http://127.0.0.1:" + a.port + page + "?token=" + code, nil
+	return "http://127.0.0.1:" + a.port + withToken(page, code), nil
 }
 
 func (a *localConsole) spendLaunch(s string) bool {
@@ -416,9 +446,16 @@ Use --start to replay the tour. With -o json, the command prints one status
 snapshot and exits.
 
 The console opens in a window of its own, with no tabs or address bar, when
-Chrome, Edge, Brave or Chromium is installed. Without one of them, or with
---window browser, it opens as a tab in your default browser. Every screen has
-its own address, so Back, Forward and reload work in either.
+Chrome, Edge, Brave or Chromium is installed: that browser runs apart from
+yours, with a profile made for this run and none of your tabs, extensions or
+sign-ins, and the window closes when the command stops. Without one of them,
+or with --window browser, it opens as a tab in your default browser. Every
+screen has its own address, so Back, Forward and reload work in either.
+
+One console runs per machine. With one running, "differently console" brings
+its window forward instead of starting another, and "differently console
+show SCREEN" moves the window to a screen, which is how an agent shows you
+what it is talking about.
 
 Discovery uses your existing CLI sign-ins and only reads. The Installation
 page previews the Terraform files for your cluster targets. The provider
@@ -428,9 +465,9 @@ require a separate action, such as creating a cluster or deploying a plan.
 With no server configured and none running here, the console starts
 differently-server --dev on 127.0.0.1:8080 for as long as it runs (set
 DIFFERENTLY_NO_LOCAL_SERVER=1 to skip that). The window opens
-automatically. With --no-open, the CLI starts the console and prints its link
-for you to open on the same machine. Keep the command running while using it.
-The link authorizes this local session. Keep it private.
+automatically. With --no-open, or when no window could open, the CLI prints
+a link for you to open on the same machine instead. Keep the command running
+while using it. The link authorizes this local session. Keep it private.
 
 With --practice the console is the same, and every cloud CLI, kubectl, helm
 and the Terraform tool is simulated inside this command, with a Differently
@@ -447,6 +484,35 @@ For a terminal-only status check, use "differently console -o json".`,
 			if window != "app" && window != "browser" {
 				return fmt.Errorf("--window is app or browser, not %q", window)
 			}
+			page := "/"
+			if start {
+				page = "/tour"
+			} else if demos {
+				page = "/demos"
+			}
+			out := cmd.OutOrStdout()
+			run := cmd.Context()
+			if run == nil || run == context.Background() {
+				run = ctx()
+			}
+			// Found before practice mode moves the home folder, so a
+			// practice console and a normal one find each other.
+			record := consoleRecordPath()
+			// One console per machine: a second run brings the running one's
+			// window to the screen instead of starting another, unless it asks
+			// for what only a new run gives.
+			if !noOpen && !cmd.Flags().Changed("port") && !cmd.Flags().Changed("file") {
+				if rec, ok := runningConsole(run, record); ok && rec.Practice == practiceMode {
+					if res, err := showOn(run, rec, page, ""); err == nil {
+						if res.Answered {
+							fmt.Fprintf(out, "The console is already running on this machine (%s). Its window shows %s.\n", rec.Address, res.Path)
+						} else {
+							fmt.Fprintf(out, "The console is already running on this machine (%s), and its window has not answered yet. To start another, stop that one with Ctrl-C where it runs.\n", rec.Address)
+						}
+						return nil
+					}
+				}
+			}
 			if practiceMode {
 				// Before anything is read: from here every tool is simulated
 				// and every file is in the practice folder.
@@ -457,12 +523,12 @@ For a terminal-only status check, use "differently console -o json".`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "Practice mode: clouds, clusters and the Differently server are simulated. Nothing is created or billed. Its files are in %s.\n", practiceRun.home)
 			}
 			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil && !cmd.Flags().Changed("port") {
+				// Another program has the usual port: any free one will do.
+				ln, err = net.Listen("tcp", "127.0.0.1:0")
+			}
 			if err != nil {
 				return fmt.Errorf("cannot listen on 127.0.0.1:%d (%w); choose another with --port", port, err)
-			}
-			run := cmd.Context()
-			if run == nil || run == context.Background() {
-				run = ctx()
 			}
 			// The console is useful without a server (setup, discovery), so a
 			// local server that cannot start is reported, not fatal.
@@ -475,6 +541,13 @@ For a terminal-only status check, use "differently console -o json".`,
 			if err != nil {
 				ln.Close()
 				return err
+			}
+			a.window = &consoleWindow{mode: window}
+			defer a.window.close()
+			if err := writeConsoleRecord(record, consoleRecord{PID: os.Getpid(), Address: "http://127.0.0.1:" + a.port, Control: a.control, Practice: practiceMode, Started: time.Now().UTC()}); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Could not record this console for later commands (%v): differently console show will not find it.\n", err)
+			} else {
+				defer removeConsoleRecord(record, a.control)
 			}
 			// What apply says while it deploys a stack reaches the page too.
 			a.consoleStackProgress(cmd.ErrOrStderr())
@@ -490,24 +563,41 @@ For a terminal-only status check, use "differently console -o json".`,
 			} else if _, err := os.Stat(p.File); err == nil {
 				a.installation = &p
 			}
-			page := "/"
-			if start {
-				page = "/tour"
-			} else if demos {
-				page = "/demos"
-			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Local console: %s\n", a.address(page))
-			fmt.Fprintf(out, "Keep this command running while using the console. Ctrl-C stops it. Server: %s.\n", a.upstream.URL)
+			opened := false
 			if !noOpen {
-				opened, err := a.launchAddress(page)
+				address, err := a.launchAddress(page)
 				if err == nil {
-					err = openConsoleWindow(window, opened)
+					err = a.window.open(address)
 				}
 				if err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a window (%v); open the address above\n", err)
+					fmt.Fprintf(cmd.ErrOrStderr(), "could not open a window (%v); open the address below\n", err)
+				} else {
+					opened = true
+					// A browser started from a terminal opens its window
+					// behind the app in front.
+					go func() {
+						if a.windows.waitForWindow(run, 20*time.Second) {
+							a.window.raise()
+						}
+					}()
 				}
 			}
+			// The link with the session's token is printed only when no
+			// window opened: whoever reads this command's output, such as an
+			// agent, has no use for it, and the window is shown again with
+			// differently console show.
+			switch {
+			case !opened:
+				fmt.Fprintf(out, "Local console: %s\n", a.address(page))
+			case a.window.tab:
+				fmt.Fprintf(out, "Local console: opened in your default browser at http://127.0.0.1:%s%s\n", a.port, page)
+			default:
+				fmt.Fprintf(out, "Local console: opened in its own window at http://127.0.0.1:%s%s\n", a.port, page)
+			}
+			if opened {
+				fmt.Fprintln(out, "To bring it back, or to show a screen: differently console show [SCREEN].")
+			}
+			fmt.Fprintf(out, "Keep this command running while using the console. Ctrl-C stops it and closes its window. Server: %s.\n", a.upstream.URL)
 			if err := serveLocalConsole(run, ln, a); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
@@ -523,5 +613,6 @@ For a terminal-only status check, use "differently console -o json".`,
 	cmd.MarkFlagsMutuallyExclusive("start", "demos")
 	cmd.Flags().StringVarP(&file, "file", "f", defaultApplyFile, "the setup file the page shows and can apply (default: the installation's differently.yaml)")
 	cmd.MarkFlagsMutuallyExclusive("practice", "file")
+	cmd.AddCommand(consoleShowCmd())
 	return cmd
 }

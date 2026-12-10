@@ -71,9 +71,14 @@ export function fromHash(hash) {
 // gives the function that draws; every other document just loads the address.
 let draw;
 export function onVisit(fn) { draw = fn; }
+// drawsHere says whether visit draws href in this document, without loading.
+export function drawsHere(href) {
+  const url = new URL(href, location.href);
+  return Boolean(draw) && url.origin === location.origin && Boolean(screen(url.pathname));
+}
 export function visit(href, { replace = false } = {}) {
   const url = new URL(href, location.href);
-  if (!draw || url.origin !== location.origin || !screen(url.pathname)) {
+  if (!drawsHere(url.href)) {
     if (replace) location.replace(url.href); else location.assign(url.href);
     return;
   }

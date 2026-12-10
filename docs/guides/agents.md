@@ -17,8 +17,13 @@ open the local console, and help me try my first sandbox. Then show me what
 else I can do with it.
 ```
 
-The agent installs the CLI and server, then opens the management console on
-your machine. You can explore the console before connecting an installation.
+The agent installs the CLI and server, then opens the local console on your
+machine, in a window of its own beside your chat rather than in a browser
+the agent controls. The agent does the work with the CLI; the console is
+yours, to see your clouds the way the agent sees them. When you ask "what is
+connected?", "what do we have deployed?" or "where do I change that?", the
+agent brings the window forward on that screen and highlights the answer.
+You can explore the console before connecting an installation.
 After finishing or skipping the tour, open **Create sandbox** under **Sandboxes** to choose a pool, review placement
 and launch your first sandbox. Browse demos to see what that installation can run. You can also
 inspect cloud resources, preview cluster Terraform and configure application
@@ -32,6 +37,7 @@ Other things you can ask for the same way:
 - "Keep our application updated automatically on weekends."
 - "Point notes.acme.com at our application."
 - "Show each change on a pull request and deploy it when it merges."
+- "Show me what we have deployed", or "show me where to change the domain."
 
 Concerns such as snapshots across providers are answered in
 [questions people ask](../faq.md).
@@ -53,9 +59,13 @@ that repository only. Another agent that reads Agent Skills takes the same
 repository, and it is updated with each release of these docs: fetch it
 again to update it.
 
-You can ask the agent to handle setup and management entirely in the
-terminal. For a visual walkthrough, ask it to open the local console with
-`differently console`. It opens in a window of its own, or in your browser, and shows your sandboxes, execution pools and installation. The [quickstart](quickstart.md) covers the local example.
+The CLI covers everything, so an agent can set up and manage Differently
+entirely in the terminal. The local console exists for you: a lot of care
+went into making your clouds, connections and deployments plain to read
+there. `differently console` opens it in a window of its own, with a
+browser profile made for that run and none of your tabs or sign-ins, and
+closes it when the command stops. The [quickstart](quickstart.md) covers
+the local example.
 
 For help with a screen already open, give a WebMCP-capable browser agent access
 to that tab and ask "What does this screen show?" On Summary or Usage it can
@@ -96,14 +106,52 @@ Rules that always apply:
   `differently COMMAND --help`. The installed CLI is right. If a command or
   flag on this page is missing there, the installed release is older than
   this page: say so, and offer to install the newest release.
-- Complete the task in the terminal if the person prefers. Offer to open
-  `differently console` on their own machine so they can see the same status
-  and make future changes there. If the browser cannot open automatically,
-  `differently console --no-open` starts the console and prints a local
-  session link. Keep the command running. Show the link only in the
-  operator's local terminal. It grants access to that session and works on
-  the machine running the console. For a remote agent, tell the operator
-  how to connect their own CLI and run the console on their machine.
+- Do the work with the CLI, and use the console to show the person what you
+  did. [Show the person, in the console](#show-the-person-in-the-console)
+  says how.
+
+### Show the person, in the console
+
+The CLI is for you; the local console is for the person. Use it to show
+them what you mean instead of describing a screen:
+
+1. Start it once, in the background, on the person's machine:
+   `differently console`. It opens its own window and keeps running. Run
+   it again any time: with one already running, it brings that window
+   forward instead of starting another, and exits.
+2. When the person asks about something the console shows, or after you
+   change something they will want to see, run
+   `differently console show SCREEN [PROJECT] [--highlight WORDS]`. The
+   window moves to the screen, comes to the front on macOS, and outlines
+   the first thing whose words match. Read the answer with `-o json`:
+   `answered` says the window shows it, `found` says the words matched.
+
+| The person asks | Show |
+|---|---|
+| Is my cloud connected? Which accounts can it see? | `differently console show machine --highlight gcloud` (or `aws`, `az`, `kubectl`), or `summary` |
+| What do we have? | `differently console show projects` |
+| What is deployed, and is it running? | `differently console show deployments PROJECT`, then `health PROJECT` |
+| Where do I change a setting? | `differently console show configuration PROJECT --highlight "the setting's label"` |
+| What does it cost? | `differently console show costs PROJECT` |
+| What happened? | `differently console show activity PROJECT` |
+| How do I start something new? | `differently console show new-project` |
+
+A project is named by its name or its ID (`differently project list`).
+`differently console show --help` lists every screen, and any address of
+the console works too, such as `/projects/prj_123/configuration?review=1`.
+If `found` is false, try the words the screen uses, or show the screen
+without `--highlight`.
+
+Never open the console's address in a browser of your own (a browser tool,
+a headless browser, a web fetch). The window is the person's: it runs a
+browser apart from theirs with a profile made for this run, and the
+command prints no token while it is open. To check the console works, use
+`differently console show` and read `answered`. `differently console
+--no-open` prints a session link instead of opening a window: use it only
+when the person asks to open the console themselves, show the link only in
+their own terminal, and keep it out of chat. An agent on another machine
+cannot open the person's window: tell the person to connect their own CLI
+and run `differently console` themselves.
 
 ### Wait and read JSON instead of loops and words
 
@@ -275,29 +323,28 @@ There is nothing to ask first. This works on macOS and Linux, and on Windows thr
    https://github.com/different-ai/differently && cd differently && make
    build`, then use `./bin/differently` and `./bin/differently-server`.
 
-2. On the person's machine, run the following command in a terminal session
-   that will stay open. It picks a free loopback port and opens the onboarding tour
-   in a window of its own, or in a browser tab when no Chromium-family browser
-   is installed. It opens the tour even when the CLI already has a setup file.
+2. On the person's machine, start the console in the background and leave
+   it running. It opens the onboarding tour in a window of its own (a tab in
+   the default browser when no Chrome, Edge, Brave or Chromium is
+   installed), even when the CLI already has a setup file.
 
    ```bash
-   differently console --start --port 0
+   differently console --start
    ```
 
-   If the installed version's `differently console --help` lacks `--start`,
-   use `differently console --port 0`. When you control a local browser and the
-   default opener is unavailable, add `--no-open` and load the exact session
-   link printed by that running process in the local browser. Keep the token
-   out of chat. Verify the console page loads before telling the person it is
-   open. A session on a remote agent's machine cannot open the person's local
-   browser.
+   Check: `differently console show tour -o json` prints `"answered": true`.
+   Do not open the console's address in a browser of your own (see
+   [show the person, in the console](#show-the-person-in-the-console)). If
+   the installed version's `differently console --help` lacks `show`, it is
+   older than this page: check that the command printed `Local console:`,
+   and offer to install the newest release.
 
-3. For a first sandbox, open **Create sandbox** under **Sandboxes** and point out the
-   selected pool and resource limits before launch. **Try a sandbox** under **Help**
-   shows runnable examples for this installation. **This machine** under
-   **Infrastructure** uses local CLI sessions for a read-only inventory. Open
-   **Installation** under **Settings** for cluster Terraform or **Set up providers**
-   for Helm configuration.
+3. For a first sandbox, show **Create sandbox**
+   (`differently console show create-sandbox --highlight Pool`) and point
+   out the selected pool and resource limits before launch.
+   `differently console show demos` shows runnable examples for this
+   installation, `machine` the read-only inventory from local CLI sessions,
+   `installation` cluster Terraform, and `providers` Helm configuration.
    Offer application stacks ([Task E](#task-e-deploy-an-application-from-its-chart))
    when the person wants to deploy a whole application.
 
@@ -546,9 +593,10 @@ For a terminal walkthrough, use these steps:
    Preview the Worker deployment before applying, and verify DNS, TLS and
    that a real app opens through the gateway. Show which callback or origin
    check failed if the route is still unavailable.
-5. Offer to run `differently console` on the operator's machine at the end.
-   Show the service health, pools and setup file review in the browser, or
-   summarize the same information in chat if the person prefers the terminal.
+5. At the end, run `differently console` on the operator's machine and show
+   the service health, pools and setup file review with
+   `differently console show summary` and `show setup-file`, or summarize
+   the same information in chat if the person prefers the terminal.
    Label addresses by purpose when reporting them: Differently API, local
    console, and sandbox app. Keep session links and signed grants private.
 
@@ -570,9 +618,9 @@ pool leaves it disabled for placement. Review and explicitly enable any
 
 For workspace recovery and storage usage, follow the
 [workspace guide](workspaces.md) and [storage allocations guide](storage-allocations.md).
-Use the installed CLI's help to check command availability. Offer to open the
-local console so the operator can see the installation and results in their
-browser.
+Use the installed CLI's help to check command availability. Show the
+operator the installation and results in the local console
+(`differently console show summary`, or the screen the question is about).
 
 For deployed stacks, `differently status` says how each one is doing and
 whether its DNS entries still match, and exits 1 when one is not healthy.
@@ -762,7 +810,8 @@ billable resources.
    address answers over HTTPS with a valid certificate.
 
 The same steps are in the local console: open a project, then
-**Configuration**. Details: [deploy with no
+**Configuration**. After `apply`, show the person what runs with
+`differently console show deployments PROJECT`. Details: [deploy with no
 cluster](../stacks/without-a-cluster.md), [deploy an application from its
 chart](../stacks/deploy.md), [where a stack runs](../stacks/platforms.md),
 and [render](../stacks/render.md) for a folder of what `apply` would do.
@@ -1108,7 +1157,8 @@ branch, what to run before pushing, and where each part of the code lives.
 | Health check | `GET /healthz` (no key needed) |
 | Dev token | `~/.differently/dev/token`, an operator key, valid on this machine's server only |
 | Dev organization and project | `org_default`, `prj_default` |
-| Local console | `differently console` opens [its own window, or your browser](local-console.md). `differently console -o json` prints the installation summary in the terminal |
+| Local console | `differently console` opens [its own window, or your browser](local-console.md), and brings it forward when it already runs. `differently console -o json` prints the installation summary in the terminal |
+| Show the person a screen | `differently console show SCREEN [PROJECT] [--highlight WORDS]`, with `-o json` for `answered` and `found`. Never open the console in a browser of your own |
 | Practice mode | `differently console --practice`: simulated clouds and clusters, nothing created or billed |
 | Setup file | `differently.yaml`, found as git finds a repository: the nearest one above the current folder. `-f` names another |
 | Review, then change | `differently diff` and `apply` for the server and the stacks; `differently cloud diff` and `cloud apply --yes` for the targets; `differently cloud dns diff` and `cloud dns apply` for DNS |
