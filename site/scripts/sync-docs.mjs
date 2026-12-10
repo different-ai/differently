@@ -402,18 +402,25 @@ function subcommandsOf(text) {
 
 // cliHelp builds the CLI from this tree and returns every command's help, by
 // its path: [] is differently itself, ['cloud', 'dns'] is differently cloud dns.
+// The build is removed afterwards: at 85 MB a build, one left behind by each
+// site build fills a disk.
 function cliHelp() {
-  const bin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'differently-cli-')), 'differently');
-  execFileSync('go', ['build', '-o', bin, './cmd/differently'], { cwd: repo, stdio: 'inherit' });
-  const help = (args) => execFileSync(bin, [...args, '--help'], { encoding: 'utf8', env: { ...process.env, HOME: os.tmpdir() } });
-  const sections = [];
-  const visit = (args) => {
-    const text = help(args);
-    sections.push([args, text]);
-    for (const name of subcommandsOf(text)) visit([...args, name]);
-  };
-  visit([]);
-  return sections;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'differently-cli-'));
+  try {
+    const bin = path.join(dir, 'differently');
+    execFileSync('go', ['build', '-o', bin, './cmd/differently'], { cwd: repo, stdio: 'inherit' });
+    const help = (args) => execFileSync(bin, [...args, '--help'], { encoding: 'utf8', env: { ...process.env, HOME: os.tmpdir() } });
+    const sections = [];
+    const visit = (args) => {
+      const text = help(args);
+      sections.push([args, text]);
+      for (const name of subcommandsOf(text)) visit([...args, name]);
+    };
+    visit([]);
+    return sections;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // checkCommands fails the build when a page agents follow runs a command, or
