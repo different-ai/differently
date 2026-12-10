@@ -61,7 +61,7 @@ const jobs = [
       'differently diff checks every image by digest and says when a change needs downtime.',
       'Updates come from a feed the chart\'s author signs, inside a window you set.',
     ],
-    state: 'One stack has run in a real cloud account, on a Google Cloud cluster on 2026-12-04. Nothing has run on AWS or Azure. The three container services are tested against fakes only.',
+    state: 'Stacks have run in a real cloud account twice, on a Google Cloud cluster on 2026-12-04 and 2026-12-09. Nothing has run on AWS or Azure. The three container services are tested against fakes only.',
     live: false,
     href: '/docs/stacks/deploy/',
     cta: 'Deploy an application',
@@ -188,7 +188,7 @@ const verified = [
   ['Release artifacts', 'The published v0.1.0-rc.1 chart and images ran on Ubuntu arm64 with k3s and OpenSandbox. A two-replica install preserved a running sandbox through upgrade and rollback.'],
   ['Recorded runtimes', 'Real OpenSandbox responses from the Docker, Kubernetes and Fast Sandbox runtimes are replayed in every go test.'],
   ['OpenWork', "Workbot computers run through Differently as a sandbox gateway, behind a flag. That covers commands with Python tools, files, pause and resume, and Workbot's desktop on Fast Sandbox microVMs."],
-  ['Application stacks', 'On 2026-12-04 OpenWork 0.18.76 ran on a GKE cluster that Differently created, with Cloud SQL for MySQL and Memorystore for Valkey that it also created, and answered over HTTPS with Let\'s Encrypt certificates. OpenWork Den also ran on a local kind cluster, where its web service and API connected to MySQL, the migration completed and a local administrator signed in.'],
+  ['Application stacks', 'On 2026-12-04 OpenWork 0.18.76 ran on a GKE cluster that Differently created, with Cloud SQL for MySQL and Memorystore for Valkey that it also created, and answered over HTTPS with Let\'s Encrypt certificates. On 2026-12-09, on a second such cluster, it was updated from 0.18.78 to 0.18.79 through its signed update feed, and a fresh install reached both managed services over verified TLS. OpenWork Den also ran on a local kind cluster, where its web service and API connected to MySQL, the migration completed and a local administrator signed in.'],
   ['Failure isolation', 'An image that cannot be pulled fails that sandbox only. The shared pool stays healthy.'],
   ['Portable workspaces', 'On 2026-12-01 one workspace moved from Azure to Google Cloud and back on real OpenSandbox pools, and a second build ran round trips through Daytona and Freestyle and refused to place a private-only workspace on them.'],
   ['One project across clouds', 'On 2026-12-01 one web application ran in Azure and Google Cloud through one project and one Helm control plane, with quotas, egress rules, routing changes and cleanup checked.'],
@@ -199,8 +199,8 @@ const verified = [
 const notVerified = [
   'Fast Sandbox on v0.1.0-rc.1 (last exercised on 2026-10-29)',
   'Node drains, and more than one KVM node',
-  'Managed EKS and AKS clusters, GKE beyond the one run of 2026-12-04, and install-wizard deployments to AKS and GKE',
-  'Application stacks on AWS or Azure, and with no cluster on any cloud. Managed buckets, verified TLS to a managed database, ECS on Fargate, Cloud Run, Container Apps and the Azure browser install are tested against fakes of each cloud\'s tools',
+  'Managed EKS and AKS clusters, GKE beyond the runs of 2026-12-04 and 2026-12-09, and install-wizard deployments to AKS and GKE',
+  'Application stacks on AWS or Azure, and with no cluster on any cloud. On those two clouds, managed buckets and verified TLS to a managed database are tested against fakes of each cloud\'s tools. So are ECS on Fargate, Cloud Run, Container Apps and the Azure browser install',
   'A live Cloudflare custom domain set up through the install wizard',
   'The other 12 provider adapters against live accounts. Each is tested against a fake of its published API, is experimental and is left out of the published build',
 ];

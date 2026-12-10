@@ -645,7 +645,7 @@ its smallest size. A need written `existing: env:NAME` uses one the person
 runs, and creates nothing.
 
 Say plainly before you start: on a cluster, a stack has run on Google Cloud
-(GKE, on 2026-12-04) and on local kind clusters, and nothing has run on AWS
+(GKE, on 2026-12-04 and 2026-12-09) and on local kind clusters, and nothing has run on AWS
 or Azure. ECS on Fargate, Cloud Run and Container Apps are tested against
 fakes of each cloud's tools and have not deployed a stack in a real cloud
 account. `differently cloud apply --yes` and `differently apply` create
