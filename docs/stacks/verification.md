@@ -536,6 +536,12 @@ it, with the user's OK:
   ended as complete, and `status` said healthy. `diff` showed "updater: +
   google_service_account_iam_member" and one change to apply, without
   naming the binding. `apply` put it back, and the next run updated.
+  #433 records instead that the updater could not take its Google service
+  account through Workload Identity, that the usual cause is a removed
+  `roles/iam.workloadIdentityUser` binding, and that `differently diff`
+  shows it and `differently apply` puts it back. It also names that
+  binding in `diff` by role and member. That is checked against fakes
+  with the error captured here, not on a cluster.
   [#438](https://github.com/different-ai/differently/pull/438) turns such
   a version into a refused hold that `status`, `status -o json` and the
   console show. For an updater in the cluster it adds that the updater's
