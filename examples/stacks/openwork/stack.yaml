@@ -1,12 +1,22 @@
 # The description OpenWork's chart carries, as stack.yaml beside its
-# Chart.yaml, with one addition. Since 0.18.79 the published chart ships its
-# own (packaging/helm/openwork-ee/stack.yaml in different-ai/openwork), and
-# a stack that names no `description` uses it. This copy matches the one in
-# 0.18.79 and adds Workbot's Ingress (the workbot part's `ingress`), which
-# the chart's own does not name yet, so the full example in
-# differently.yaml keeps `description: ./stack.yaml` for its workbot part.
-# Without that part, leave `description` out and use the chart's. The chart
-# itself is not copied here: check it with
+# Chart.yaml, with a few differences. Since 0.18.79 the published chart
+# ships its own (packaging/helm/openwork-ee/stack.yaml in
+# different-ai/openwork), and a stack that names no `description` uses it,
+# as the accept, adjust and replace levels do: they get none of the
+# differences below. This copy differs from 0.18.79's in:
+#
+#   - Workbot's Ingress (the workbot part's `ingress`), which the chart's
+#     own does not name yet, so the full example in differently.yaml keeps
+#     `description: ./stack.yaml` for its workbot part;
+#   - `firstRun`, the steps apply and status show once OpenWork is
+#     installed (Differently #432);
+#   - `customCa.enabled`, on only when the database or the cache is
+#     managed, where 0.18.79's turns it on always (Differently #435);
+#   - `update.from`, `>=0.1.0` here so the copy can be checked against a
+#     checkout of the chart, where the published chart says `>=0.18.76`.
+#
+# Without the workbot part, leave `description` out and use the chart's.
+# The chart itself is not copied here: check it with
 #
 #   differently chart check PATH/TO/openwork/packaging/helm/openwork-ee \
 #     --description examples/stacks/openwork/stack.yaml
@@ -25,7 +35,7 @@ secret:
     # the URL carries sslaccept=strict (ee/packages/den-db/src/mysql-config.ts
     # sets rejectUnauthorized), the form a managed MySQL's URL carries
     # anyway: it is written here so a reader sees it. It checks the chain,
-    # not the host name: on Cloud SQL on 2026-12-10 the same client also
+    # not the host name: on Cloud SQL on 2026-12-09 the same client also
     # connected by the endpoint's IP, which the certificate does not name.
     # The URL carries the instance's own DNS name, so a client that checks
     # the name too (mysql2's verifyIdentity) is accepted. The bundled

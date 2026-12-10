@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4 and 6, with a managed cache and sandboxes, ran on Google Cloud on December 4, 2026 ([the run](#run-on-google-cloud-december-4-2026)). Updates and limited access ran on kind on December 9, 2026 ([the run](#run-on-kind-updates-and-limited-access-december-9-2026), with the same cases on GKE). Steps 5, 7 and 8, and every step on AWS and Azure, still require a cloud account. |
+| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4 and 6, with a managed cache and sandboxes, ran on Google Cloud on December 4, 2026 ([the run](#run-on-google-cloud-december-4-2026)). OpenWork 0.18.79 and its update through the signed feed ran on Google Cloud on December 9, 2026 ([the run](#run-on-google-cloud-december-9-2026)). Updates and limited access ran on kind the same evening ([the run](#run-on-kind-updates-and-limited-access-december-9-2026), with the same cases on GKE, and the in-cluster updater with a Google identity). Dates are Los Angeles dates. Steps 5, 7 and 8, and every step on AWS and Azure, still require a cloud account. |
 | Written | 2026-12-02. Costs are rough list prices, not read from a price page that day. |
 
 This is the order to prove [deploying an application from its
@@ -170,7 +170,11 @@ Not verified in this run:
   chart; the run used an empty `HELM_REGISTRY_CONFIG`. `diff` says only
   `403: denied` when that happens.
 
-## Run on Google Cloud, December 10, 2026
+## Run on Google Cloud, December 9, 2026
+
+The evening of December 9 in Los Angeles, after midnight UTC, the same
+day as [the run on kind and GKE](#run-on-kind-updates-and-limited-access-december-9-2026).
+Dates on this page are Los Angeles dates.
 
 OpenWork 0.18.78 updated to 0.18.79 through OpenWork's signed update feed,
 and a fresh 0.18.79 on Cloud SQL for MySQL and Memorystore for Valkey. Both
@@ -251,15 +255,21 @@ Found and fixed during the run:
 | The first `diff` of a managed MySQL on Google Cloud failed: `ow-e2e-gcp-openwork-managed-database not found`. The recipe read the instance's DNS name through a data source named by the instance, which the first plan reads before the instance exists | The zone takes the name from the instance the module returns ([#427](https://github.com/different-ai/differently/pull/427)) |
 | The first fix, `depends_on` on that data source, made every later change to the instance replace the private zone and its record: lifting deletion protection planned `-/+` for both | Replaced before merging by the same pull request, and checked on both stacks |
 
-Found and not fixed yet:
+Found and not fixed in `v0.1.0-rc.9`, with the open pull request that
+fixes each where there is one:
 
 - After 0.18.79 moved mail to `EMAIL_URL`, SMTP_HOST, SMTP_PORT,
   SMTP_USER, SMTP_SECURE and SMTP_PASS stayed in the stack's Secret.
-  Differently doesn't remove keys a chart stops reading.
+  Differently didn't remove keys a chart stops reading.
+  [#437](https://github.com/different-ai/differently/pull/437) takes them
+  out.
 - `update` restarts the deployments after a Helm upgrade that has already
   rolled them. That second restart was the second outage above.
+  [#438](https://github.com/different-ai/differently/pull/438) drops it.
 - The in-cluster updater keeps the setup file `apply` gave it, so after
   the file changed it refused with the old inputs until the next `apply`.
+  #438 reports that the updater's copy of the file is older than the one
+  applied.
 - One `apply` stopped at Helm on a transient error from the cluster's API
   (`tls: bad record MAC`). Running it again finished, as its message said.
 - OpenWork's CI adds a version to the feed once its chart is published,
@@ -269,17 +279,21 @@ Found and not fixed yet:
   name: with `sslaccept=strict` it also connected by the endpoint's IP.
   The URL Differently writes names the instance, so OpenWork can turn on
   host-name checking.
-- There is no command to remove a stack. Deleting a `small` Cloud SQL
-  instance keeps a final backup for 30 days, unless the instance's final
-  backup is turned off first (`gcloud sql instances patch
-  --no-final-backup`).
+- There is no command to remove a stack.
+  [#436](https://github.com/different-ai/differently/pull/436) adds
+  `differently remove`. Deleting a `small` Cloud SQL instance keeps a final
+  backup for 30 days, unless the instance's final backup is turned off
+  first (`gcloud sql instances patch --no-final-backup`).
 
 Not verified in this run:
 
 - An update the updater takes on its own. Every OpenWork update needs
-  downtime, so the updater only refused or waited for a person.
+  downtime, so the updater only refused or waited for a person. [The run
+  on kind and GKE](#run-on-kind-updates-and-limited-access-december-9-2026)
+  covers it, with a test chart.
 - A snapshot before an update, and a rollback. The updated stack kept
-  MySQL in the cluster.
+  MySQL in the cluster. The run on kind covers a rollback; no snapshot
+  before an update has been taken on a real account.
 - Sending email. `EMAIL_URL` named a test server that receives nothing.
 - The first administrator signing in, and the `gateway`, `runner`,
   `workbot` and `computers` parts.
@@ -535,7 +549,9 @@ that is not rolling, one that never becomes ready, and one that fails its
 health watch. They went to a local OCI registry, with a signed update feed
 served from the cluster. The cluster was kind 1.37 with Helm 4.2.3. The feed
 was signed with a key made for the run. The CLI was built from
-`pre-release` at 227ab96. Each person was a kubectl context that
+`pre-release` at 227ab96. The cases that name #439 used builds of that pull
+request's branch made before its first commit, 2aad6d8; the GKE cases used
+the last of them. Each person was a kubectl context that
 impersonates a user (`as`, `as-groups`), with the built-in `edit`, `admin`
 or `view` role bound in one namespace. What each command needs is on [its
 own page](../guides/permissions.md).
@@ -570,7 +586,8 @@ Found and fixed during the run:
 | `apply` by a person with `edit` or `admin` in one namespace was refused. It patched the Namespace that was there, read the IngressClass and listed storage classes, and all three belong to no namespace. | The namespace is created only when missing, and an RBAC refusal of either read is said and passed ([#439](https://github.com/different-ai/differently/pull/439)) |
 | Installing the updater without the rights to grant its roles said only "exit status 1": the output was dropped because the input held a Secret | The cluster's refusal is printed, with why a cluster admin applies once or `runner: external` ([#439](https://github.com/different-ai/differently/pull/439)) |
 | After a rollback, `diff` showed "chart source: (previous source unrecorded) → …" and one change to apply, and called the held version the one `differently update` takes | The source is read from the revision the rollback went back to, and the version line says the version is held ([#441](https://github.com/different-ai/differently/pull/441)) |
-| A deleted or changed updater Role or binding left `diff` saying the stack matched | `diff` compares them and `apply` puts them back ([#442](https://github.com/different-ai/differently/pull/442)) |
+| When the updater's install was refused after Helm had installed the stack, `apply` said "applied 0 of 1 … the rest is unchanged" | `apply` says what was done before the step failed. Once the updater is there, it gives the updater its rights again only when they change, so a person with `edit` is not refused after Helm runs, and `diff` dry-runs them on the server first ([#439](https://github.com/different-ai/differently/pull/439); the second part is tested against a fake cluster only) |
+| A deleted or changed updater Role or binding left `diff` saying the stack matched | `diff` compares them and `apply` puts them back ([#442](https://github.com/different-ai/differently/pull/442), tested against a fake cluster only) |
 
 Found and not fixed here. Each is passed to the work on held updates or on
 narrow access:
@@ -586,6 +603,9 @@ narrow access:
 - A chart that renders a ClusterRole is refused by Helm for a person with `edit`, after the stack's Secrets were written. `diff` did not warn. With #433, `diff` asks the cluster about each such object first.
 - `differently cloud ingress` for a person with `edit` cut the refusal at 100 characters. #433 keeps it whole.
 - Helm 4 needs `--plain-http` for a registry on `localhost`, which Differently treats as plain HTTP but does not pass. The run used a wrapper.
+
+What #433 changes here is tested against a fake cluster, with the
+refusals this run captured; it has not run against a real one.
 
 The same cases on GKE, on December 9, 2026. The cluster was `dly-e2e`,
 Kubernetes 1.36.4, with Traefik and cert-manager installed by `cloud apply`.

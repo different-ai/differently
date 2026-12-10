@@ -27,8 +27,8 @@ All notable changes are recorded here. The format follows
   replace levels use the description the chart now carries. The full
   example keeps this folder's copy, the same with Workbot's Ingress added.
   Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
-  2026-12-10 on Google Cloud is recorded in
-  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  2026-12-09 (Los Angeles) on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-9-2026):
   the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
   on Cloud SQL and Memorystore with verified TLS.
 
@@ -69,7 +69,7 @@ All notable changes are recorded here. The format follows
   other way. The name now comes from the instance the module returns: the
   first plan leaves it unknown until the instance exists, and a later
   change to the instance does not replace the zone. Found by OpenWork
-  0.18.79 on GKE on 2026-12-10.
+  0.18.79 on GKE on 2026-12-09.
 
 ## [0.1.0-rc.9] — release candidate
 

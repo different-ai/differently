@@ -8,7 +8,7 @@ when a right is missing.
 
 | | |
 |---|---|
-| Status | The Kubernetes part ran on a kind 1.37 cluster and on GKE on December 9, 2026. Each person was a kubectl context that impersonates a user bound to the built-in `edit`, `admin` or `view` role in one namespace ([the run](../stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). Of the cloud roles, only GKE's `roles/container.developer` has been run with a narrow account. Each cloud row says where it comes from. |
+| Status | The Kubernetes part ran on a kind 1.37 cluster and on GKE on December 9, 2026 (Los Angeles). Each person was a kubectl context that impersonates a user bound to the built-in `edit`, `admin` or `view` role in one namespace ([the run](../stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). What later pull requests changed is tested against a fake cluster only, and each place says so: the messages in [when the cluster refuses](#when-the-cluster-refuses) and `diff`'s check of objects outside the namespace ([#433](https://github.com/different-ai/differently/pull/433)), the trial address's read of the ingress Service ([#432](https://github.com/different-ai/differently/pull/432)), and how `apply` gives [the updater](#the-updater) its rights ([#439](https://github.com/different-ai/differently/pull/439), and the roleRef part of [#442](https://github.com/different-ai/differently/pull/442)). Of the cloud roles, only GKE's `roles/container.developer` has been run with a narrow account. Each cloud row says where it comes from. |
 
 ## On a Kubernetes cluster
 
@@ -19,6 +19,7 @@ defaults to the stack's name.
 |---|---|---|
 | `differently diff` | Reads the Helm release, which Helm keeps as Secrets in the namespace, the stack's Secrets, and the objects the release made. Reads the IngressClass the stack's Ingress names, if it may. | `edit` in the stack's namespace |
 | `differently apply`, `differently update` | Everything `diff` reads. Writes the stack's Secrets and the release (every object the chart renders), and a container need's StatefulSet. Creates the namespace when it is missing. | `edit` in the stack's namespace, and a namespace that a cluster admin created |
+| `inputs.address: trial` | `diff` and `apply` also read the ingress controller's Service, `traefik` in the namespace `differently-ingress`, for its address. | `get` on that one Service, below. Tested against a fake cluster only. |
 | `differently status` | Reads the Helm release (Secrets) and the release's Deployments, StatefulSets and DaemonSets. | `edit`. The built-in `view` role excludes Secrets, so it cannot read a Helm release. |
 | `differently update --check` | Reads the release and the update record, the ConfigMap `<stack>-updates`. | `edit` |
 | `updates.auto` with `runner: cluster` | `apply` also creates the updater: a ServiceAccount, a Role that grants everything in the namespace, a ClusterRole that reads that namespace, ingress classes and storage classes, both bindings, a ConfigMap, a Secret and a CronJob ([in the cluster](../stacks/updates.md#in-the-cluster)). | `cluster-admin`, once. See [the updater](#the-updater) below. |
@@ -41,7 +42,9 @@ covers them:
   asks the cluster (`kubectl auth can-i create`, and `patch` once it is
   installed) whether the context may make each one. When it may not, the
   stack is refused before `apply` writes anything. A cluster admin applies
-  such a stack.
+  such a stack. This check is tested against a fake cluster only; in the
+  run, Helm refused such a chart at install, after the stack's Secrets
+  were written.
 
 Give a person one namespace:
 
@@ -51,6 +54,17 @@ kubectl create namespace notes
 
 ```bash
 kubectl -n notes create rolebinding alice-edit --clusterrole=edit --user=alice@example.com
+```
+
+For a stack whose address is `trial`, let them read the ingress
+controller's Service and nothing else in its namespace:
+
+```bash
+kubectl -n differently-ingress create role read-ingress-address --verb=get --resource=services --resource-name=traefik
+```
+
+```bash
+kubectl -n differently-ingress create rolebinding alice-read-ingress-address --role=read-ingress-address --user=alice@example.com
 ```
 
 Check what they may do before they try:
@@ -63,7 +77,11 @@ kubectl auth can-i --list --namespace notes --as alice@example.com
 
 `diff`, `apply`, `update` and `status` say which Kubernetes user may not do
 what ("Kubernetes user X may not VERB RESOURCE in namespace N."), then "To
-fix it, a cluster admin runs:" and the commands:
+fix it, a cluster admin runs:" and the commands. These messages came after
+the run, in #433, and are tested against a fake cluster with the refusals
+the run captured; the run itself printed the cluster's own words, which
+[the run](../stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)
+quotes.
 
 - For `diff`, `apply` and `update`, an `edit` binding in the namespace:
 
@@ -106,9 +124,20 @@ admin applies this stack once, or set updates.runner: external and run
 differently update --due on a schedule of yours".
 
 After a cluster admin's first apply, a person with `edit` keeps running
-`diff`, `apply` and `update`. One exception: when the updater's own objects
-need changing (its window, its image, or its rights after someone edited
-them), that needs the cluster admin again.
+`diff`, `apply` and `update`. `apply` then writes only the updater's
+ServiceAccount, ConfigMap, Secret and CronJob, which `edit` covers, also
+when its window, its image or its credentials change. Only when the rights
+it is given change does it need the cluster admin again: a release that
+gives the updater other rights, or someone who edited its Role, ClusterRole
+or their bindings in the cluster. `diff` then asks the cluster with a
+server-side dry run whether the context may give them, and a refusal stops
+the stack before anything is deployed. A binding that was given another
+role is deleted and made again, since Kubernetes changes no binding's role
+in place. All of this paragraph is tested against a fake cluster only
+([#439](https://github.com/different-ai/differently/pull/439),
+[#442](https://github.com/different-ai/differently/pull/442)). Before them,
+`apply` gave the rights again at every change to the updater, so a person
+with `edit` was refused after Helm had already run.
 
 What the updater's ServiceAccount needs, measured in the run:
 
@@ -116,7 +145,7 @@ What the updater's ServiceAccount needs, measured in the run:
 |---|---|
 | As `apply` gives them | The CronJob started at the window's opening minute and updated the stack. |
 | The built-in `admin` role in the namespace, with no ClusterRole | It updated the stack (1.1.0 to 1.2.0). Its container database was already running, so nothing read storage classes, and the chart had no Ingress. The Role that grants everything is more than an update of that chart needed. |
-| Without Secrets | The run failed with `secrets is forbidden` in its Job's log, and the update record was not touched. Nothing else tells you, so `differently diff` names a missing or changed updater Role or binding, and `apply` puts it back. |
+| Without Secrets | The run failed with `secrets is forbidden` in its Job's log, and the update record was not touched. Nothing else told you, so `differently diff` now names a missing or changed updater Role or binding, and `apply` puts it back ([#442](https://github.com/different-ai/differently/pull/442), tested against a fake cluster only). |
 
 `runner: external` needs none of this in the cluster. Your own schedule
 runs `differently update --due` with the same rights as `apply`.
@@ -135,7 +164,7 @@ project's or account's owner role is the honest answer.
 | `differently cloud diff`, `cloud render`, the managed needs in `diff` | `roles/viewer`, plus two roles on the state bucket, which `roles/viewer` does not cover: `roles/storage.objectUser`, which reads the state and writes its lock, and `roles/storage.legacyBucketReader`, whose `storage.buckets.get` Differently checks first | Reader on the resource group, plus Storage Blob Data Reader on the state account | `ReadOnlyAccess` |
 | `differently cloud apply` | `roles/owner`, or the [narrower set](../research/cloud-readiness-gcp.md#pre-flight-checklist-for-the-first-real-run): service usage, container, network and IAM administration | Owner, or Contributor with User Access Administrator. Contributor alone fails at the first role assignment. | `AdministratorAccess`, or the [narrower actions](../research/cloud-readiness-aws.md#permissions) |
 | `differently apply` with managed needs | `roles/editor` and `roles/resourcemanager.projectIamAdmin`: `apply` creates a service account for each stack and grants it roles | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account | `AdministratorAccess`: `apply` creates an IAM role for each stack |
-| `differently cloud inventory`, the console's **Cloud resources** | `roles/browser` on each project, without which the account sees none, and `roles/cloudasset.viewer` there, with Cloud Asset Inventory turned on. Turning it on takes `roles/serviceusage.serviceUsageAdmin`. | Reader | `ec2:DescribeRegions` and `tag:GetResources` |
+| `differently cloud inventory`, the console's **Cloud resources** | `roles/browser` on each project, without which the account sees none, and `roles/cloudasset.viewer` there, with Cloud Asset Inventory turned on. Turning it on takes `roles/serviceusage.serviceUsageAdmin`. Until it is on, the scan reads GKE clusters, Cloud SQL instances and VPC networks directly, with the roles that read those, and marks the project's coverage partial. | Reader | `ec2:DescribeRegions` and `tag:GetResources` |
 | The cluster's API, for everything [above](#on-a-kubernetes-cluster) | Kubernetes RBAC bound to the Google account, or a GKE IAM role. `roles/container.developer` covers a stack in any namespace, including creating the namespace, but not the updater's roles (run on GKE, see below). | Azure Kubernetes Service RBAC roles, or Kubernetes RBAC | An EKS access entry with a Kubernetes access policy |
 
 A GitHub Actions workflow's identities are in [GitHub

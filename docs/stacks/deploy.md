@@ -863,7 +863,7 @@ says that the change lifts the protection, and the cloud then lets you
 delete it with its own tools. A lock or flag does not stop a person with
 access to the data from emptying it with SQL.
 
-On Google Cloud this ran on 2026-12-10 with Cloud SQL for MySQL and
+On Google Cloud this ran on 2026-12-09 (Los Angeles) with Cloud SQL for MySQL and
 Memorystore for Valkey. Memorystore's certificate names the instance's IPs,
 the address the application connects to, and a check against another IP
 fails. The Cloud SQL certificate names only the instance's DNS name, which
@@ -871,7 +871,7 @@ the URL carries. Nothing has run on AWS or Azure. One thing the clouds do
 not document is open until it does: which root signs Azure Managed Redis's
 certificate. If it is not as assumed, the connection fails the check and
 the application cannot connect: it fails closed, never open
-([verifying stacks](verification.md#run-on-google-cloud-december-10-2026)).
+([verifying stacks](verification.md#run-on-google-cloud-december-9-2026)).
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
