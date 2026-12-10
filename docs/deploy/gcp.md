@@ -7,9 +7,11 @@
 > you run a managed Kubernetes cluster.
 
 Status: **unverified**. No step here has been run as written. On a GKE
-cluster that `differently cloud apply` created, the Differently chart from
-`v0.1.0-rc.4` was installed once, on 2026-12-04, and one sandbox started
-through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026)); the end-to-end suite has
+cluster that `differently cloud apply` created, the Differently chart and
+published image of `v0.1.0-rc.11` ran on 2026-12-10: sandboxes started
+through it with exact output, a pool with `egress: none` reached neither the
+internet nor the metadata address, and a pod with a project key started one
+([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)). The end-to-end suite has
 not run on GKE.
 
 Differently's control plane runs on any GKE node pool. Sandboxes run on an
@@ -123,7 +125,7 @@ allow the instance's range in `networkPolicy.server.egress.databaseCIDRs`.
 
 For the Kubernetes runtime (containers), `differently cloud apply` installs
 OpenSandbox on a cluster it created when the file has `runtime.opensandbox`
-(run once on GKE, on 2026-12-04), and
+(run on GKE on 2026-12-04 and 2026-12-10), and
 `differently cloud opensandbox --context CONTEXT --key-namespace differently --yes`
 does the same on any cluster and stores the API key for Differently
 ([kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime)).
