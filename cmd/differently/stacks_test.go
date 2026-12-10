@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,15 +72,43 @@ type fakeCluster struct {
 	// previous is the version before the last upgrade, which a rollback
 	// brings back.
 	previous string
-	// namespaces are those a release was installed in: helm uninstall
-	// leaves the namespace, as Helm does.
-	namespaces map[string]bool
+	// forbidden is the API server's refusal Helm prints for a read of the
+	// release, "" when the context may read it.
+	forbidden string
+	// rendered is what helm template prints; "" makes it fail.
+	rendered string
+	// mayNot are the "verb resource" pairs kubectl auth can-i answers no.
+	mayNot map[string]bool
+	// namespaceRefused are the namespaces whose kubectl get namespace the
+	// context is refused, with the API server's refusal.
+	namespaceRefused map[string]string
+	// namespaces are there before anything is applied; a Namespace
+	// applied is there after.
+	namespaces []string
+	// rbac stands for a kubectl context whose role covers only the
+	// stack's namespace: it refuses creating a Namespace, reading ingress
+	// classes and storage classes, and granting roles, as the API
+	// server's RBAC says so.
+	rbac string
+	// failKind makes a kubectl apply that writes an object of this kind
+	// fail, as an admission webhook would, after any dry run passed.
+	failKind string
+	// rolledBack is the description of the revision a rollback went back
+	// to, and attempted the version it rolled back from; "" before one.
+	rolledBack, attempted string
+}
+
+// fakeSignedIn says a helm call reads a registry file that helm registry
+// login wrote, not the empty one each pull gets.
+func fakeSignedIn(args []string) bool {
+	b, err := os.ReadFile(flag(args, "--registry-config"))
+	return err == nil && strings.Contains(string(b), "signed-in")
 }
 
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
 	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
-		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{}, namespaces: map[string]bool{},
+		objects: map[string]string{}, labels: map[string]map[string]string{}, archives: map[string][]byte{},
 		// The chart labels nothing the way a selector would hope for.
 		manifest: "---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notes\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notes-web\n"}
 	oldLook, oldRun, oldExec, oldProgress := toolLook, toolRun, runInstallCommand, stackProgress
@@ -88,10 +117,21 @@ func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	toolLook = func(name string) (string, error) { return "/tool/" + name, nil }
 	toolRun = func(_ context.Context, name string, args ...string) (string, error) { return f.read(name, args) }
 	runInstallCommand = func(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
-		return nil, f.change(input, name, args)
+		err := f.change(input, name, args)
+		// A command that printed why it failed, as kubectl does.
+		var printed *fakeExitError
+		if errors.As(err, &printed) {
+			return []byte(printed.out), errors.New("exit status 1")
+		}
+		return nil, err
 	}
 	return f
 }
+
+// fakeExitError is a command that failed and printed out.
+type fakeExitError struct{ out string }
+
+func (e *fakeExitError) Error() string { return "exit status 1" }
 
 func (f *fakeCluster) read(name string, args []string) (string, error) {
 	f.mu.Lock()
@@ -99,11 +139,6 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
-	case name == "kubectl" && strings.Contains(command, " get namespace ") && strings.HasSuffix(command, " --ignore-not-found -o name"):
-		if ns := args[len(args)-4]; f.namespaces[ns] {
-			return "namespace/" + ns, nil
-		}
-		return "", nil
 	case name == "kubectl" && strings.Contains(command, " get ") && strings.HasSuffix(command, " --ignore-not-found -o name") && strings.Contains(command, "/"):
 		// Objects named as kind/name: those that exist, as -o name prints them.
 		var out []string
@@ -128,6 +163,23 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 			return "https://" + server, nil
 		}
 		return "https://" + args[3] + ".cluster.test", nil
+	case name == "helm" && f.forbidden != "" && slices.Contains([]string{"list", "history", "get", "status"}, args[0]):
+		return "", errors.New(f.forbidden)
+	case name == "helm" && args[0] == "template" && f.rendered != "":
+		return f.rendered, nil
+	case name == "kubectl" && len(args) == 6 && args[2] == "auth" && args[3] == "can-i":
+		if f.mayNot[args[4]+" "+args[5]] {
+			// kubectl prints no and exits 1.
+			return "", exec.Command("sh", "-c", "exit 1").Run()
+		}
+		return "yes", nil
+	case name == "kubectl" && strings.Contains(command, " auth can-i "):
+		// A context whose role covers only the namespace makes no roles;
+		// kubectl answers no with exit status 1.
+		if f.rbac != "" {
+			return "", errors.New("exit status 1")
+		}
+		return "yes\n", nil
 	case name == "helm" && args[0] == "list":
 		if slices.Contains(args, "--all") {
 			// Helm 4 dropped the flag; the states are named instead.
@@ -145,16 +197,29 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return fmt.Sprintf(`[{"name":"notes","chart":"notes-%s","status":"deployed"}]`, f.version), nil
 	case name == "helm" && args[0] == "history":
 		// What Helm keeps after an update fails: the revision before it
-		// stays deployed.
+		// stays deployed. A rollback makes a revision that names the one it
+		// went back to, and --max 1 is the latest revision alone.
 		var revisions []string
-		if f.version != "" {
-			revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"deployed","description":%q}`, f.version, f.description))
+		deployed := 1
+		if f.rolledBack != "" {
+			revisions = append(revisions, fmt.Sprintf(`{"revision":1,"chart":"notes-%s","status":"superseded","description":%q}`, f.version, f.rolledBack),
+				fmt.Sprintf(`{"revision":2,"chart":"notes-%s","status":"superseded","description":"Upgrade complete"}`, f.attempted))
+			deployed = 3
 		}
-		revisions = append(revisions, fmt.Sprintf(`{"chart":"notes-%s","status":"failed"}`, f.failed))
+		if f.version != "" {
+			revisions = append(revisions, fmt.Sprintf(`{"revision":%d,"chart":"notes-%s","status":"deployed","description":%q}`, deployed, f.version, f.description))
+		}
+		revisions = append(revisions, fmt.Sprintf(`{"revision":%d,"chart":"notes-%s","status":"failed"}`, deployed+1, f.failed))
+		if flag(args, "--max") == "1" && f.failed == "" && f.version != "" {
+			revisions = revisions[len(revisions)-2 : len(revisions)-1]
+		}
 		return "[" + strings.Join(revisions, ",") + "]", nil
 	case name == "helm" && args[0] == "get" && args[1] == "manifest":
 		return f.manifest, nil
 	case name == "kubectl" && strings.Contains(command, " get ingressclass "):
+		if f.rbac != "" {
+			return "", fmt.Errorf(`Error from server (Forbidden): ingressclasses.networking.k8s.io %q is forbidden: User %q cannot get resource "ingressclasses" in API group "networking.k8s.io" at the cluster scope`, args[4], f.rbac)
+		}
 		if slices.Contains(f.ingressClasses, args[4]) {
 			return "ingressclass.networking.k8s.io/" + args[4], nil
 		}
@@ -170,6 +235,9 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		}
 		return `{"items":[{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}]}`, nil
 	case name == "kubectl" && strings.Contains(command, " get storageclass "):
+		if f.rbac != "" {
+			return "", fmt.Errorf(`Error from server (Forbidden): storageclasses.storage.k8s.io is forbidden: User %q cannot list resource "storageclasses" in API group "storage.k8s.io" at the cluster scope`, f.rbac)
+		}
 		if f.noStorageClass {
 			return `{"items":[{"metadata":{"name":"slow"}}]}`, nil
 		}
@@ -192,6 +260,10 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return f.objects["ConfigMap "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get serviceaccount "):
 		return f.objects["ServiceAccount "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && (strings.Contains(command, " get role ") || strings.Contains(command, " get rolebinding ") ||
+		strings.Contains(command, " get clusterrole ") || strings.Contains(command, " get clusterrolebinding ")):
+		kind := map[string]string{"role": "Role", "rolebinding": "RoleBinding", "clusterrole": "ClusterRole", "clusterrolebinding": "ClusterRoleBinding"}[args[len(args)-5]]
+		return f.objects[kind+" "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get cronjob "):
 		return f.objects["CronJob "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get "+gatewayKinds+" "):
@@ -216,6 +288,15 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 			}
 		}
 		return strings.Join(out, "\n"), nil
+	case name == "kubectl" && strings.Contains(command, " get namespace ") && strings.HasSuffix(command, " --ignore-not-found -o name"):
+		ns := args[len(args)-4]
+		if refusal, ok := f.namespaceRefused[ns]; ok {
+			return "", errors.New(refusal)
+		}
+		if slices.Contains(f.namespaces, ns) || slices.Contains(f.applied, "Namespace /"+ns) {
+			return "namespace/" + ns, nil
+		}
+		return "", nil
 	case name == "kubectl" && strings.Contains(command, " get namespace "):
 		return "6f1d0c1e-namespace-uid", nil
 	case name == "kubectl" && strings.Contains(command, " get deployment/"):
@@ -242,7 +323,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 	command := name + " " + strings.Join(args, " ")
 	f.ran = append(f.ran, command)
 	switch {
-	case name == "kubectl" && strings.HasSuffix(command, " apply -f -"):
+	case name == "kubectl" && strings.Contains(command, " apply ") && strings.HasSuffix(command, " -f -"):
 		var list struct {
 			Items []struct {
 				Kind     string `json:"kind"`
@@ -262,6 +343,50 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			Items []json.RawMessage `json:"items"`
 		}
 		_ = json.Unmarshal(input, &raw)
+		if f.rbac != "" {
+			var refused []string
+			for _, it := range list.Items {
+				switch it.Kind {
+				case "Namespace":
+					refused = append(refused, fmt.Sprintf(`Error from server (Forbidden): error when creating "STDIN": namespaces %q is forbidden: User %q (groups=["dfy:team" "system:authenticated"]) cannot create resource "namespaces" in API group "" at the cluster scope`, it.Metadata.Name, f.rbac))
+				case "Role":
+					refused = append(refused, fmt.Sprintf(`Error from server (Forbidden): error when creating "STDIN": roles.rbac.authorization.k8s.io %q is forbidden: user %q (groups=["dfy:team" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:["*"], Resources:["*"], Verbs:["*"]}`, it.Metadata.Name, f.rbac))
+				case "ClusterRole":
+					refused = append(refused, fmt.Sprintf(`from server for: "STDIN": clusterroles.rbac.authorization.k8s.io %q is forbidden: User %q cannot get resource "clusterroles" in API group "rbac.authorization.k8s.io" at the cluster scope`, it.Metadata.Name, f.rbac))
+				}
+			}
+			if len(refused) > 0 {
+				return &fakeExitError{out: strings.Join(refused, "\n")}
+			}
+		}
+		// As the API server does, refuse a binding whose role differs
+		// from the one it has, before anything is written, in a dry run
+		// too.
+		for i, it := range list.Items {
+			have, there := f.objects[it.Kind+" "+it.Metadata.Namespace+"/"+it.Metadata.Name]
+			if !there || (it.Kind != "RoleBinding" && it.Kind != "ClusterRoleBinding") {
+				continue
+			}
+			var was, now struct {
+				RoleRef json.RawMessage `json:"roleRef"`
+			}
+			_ = json.Unmarshal([]byte(have), &was)
+			_ = json.Unmarshal(raw.Items[i], &now)
+			if !sameJSON(was.RoleRef, now.RoleRef) {
+				return fmt.Errorf("The %s %q is invalid: roleRef: Invalid value: %s: cannot change roleRef", it.Kind, it.Metadata.Name, now.RoleRef)
+			}
+		}
+		// A server-side dry run is authorized as the apply would be, and
+		// writes nothing.
+		if strings.Contains(command, " --dry-run=server ") {
+			return nil
+		}
+		for _, it := range list.Items {
+			if it.Kind == f.failKind {
+				return &fakeExitError{out: fmt.Sprintf(`Error from server: error when creating "STDIN": admission webhook "policy.example.com" denied the request: %s %s is not allowed`, it.Kind, it.Metadata.Name)}
+			}
+		}
 		for i, it := range list.Items {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
@@ -270,7 +395,7 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 				// The claim of its one pod's disk.
 				f.labels["PersistentVolumeClaim "+it.Metadata.Namespace+"/data-"+it.Metadata.Name+"-0"] = map[string]string{}
 			}
-			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" || it.Kind == "Deployment" {
+			if slices.Contains([]string{"ConfigMap", "CronJob", "ServiceAccount", "Deployment", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}, it.Kind) {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
 			if it.Kind != "Secret" {
@@ -284,7 +409,47 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			for k, v := range it.StringData {
 				s[k] = v
 			}
-			f.secrets[id], f.notes[id] = s, it.Metadata.Annotations
+			// As kubectl apply does: the whole object it was given, values
+			// included, kept for the next apply to compare with.
+			notes := map[string]string{lastAppliedAnnotation: string(raw.Items[i])}
+			for k, v := range it.Metadata.Annotations {
+				notes[k] = v
+			}
+			f.secrets[id], f.notes[id] = s, notes
+		}
+		return nil
+	case name == "kubectl" && strings.Contains(command, " patch secret "):
+		// A merge patch: a null takes a key or annotation away.
+		id := flag(args, "--namespace") + "/" + args[slices.Index(args, "secret")+1]
+		var patch struct {
+			Metadata struct {
+				Annotations map[string]*string `json:"annotations"`
+			} `json:"metadata"`
+			Data map[string]*string `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(flag(args, "-p")), &patch); err != nil {
+			return err
+		}
+		if f.secrets[id] == nil {
+			return errors.New(`Error from server (NotFound): secrets "` + id + `" not found`)
+		}
+		for k, v := range patch.Data {
+			if v == nil {
+				delete(f.secrets[id], k)
+				continue
+			}
+			b, _ := base64.StdEncoding.DecodeString(*v)
+			f.secrets[id][k] = string(b)
+		}
+		if f.notes[id] == nil {
+			f.notes[id] = map[string]string{}
+		}
+		for k, v := range patch.Metadata.Annotations {
+			if v == nil {
+				delete(f.notes[id], k)
+				continue
+			}
+			f.notes[id][k] = *v
 		}
 		return nil
 	case name == "kubectl" && strings.Contains(command, " rollout status "):
@@ -296,12 +461,14 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		// A private registry: the password comes on standard input.
 		f.logins = append(f.logins, string(input))
 		if string(input) == "wrong" {
-			return errors.New("Error: unauthorized: " + string(input))
+			// What Helm 4 prints, with the password in place of the
+			// registry's words, so a test sees it if it is ever printed.
+			return errors.New(`Error: login attempt to "ghcr.io" failed: response status code 401: unauthorized: ` + string(input))
 		}
-		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{}}`), 0o600)
+		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{"`+args[2]+`":{"auth":"signed-in"}}}`), 0o600)
 	case name == "helm" && args[0] == "pull" && flag(args, "--destination") != "":
-		if f.private && flag(args, "--registry-config") == "" {
-			return errors.New("Error: unauthorized")
+		if f.private && !fakeSignedIn(args) {
+			return errors.New(`Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/acme/charts/notes/manifests/1.4.2": response status code 403: denied: denied`)
 		}
 		v := flag(args, "--version")
 		archive := f.archives[v]
@@ -320,7 +487,8 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		return err
 	case name == "helm" && args[0] == "rollback":
 		f.rollbacks++
-		f.version = f.previous
+		f.rolledBack, f.attempted = f.description, f.version
+		f.version, f.description = f.previous, "Rollback to 1"
 		return nil
 	case name == "kubectl" && strings.Contains(command, " delete ") && strings.Contains(args[len(args)-1], "/"):
 		// Objects named as kind/name.
@@ -351,8 +519,8 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		}
 		return nil
 	case name == "helm" && args[0] == "pull":
-		if f.private && flag(args, "--registry-config") == "" {
-			return errors.New("Error: unauthorized")
+		if f.private && !fakeSignedIn(args) {
+			return errors.New(`Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/acme/charts/notes/manifests/1.4.2": response status code 403: denied: denied`)
 		}
 		// The chart registry holds the example chart.
 		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
@@ -380,7 +548,6 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		}
 		_ = yaml.Unmarshal(b, &meta)
 		f.release = values
-		f.namespaces[flag(args, "--namespace")] = true
 		if f.helmFail != "" {
 			// Helm records the attempt and leaves the old pods alone.
 			f.failed = meta.Version
@@ -402,7 +569,8 @@ var (
 		"serviceaccount": "ServiceAccount", "secret": "Secret"}
 	fakeKubectlNames = map[string]string{"Deployment": "deployment.apps", "Service": "service",
 		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret",
-		"StatefulSet": "statefulset.apps", "PersistentVolumeClaim": "persistentvolumeclaim"}
+		"StatefulSet": "statefulset.apps", "PersistentVolumeClaim": "persistentvolumeclaim",
+		"RoleBinding": "rolebinding.rbac.authorization.k8s.io", "ClusterRoleBinding": "clusterrolebinding.rbac.authorization.k8s.io"}
 )
 
 func copyDir(from, to string) error {
@@ -721,11 +889,21 @@ func TestAPrivateRegistryGetsASignInAndAPullSecret(t *testing.T) {
 	}
 
 	// A sign-in the registry refuses: Helm's own words, which may repeat
-	// what it was given, are not shown.
+	// what it was given, are not shown. What is is which sign-in, and the
+	// commands that give a token that may read the chart.
 	t.Setenv("REGISTRY_TOKEN", "wrong")
 	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, body))
-	if !strings.Contains(out, "helm could not sign in to ghcr.io with registry.username and registry.password") || strings.Contains(out, "unauthorized: wrong") {
-		t.Errorf("diff with a refused sign-in:\n%s", out)
+	for _, want := range []string{
+		"ghcr.io did not accept the sign-in in registry.username (env:REGISTRY_USER) and registry.password (env:REGISTRY_TOKEN) (401) for the chart oci://ghcr.io/acme/charts/notes 1.4.2",
+		"gh auth refresh -h github.com -s read:packages",
+		`export REGISTRY_TOKEN="$(gh auth token)"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff with a refused sign-in lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "unauthorized: wrong") {
+		t.Errorf("diff with a refused sign-in repeats what helm was given:\n%s", out)
 	}
 }
 

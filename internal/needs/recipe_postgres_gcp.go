@@ -63,10 +63,12 @@ func init() {
 		},
 		primaryType: "google_sql_database_instance",
 		services:    []string{"sqladmin.googleapis.com", "secretmanager.googleapis.com", "compute.googleapis.com", "dns.googleapis.com"},
-		effects: map[string]Effect{
-			"database_version": EffectRestart,
-			"settings":         EffectRestart, // the tier and availability are inside; the plan cannot tell them from the rest
-		},
+		effects: cloudSQLEffects(map[string]Effect{
+			// Turning point-in-time recovery on or off restarts the
+			// instance:
+			// https://docs.cloud.google.com/sql/docs/postgres/instance-settings
+			"settings.backup_configuration.point_in_time_recovery_enabled": EffectRestart,
+		}),
 		irreversible: []string{
 			"Storage only grows: it can be raised later, never lowered.",
 			"The name of a deleted Cloud SQL instance cannot be used again for a week.",

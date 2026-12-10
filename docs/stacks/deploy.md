@@ -81,6 +81,8 @@ For each stack, in this order:
 8. **Restarts the services** if the Secret changed under a running release,
    because pods read a Secret only when they start. It restarts the
    Deployments, StatefulSets and DaemonSets Helm lists for the release.
+9. **Takes out the keys the chart no longer reads** that it wrote itself
+   ([a key the chart no longer reads](#a-key-the-chart-no-longer-reads)).
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.
@@ -88,6 +90,22 @@ and kept, so the Secret is the same and Helm is not run.
 Before step 3, `apply` resolves every image again, and stops if one is no
 longer the digest the plan was made with. A change that needs
 [downtime](#downtime) is made only once a person accepts it.
+
+**A broken connection to the cluster is tried again** when what broke it is
+the connection itself (`tls: bad record MAC`, `TLS handshake timeout`, a
+connection reset by the peer, a lost HTTP/2 connection), and only for a step
+that is safe to repeat: a read of the cluster (`kubectl get`, `helm status`
+and the like), `kubectl apply`, `helm pull` and `helm show` of a chart from
+its repository or registry, and a `helm upgrade` after which Helm's history
+shows no revision written since the attempt began. That history is asked
+only when the release's name comes straight after `upgrade` or `upgrade
+--install`; anywhere later a flag's value could pass for it, so such an
+upgrade is not repeated. Each is tried at most three times, 2 and then 5
+seconds apart, and `apply` prints a line each time naming the step, what
+the connection was to (the cluster, or the chart's repository or registry)
+and the break. `kubectl rollout restart` and any other step that would act
+twice is never repeated: its error is shown, and running `apply` again
+picks up from there.
 
 To see these steps written down before they run, review them in a pull
 request, or change a setting the setup file does not have,
@@ -235,6 +253,41 @@ is made at that update like any other.
 
 Nothing replaces a value on a schedule, and no command replaces one for
 you: taking the key out is the act.
+
+### A key the chart no longer reads
+
+A newer chart version can stop reading a key, as a mail server's settings
+become one `EMAIL_URL`. On a cluster, `apply` takes such a key out of the
+Secret if it wrote it, and only then. Beside the record of generated keys it
+keeps a second, `differently.dev/written-keys`: the keys it wrote from a
+need's connection, an input or address, or a credential you supply. `diff`
+lists what goes and what stays:
+
+```text
+~ stack/notes
+    secret keys: SMTP_HOST, SMTP_PASS → (removed); the description no longer reads them, and they go once the new version runs without them
+    secret keys: OLD_TOKEN kept; the description no longer reads them, and Differently never takes away a value it generated
+```
+
+- **A key it wrote** goes after `helm upgrade --wait` has rolled the
+  services out, so pods of the old version that start meanwhile still find
+  it. [`differently update`](updates.md) takes it out only once the new
+  version stayed healthy for its watch, because a rollback runs the old
+  version, which reads it. A merge patch names the keys; no value is sent.
+  The same patch takes away `kubectl.kubernetes.io/last-applied-configuration`,
+  where `kubectl apply` keeps a copy of the whole Secret it last wrote,
+  values included, so the removed value does not stay readable there. The
+  next write puts the copy back, without it.
+- **A key it generated** stays: a later version may read it again, and a
+  new value would lose what the old one protects. It is named once, and
+  the record of generated keys no longer lists it.
+- **A key in neither record** is someone else's, and stays without a word.
+  A Secret written before Differently kept the second record has no key it
+  can tell as its own: the first `apply` that writes it names the keys the
+  description does not read, with the `kubectl patch` that takes them out
+  of the data and of that copy, and keeps the record from then on.
+
+On Amazon ECS, Cloud Run and Azure Container Apps no key is taken away yet.
 
 ## The entry
 
@@ -822,7 +875,12 @@ key `{need: database, field: caCertificate}` holds one need's authorities;
 in one bundle, for an application that takes one file (Node's
 `NODE_EXTRA_CA_CERTS`). The chart mounts the key as a file and points the
 application or its driver at it; OpenWork's chart does that with
-`customCa`. On ECS, which mounts no secret as a file, a container that
+`customCa`. A need that is an existing database or a container has no
+authorities to hand over, so its key is written empty; the value
+`{needs: [database, cache], field: hasCaCertificate}` is `false` then, and
+the chart leaves the file out (OpenWork's description sets
+`customCa.enabled` with it), so the application is never pointed at an
+empty file. On ECS, which mounts no secret as a file, a container that
 starts first writes the file into a task volume where the chart mounts it
 ([how](platforms.md#settled-by-ecs)). `apply` reads the authorities each
 time it writes the Secret, from these places only:
@@ -863,12 +921,15 @@ says that the change lifts the protection, and the cloud then lets you
 delete it with its own tools. A lock or flag does not stop a person with
 access to the data from emptying it with SQL.
 
-None of this has run against a real account. Two things the clouds do not
-document are open until it does: whether a Memorystore certificate names
-the address the application connects to, and which root signs Azure
-Managed Redis's certificate. If either is not as assumed, the connection
-fails the check and the application cannot connect: it fails closed, never
-open ([verifying stacks](verification.md)).
+On Google Cloud this ran on 2026-12-10 with Cloud SQL for MySQL and
+Memorystore for Valkey. Memorystore's certificate names the instance's IPs,
+the address the application connects to, and a check against another IP
+fails. The Cloud SQL certificate names only the instance's DNS name, which
+the URL carries. Nothing has run on AWS or Azure. One thing the clouds do
+not document is open until it does: which root signs Azure Managed Redis's
+certificate. If it is not as assumed, the connection fails the check and
+the application cannot connect: it fails closed, never open
+([verifying stacks](verification.md#run-on-google-cloud-december-10-2026)).
 
 Change it with the entry's `needs.<name>`: `size`, `storageGiB`,
 `backupDays`, `highAvailability`, `deletionProtection`,
@@ -1109,11 +1170,162 @@ For GitHub's registry, the username is a GitHub login and the password a
 token that may read packages. With the GitHub CLI signed in:
 
 ```bash
+gh auth refresh -h github.com -s read:packages
 export REGISTRY_USERNAME=$(gh api user --jq .login) REGISTRY_TOKEN=$(gh auth token)
 ```
 
-`gh auth status` lists the token's scopes; `gh auth refresh -s read:packages`
-adds the one it needs.
+`gh auth status` lists the token's scopes. That is the quickest way to try
+a private chart, but `apply` keeps the token where the stack runs: in the
+image pull Secret `<stack>-pull` and, for a stack that updates itself,
+`<stack>-updater` on a cluster, or in the stack's registry secret on a
+container service. gh's own token (`gho_…`) reaches whatever your gh
+sign-in can, so for a stack that stays deployed give it a [token with only
+`read:packages`](https://github.com/settings/tokens/new?scopes=read:packages&description=differently),
+read without echoing it:
+
+```bash
+read -rs REGISTRY_TOKEN && export REGISTRY_TOKEN
+```
+
+When the password `diff` is about to write for `ghcr.io` is a GitHub OAuth
+token, the stack's lines say so, with that page and command. Only the
+token's prefix is looked at, and the token is never shown.
+
+Every chart pull, with a `registry` or without one, reads a registry file
+made for that pull, and Docker's sign-ins are not read either
+(`DOCKER_CONFIG` points at the same folder). A sign-in saved on your
+machine for the same registry is never sent, even a stale one: before this,
+a refused `ghcr.io` sign-in in Helm's registry file broke the pull of a
+public chart until `HELM_REGISTRY_CONFIG` was emptied by hand.
+
+## When a sign-in stops a command
+
+`differently diff`, `apply`, `update`, `status` and the local console say
+which sign-in is missing, expired or too narrow, and give the commands that
+fix it, instead of a tool's raw error.
+
+**The target's cloud.** Before a stack is read, its target's cloud CLI is
+asked for a token (`gcloud auth print-access-token`, `az account
+get-access-token`, `aws sts get-caller-identity`), with the target's
+`identity`, `tenant` or `profile`. An expired or missing sign-in stops that
+stack there, before any chart pull, Helm call or OpenTofu plan:
+
+```text
+! stack/openwork
+    The gcloud sign-in has expired, so target gcp-prod (project openwork-rnd) cannot be read.
+    To fix it, run:
+      gcloud auth login
+    Then run the command again.
+```
+
+A CLI that could not reach the cloud (a DNS or proxy failure, "Max retries
+exceeded", "Could not connect to the endpoint URL") is not a sign-in to
+renew: the stack stops with the CLI's own first line, whole, and no login
+is suggested. A sign-in that worked is not asked again for two minutes. A workflow that
+signed in with GitHub's OIDC token (`DIFFERENTLY_CLOUD_SIGN_IN`), or that
+sets a cloud's credentials in the environment (`GOOGLE_OAUTH_ACCESS_TOKEN`,
+`GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_ID`, `AWS_ACCESS_KEY_ID`), is
+not checked this way.
+
+**The chart's registry.** A 401 or 403 from the registry, to the chart
+pull, the tag list of a version range or an image, says which of these it
+is:
+
+- no `registry` is given and the chart is private, or nothing is at that
+  address (`ghcr.io` and Docker Hub answer a misspelled repository the same
+  way): on `ghcr.io`, the `gh`
+  commands that make a token with `read:packages`, and the `registry`
+  entry to add, with variables named after the stack
+  (`OPENWORK_REGISTRY_USERNAME`, `OPENWORK_REGISTRY_TOKEN`);
+- the sign-in given was not accepted (401): it is wrong, expired or
+  revoked;
+- the sign-in was accepted and may not read the package (403): on
+  `ghcr.io` the token lacks `read:packages`, or its account has no access
+  to that package.
+
+Each names the references the setup file gives, never their values, and
+says how to fill them from `gh`: `export NAME=…` for `env:NAME`, a file
+only you can read for `file:/path`. A reference that reads nothing (an
+unset variable, a missing file) is said the same way.
+
+```text
+! stack/openwork
+    ghcr.io refused to let the chart oci://ghcr.io/different-ai/charts/openwork-ee 0.18.79 be read without a sign-in (403): it is private, or nothing is at that address, and stack openwork gives no registry sign-in for it.
+    To fix it, run:
+      gh auth refresh -h github.com -s read:packages
+      export OPENWORK_REGISTRY_USERNAME="$(gh api user --jq .login)"
+      export OPENWORK_REGISTRY_TOKEN="$(gh auth token)"
+    Then give stack openwork, in the setup file, registry: {username: env:OPENWORK_REGISTRY_USERNAME, password: env:OPENWORK_REGISTRY_TOKEN}, and run the command again from this shell.
+```
+
+**The cluster's roles.** When the Kubernetes API server refuses the
+stack's kubectl context, the refusal is said as who may not do what in
+which namespace, with what a cluster admin runs to allow it. Only a
+command that changes the stack is told to ask for the built-in `edit`
+role, and only in the stack's own namespace:
+
+- `apply` and `update` need `edit` in the stack's namespace;
+- `diff`, `status` and `update --check` only read. They need to read
+  Helm's releases, which Helm keeps as Secrets in that namespace. The
+  built-in `view` role reads no Secrets, so a viewer is given a Role with
+  `get` and `list` on Secrets, which also reads the stack's own Secrets;
+  any other refused read is given `view`;
+- in any other namespace (the ingress controller's, which a trial address
+  reads), only the refused verb on the refused object is given, as a Role
+  with that object's name. When the refusal names no object, no binding is
+  suggested: it is a cluster admin's decision;
+- an object that belongs to no namespace (a ClusterRole, a
+  CustomResourceDefinition, an IngressClass) is a cluster admin's step:
+  no role in a namespace allows it;
+- the updater in the cluster is never given a person's role. Its own Role
+  or binding is missing or changed: `differently diff` names it, and
+  `differently apply --stack STACK` puts it back;
+- a refused Role or RoleBinding gets no role suggestion: the built-in
+  `view` and `edit` roles hold none, and making one grants rights, which
+  only someone who holds them may do. The step's own words
+  stay, such as the updater's "a cluster admin applies this stack once".
+
+A step of `apply` that fails on a refusal keeps its own words ("create the
+namespace notes: …") and gets the same fix.
+
+The stack's namespace itself is then looked for with the same context. When it
+does not exist, the commands start with `kubectl create namespace`. A
+person whose role is bound in another namespace is usually refused that
+read too, whether or not the namespace is there. The message then says it
+cannot tell, and the first command makes the namespace only if it is
+missing.
+
+```text
+! stack/notes
+    Kubernetes user bob may not list secrets in namespace team-c. Helm keeps each release in a Secret there, and apply also reads and writes the stack's Secrets. Deploying a stack takes the built-in edit role in team-c.
+    To fix it, a cluster admin runs:
+      kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=team-c
+    Then run the command again.
+```
+
+When the chart, rendered with the stack's values (`helm template`), holds
+objects that belong to no namespace, `diff` asks the cluster whether the
+stack's context may create them (`kubectl auth can-i`, and `patch` too
+when the stack is installed). If it may not, the stack is refused there,
+before `apply` writes its Secrets and needs and stops at `helm upgrade`.
+A value that a need fills is a placeholder in that rendering, and only the
+kinds Kubernetes and cert-manager define are checked: a cluster-wide kind
+from another CustomResourceDefinition is left to Helm to refuse.
+`differently cloud ingress` says the same for the ingress, which belongs
+to the whole cluster.
+
+With `-o json`, `diff` gives each such stack a `signIn` object
+(`problem`, `commands`, `who`, `then`, `note`), and `status` gives each stack it
+could not read the same, so an agent can run the commands without parsing
+the text. The local console shows the problem and the commands apart, in a
+stack's review and on its chart. It reads `env:` references from the shell
+it was started in: after exporting a variable elsewhere, start it again
+from there with `differently console`.
+
+`differently doctor` checks the same sign-ins for the setup file without
+deploying: each target's cloud sign-in, and whether each stack's registry
+references read. Whether a token may read a chart is known only once the
+chart is pulled, which `diff` does.
 
 ## Updates
 
@@ -1137,6 +1349,16 @@ yourself before an update whose migration cannot be undone.
 
 The same snapshot is taken when the version stays and the plan changes the
 database itself, such as a larger size from another profile.
+
+**Each change to a managed database or cache says whether it restarts
+it.** The plan's line reads `restarts (settings.tier)` or
+`online (settings.disk_size)`, attribute by attribute, from what each
+provider documents: a new machine type, a new major version or turning
+high availability on or off restarts Cloud SQL, while lifting
+`deletionProtection`, growing the disk or moving the backup window does
+not. Each recipe names its pages beside its list. A setting a recipe does
+not name, in a block it names (Cloud SQL's `settings`), counts as a
+restart, so an unknown change is never said to be safe.
 
 **Going back.** Putting an older version in the file is refused when the
 chart's description says `reversible: false`: the older code would run on a

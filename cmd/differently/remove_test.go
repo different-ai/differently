@@ -206,7 +206,7 @@ func TestRemoveReadsTheInstalledChart(t *testing.T) {
 	f := newFakeCluster(t, "differently-prod")
 	newFakeCloud(t, f)
 	file := setup(t, ociNotesFile("version: 1.5.0"))
-	f.release, f.version, f.namespaces["notes"] = map[string]any{}, "1.4.2", true
+	f.release, f.version, f.namespaces = map[string]any{}, "1.4.2", []string{"notes"}
 	out := mustCLI(t, "remove", "notes", "-f", file)
 	if !strings.Contains(out, "version 1.4.2 deployed") || !strings.Contains(out, "Helm release notes (notes 1.4.2)") {
 		t.Errorf("remove did not read the installed chart:\n%s", out)

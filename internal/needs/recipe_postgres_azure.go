@@ -80,9 +80,16 @@ func init() {
 			{"Storage", "The size chosen. It does not grow by itself.", "Auto-grow doubles the disk, and whether Terraform then leaves the larger disk alone is not verified."},
 		},
 		primaryType: "azurerm_postgresql_flexible_server",
+		// https://learn.microsoft.com/azure/postgresql/flexible-server/:
+		// a new compute size restarts the server (how-to-scale-compute), as
+		// does a new major version (concepts-major-version-upgrade); high
+		// availability is turned on or off without one
+		// (how-to-configure-high-availability), and storage below 4 TiB
+		// grows online (how-to-scale-storage-size), which covers every
+		// size the recipe allows.
 		effects: map[string]Effect{
 			"sku_name":              EffectRestart,
-			"high_availability":     EffectRestart,
+			"high_availability":     EffectOnline,
 			"version":               EffectRestart,
 			"storage_mb":            EffectOnline,
 			"backup_retention_days": EffectOnline,

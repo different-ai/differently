@@ -198,7 +198,7 @@ func TestSetupFileStackThatCannotBeReadSaysWhy(t *testing.T) {
 			"Couldn't check, because this machine has no kubectl context for its cluster dly-e2e."},
 		"the sign-in expired": {[]string{"kubectl", "helm", "gcloud"}, map[string]string{
 			"kubectl config get-contexts -o name": handWrittenContext, token: "ERR:Reauthentication required"}, "unreachable", "gcp",
-			"Couldn't check. Sign in to Google Cloud to read this cluster."},
+			"Couldn't check. Sign in to Google Cloud to read this cluster: run gcloud auth login."},
 		"the cluster did not answer": {[]string{"kubectl", "helm", "gcloud"}, map[string]string{
 			"kubectl config get-contexts -o name": handWrittenContext, token: "ya29.not-shown"}, "unreachable", "",
 			"Couldn't check, because Google Cloud did not answer."},

@@ -311,13 +311,13 @@ func planRemoval(ctx context.Context, m *manifest.Manifest, file, name string, n
 	// The updater in the cluster goes first: left behind, it would deploy
 	// the stack again in its next window.
 	if w.onCluster() {
-		spec, err := readUpdaterSpec(ctx, w.kube, w.dep.Namespace, name)
+		spec, _, err := readUpdaterSpec(ctx, w.kube, w.dep.Namespace, name)
 		if err != nil {
 			return nil, err
 		}
 		if spec != "" {
 			p.updater = true
-			p.Deletes = append(p.Deletes, removeStep{What: fmt.Sprintf("the updater: CronJob %s with its role and service account in namespace %s", updaterName(name), w.dep.Namespace)})
+			p.Deletes = append(p.Deletes, removeStep{What: fmt.Sprintf("the updater: CronJob %s with its Role, RoleBinding and service account in namespace %s, and its ClusterRole and ClusterRoleBinding %s", updaterName(name), w.dep.Namespace, updaterClusterName(w.dep.Namespace, name))})
 		}
 	}
 

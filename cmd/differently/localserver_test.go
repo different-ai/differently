@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/different-ai/differently/internal/manifest"
 	"github.com/different-ai/differently/internal/registry"
 )
 
@@ -34,6 +35,9 @@ func TestMain(m *testing.M) {
 	// No test reaches a real registry: images resolve to digests made from
 	// their names, unless a test points the resolver at a fake registry.
 	newImageResolver = func(registry.Credentials) imageResolver { return madeUpImages{} }
+	// No test asks a cloud CLI whether it is signed in: a stack's target is
+	// taken as signed in, unless a test checks the sign-in itself.
+	stackSignIn = func(context.Context, *manifest.Manifest, string) error { return nil }
 	os.Exit(m.Run())
 }
 

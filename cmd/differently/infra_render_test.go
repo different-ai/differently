@@ -586,7 +586,7 @@ func TestInfraApplyFilesDeploysTheRenderedFiles(t *testing.T) {
 	// plan keeps diff's additive steps and deploys nothing.
 	drifted := after
 	drifted.Targets = slices.Clone(after.Targets)
-	drifted.Targets[1].Drift = []string{"nodes: 3, file says 2"}
+	drifted.Targets[1].Drift = []infraDrift{{What: "nodes: the file says 2, the cluster has 3", Apply: driftLeaves, kind: "nodes", addOnly: true}}
 	drifted.Targets[0].Actions = []infraAction{{Description: "Install OpenSandbox"}}
 	plan = planInfraFiles(t.Context(), f, drifted, opts)
 	if plan.Targets[1].deploy || plan.Targets[0].Actions[0].Description != "Install OpenSandbox" || plan.Targets[0].deploy {

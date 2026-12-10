@@ -132,6 +132,10 @@ type Change struct {
 	// FinalSnapshot is the snapshot RDS takes of a database this change
 	// deletes, and keeps until someone deletes it; "" when it takes none.
 	FinalSnapshot string
+	// What says what a resource is for, when its type and name do not: the
+	// Workload Identity binding that lets a Kubernetes service account take
+	// a Google service account.
+	What string
 }
 
 // Plan is what applying would do.

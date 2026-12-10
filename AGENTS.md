@@ -207,7 +207,10 @@ that covers it, and say in the PR what did not run.
   template is refused, never booted from the plain name, if the template is
   removed first (`SandboxRecord.TemplateDefined`).
 - How to change, prove, re-record, optimise and release:
-  [docs/maintaining.md](docs/maintaining.md).
+  [docs/maintaining.md](docs/maintaining.md). `scripts/release-prep.sh
+  vX.Y.Z-rc.N` makes a release candidate's prep edits; its `--check`
+  (`make release-versions`) fails when the files naming the current release
+  disagree.
 - Words: [docs/vocabulary.md](docs/vocabulary.md) gives one word for each
   thing and the words not to use. Use its words in docs, help text, API
   descriptions, screens and code names, and define a new term there before

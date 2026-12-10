@@ -50,8 +50,82 @@ All notable changes are recorded here. The format follows
   ([remove a stack](docs/stacks/deploy.md#remove-a-stack),
   [destroy a target](docs/guides/infrastructure-file.md#destroy-a-target)).
 
+- **A release candidate's prep pull request takes one command.**
+  `scripts/release-prep.sh vX.Y.Z-rc.N` replaces the version where the 14
+  files that name the current release name it, adds the changelog heading
+  and starts the readiness page's section with the commits merged since the
+  previous tag. A heading such as `### Added` that pull requests repeated
+  under Unreleased becomes one, with every entry in order. It refuses a
+  working tree that is not clean, a branch without the tip of `pre-release`
+  and a version that does not follow the current one. `make
+  release-versions`, and a CI job on every pull request, fail when those
+  files name different releases.
+
+### Changed
+
+- The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
+  replace levels use the description the chart now carries. The full
+  example keeps this folder's copy, the same with Workbot's Ingress added.
+  Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
+  2026-12-10 on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
+  on Cloud SQL and Memorystore with verified TLS.
+
 ### Fixed
 
+- **A key the chart no longer reads leaves the stack's Secret.** After
+  OpenWork 0.18.79 moved its mail settings to `EMAIL_URL`, `SMTP_HOST`,
+  `SMTP_PASS`, `SMTP_PORT`, `SMTP_SECURE` and `SMTP_USER` stayed in the
+  Secret. On a cluster each Secret now records the keys Differently wrote
+  there (`differently.dev/written-keys`); `diff` lists a written key the
+  description no longer reads as removed, and `apply` takes it out once
+  the new version has rolled out, or, in `differently update`, once it
+  stayed healthy, since a rollback runs the old version. It goes from
+  `kubectl apply`'s copy of the Secret in
+  `kubectl.kubernetes.io/last-applied-configuration` too. A key Differently
+  generated is kept and named once, and a key in neither record is left. A
+  Secret from before the record keeps every key, and the first apply says
+  which ones the description does not read and how to take them out.
+  Container services take no key away yet.
+
+- **A stack applies into a namespace someone else made, with a role that
+  covers only that namespace.** Someone given the `edit` or `admin` role in
+  one namespace could not apply a stack there: `apply` patched the
+  Namespace, which belongs to no namespace, and listed the cluster's
+  storage classes, and both were refused. `apply` now creates the namespace
+  only when it is missing and leaves one that is there as it is. When it
+  may not list storage classes, it says so, goes on, and names the
+  `kubectl get pvc` that shows a disk waiting for a class. When the cluster
+  refuses a request, `apply` and the install wizard now print what it
+  refused (the user, the verb and the object), where the updater's install
+  used to say only "exit status 1" because its input holds a Secret. That
+  refusal also says why the in-cluster updater needs a cluster admin once
+  (its ClusterRole, and a Role that grants everything in the namespace) and
+  that `updates.runner: external` is the way without one. The updater's
+  ClusterRole no longer patches its namespace; it only reads it. Once the
+  updater is there, `apply` gives its Role and ClusterRole again only when
+  they change or `diff` finds one missing or changed in the cluster, so a
+  person with `edit` can change the stack; when they are given again,
+  `diff` asks the cluster with a server-side dry run and stops the
+  stack before Helm runs if it is refused. When a step fails after the
+  stack was deployed, `apply` says what was already done instead of "the
+  rest is unchanged".
+- **`diff` sees when the in-cluster updater lost its rights.** A deleted or
+  edited Role, ClusterRole or binding of the updater, or its
+  ServiceAccount, left `diff` saying the stack matched while every run of
+  the updater failed in its Job's log. `diff` now reads those objects and
+  names each one that is missing or whose rules, role or subjects differ,
+  and `apply` puts back what it gives. A binding given another role is
+  deleted and made again, since Kubernetes refuses to change a binding's
+  role in place. What the kubectl context may not read is left uncompared.
+- **`diff` after a rollback asks for no second apply.** `helm
+  rollback`, which an update that does not stay healthy runs, describes the
+  revision it makes as "Rollback to N" and records no chart source. `diff`
+  read the source from that description and showed "chart source:
+  (previous source unrecorded) → …" with one change to apply, even when
+  nothing differed. It now follows the rollback to the revision it went
+  back to and takes that revision's source.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
@@ -78,6 +152,89 @@ All notable changes are recorded here. The format follows
   reads GKE clusters, Cloud SQL instances and VPC networks directly, keeps
   those with Differently's labels or names, and marks the project's
   coverage partial. `differently cloud inventory` prints the same command.
+- **A missing, expired or too narrow sign-in is named, with the commands
+  that fix it.** `diff`, `apply`, `update`, `status` and the local console
+  used to stop on a tool's raw error. Now:
+  - Before a stack is read, its target's cloud CLI is asked for a token,
+    with the target's account, tenant or profile. An expired `gcloud`, `az`
+    or `aws` sign-in stops that stack before any chart pull, Helm call or
+    OpenTofu plan, and the stack says `gcloud auth login` (or
+    `gcloud auth login <identity>`, `az login --tenant …`,
+    `aws sso login --profile …`).
+  - A registry's 401 or 403 to a chart pull, a version range's tag list or
+    an image says which case it is:
+    - no `registry` is given and the chart is private;
+    - the given sign-in was not accepted;
+    - the given sign-in may not read the package.
+  - On `ghcr.io` the message adds the `gh auth refresh -h github.com -s
+    read:packages` command and the commands that fill the setup file's
+    `registry:` references. It names the references, never the token.
+  - `diff -o json` and `status -o json` carry a `signIn` object with the
+    commands, for agents.
+  - The console shows the problem and the commands apart, in a stack's
+    review and on its chart, beside a cluster's Sign in button, and on an
+    application of a setup file no project owns.
+  - `differently doctor` checks each target's sign-in and each registry
+    reference of the setup file.
+  - A Kubernetes refusal says who may not do what in which namespace and
+    what a cluster admin runs: the built-in `edit` role only for `apply`
+    and `update`, and only in the stack's own namespace; read access to
+    Helm's Secrets for `diff`, `status` and `update --check` (the built-in
+    `view` role reads none); in any other namespace only the refused verb
+    on the refused object, or nothing; a cluster admin's step for objects
+    that belong to no namespace; and for the updater in the cluster, that
+    `diff` names its missing Role or binding and `apply --stack` puts it
+    back. It says when the stack's namespace does not
+    exist, or that the context cannot tell, and then starts with the
+    command that makes it. `differently cloud ingress` no longer cuts the
+    refusal to 100 characters.
+  - GKE's own hint, the Cloud IAM permissions that would also allow a
+    refused Kubernetes request, is kept in that message.
+  - A state bucket the sign-in may not use names the refused account and
+    the permission the cloud quoted, and gives the roles on that one
+    bucket and the command the project's owner runs. The old advice to
+    remove the bucket is gone: it holds the target's state.
+  - The updater in a GKE cluster whose Workload Identity binding is gone
+    records that it could not take its Google service account, and that
+    `diff` and `apply` put the binding back, instead of "gcloud crashed
+    (MetadataServerException)". `diff` names that binding, and every
+    other IAM binding a plan makes, by its role and member.
+  - `differently cloud inventory` with an account that sees no Google
+    Cloud project says that listing one needs `roles/browser` and
+    searching it `roles/cloudasset.viewer`, instead of "No accessible
+    scopes returned."
+  - `diff` renders the chart with the stack's values and refuses a stack
+    whose ClusterRole, CustomResourceDefinition or other cluster-wide
+    object the context may not create (`kubectl auth can-i`), before
+    `apply` writes the stack's Secrets and then stops at `helm upgrade`.
+  - A cloud CLI that could not reach the cloud (DNS, a proxy, "Max retries
+    exceeded") stops the stack with the CLI's whole first line and no
+    login, instead of being taken for an expired sign-in.
+  - A `ghcr.io` password that is a GitHub OAuth token (`gho_…`, what
+    `gh auth token` prints) gets a line in `diff` when it is about to be
+    written. The line says the pull Secret (or the container service's
+    registry secret) would hold a token that reaches whatever that gh
+    sign-in can. It links to a token with only `read:packages` and gives
+    `read -rs NAME && export NAME` to pass one without echoing it. Only the
+    prefix is looked at.
+
+  Found on Google Cloud, where the private OpenWork chart answered only
+  `403: denied`.
+- **A stale registry sign-in on the machine no longer breaks a chart
+  pull.** Helm read the sign-ins saved in its own registry file and, from
+  Helm 4, in Docker's. A refused `ghcr.io` sign-in saved there was sent
+  even for a public chart, and the pull failed until
+  `HELM_REGISTRY_CONFIG` was emptied by hand. Every chart pull now reads a
+  registry file made for it, holding only the stack's own sign-in, or
+  none. `DOCKER_CONFIG` points at the same folder, and the folder is
+  removed after the pull. This was checked against Helm 4.2.3 and a local
+  registry that logs the sign-in it is sent.
+- **The website names a new release as soon as it is published.** The site
+  run that merging a release prep pull request starts finished before the
+  release existed, so the website kept the previous release's pages and
+  install guide until someone ran the site workflow by hand, as after rc.8
+  and rc.9. The release workflow now publishes the site once the archives
+  and images are out.
 - **A first Cloud SQL for MySQL on Google Cloud is created.** The recipe
   read the instance's DNS name, which its private zone and verified TLS
   need, through a data source named by the instance. The first plan read
@@ -88,6 +245,49 @@ All notable changes are recorded here. The format follows
   first plan leaves it unknown until the instance exists, and a later
   change to the instance does not replace the zone. Found by OpenWork
   0.18.79 on GKE on 2026-12-10.
+- **`cloud diff` says truthfully what apply does about drift.** A drift
+  line used to say the cluster would change to match the file while the
+  plan left it alone, and a cluster with no node pool printed
+  `machine type: the file says e2-standard-4, the node pools use ` with an
+  empty value. Each line now ends with what the tool's plan does about that
+  attribute (`apply changes this to match the file`, `apply replaces the
+  node pool differently` or `apply leaves this as it is`), a missing pool
+  reads `the node pool differently is missing; apply creates it`, a value
+  the cloud did not return reads `none`, and a line still there under
+  `After apply:` says only that the cloud still reports it.
+  `cloud apply` says it installs OpenSandbox after a deploy only with
+  `runtime.opensandbox`, and says nothing of kubectl when no target gets a
+  cluster. A target that gets no cluster says what would give it one: a
+  stack on it with `runsOn: cluster`, with `egress` or with a chart that
+  cannot run on the container service, or `runtime.opensandbox`.
+- **A broken connection to the cluster is tried again.** `tls: bad record
+  MAC`, `TLS handshake timeout`, a reset connection or a lost HTTP/2
+  connection stopped `apply` mid-way. Reads of the cluster, `kubectl apply`,
+  `helm pull` and `helm show` of a chart, and a `helm upgrade` that wrote no
+  revision are now tried up to three times, 2 and 5 seconds apart, with a
+  line each time naming what the connection was to; a step that would act
+  twice, such as `rollout restart`, is not, and neither is a `helm upgrade`
+  whose release name does not come straight after `upgrade [--install]`.
+- **Lifting a database's protection no longer reads as a restart.** A
+  Cloud SQL change was read by its top-level attribute, so turning
+  `deletionProtection` off showed `restarts (deletion_protection,
+  settings)`. Changes are now read setting by setting
+  (`online (deletion_protection, settings.deletion_protection_enabled)`),
+  and every recipe's list of what restarts its database or cache follows
+  the provider's documentation, cited beside it. Turning high availability
+  on or off on Azure Database for PostgreSQL is now online, as Azure
+  documents. A Cloud SQL setting no recipe names still counts as a
+  restart.
+
+### Added
+
+- **`{needs: [...], field: hasCaCertificate}` tells a chart whether the
+  certificate authority file holds anything.** With only existing needs or
+  containers, the bundle of a `caCertificate` key is empty, and OpenWork's
+  chart mounted it as `NODE_EXTRA_CA_CERTS` all the same. The new value is
+  `true` when a named need is managed; OpenWork's example description sets
+  `customCa.enabled` with it. The key is still written, empty, for charts
+  that mount it unconditionally.
 
 ## [0.1.0-rc.9] — release candidate
 
