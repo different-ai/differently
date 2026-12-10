@@ -132,3 +132,21 @@ jobs:
       - uses: sigstore/cosign-installer@v3
       - name: sign image (keyless)
         run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/differently-${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+
+  # The website publishes from pre-release, and keeps the previous install
+  # guide while the release its files name is not published (site.yml). The
+  # site run that merging the release prep pull request started has finished
+  # long before this point, so publish the site again now that the archives
+  # and images are out. A workflow_dispatch made with GITHUB_TOKEN starts a
+  # run; the release event of a release made with it would not.
+  site:
+    needs: [binaries, images]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: publish the site from pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh workflow run site.yml --repo "$REPO" --ref pre-release
