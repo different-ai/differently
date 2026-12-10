@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built: version ranges, the signed update feed, `differently update`, `differently feed` for chart authors, the updater that runs in the cluster (with an [identity on the cloud](#a-stack-with-managed-needs) for a stack's managed needs on AWS, Google Cloud and Azure), and the switch in the local console. [What is not built](#what-is-not-built). |
-| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version, the updater's objects and its identity on each cloud against a fake cluster with real Helm and fake cloud CLIs; the console switch in a browser. Not yet on a real cluster or in a real cloud account: [how it was checked](#how-it-was-checked). |
+| Checked on | Unit tests for ranges, signatures, every refusal and the choice of a version; the update, the rollback, the held version, the updater's objects and its identity on each cloud against a fake cluster with real Helm and fake cloud CLIs; the console switch in a browser. On a real GKE cluster on 2026-12-10, with OpenWork's signed feed: the in-cluster updater reading and verifying the feed and refusing a version that asked for more, `update --check`, and `update --accept-downtime` with its watch. Not yet: an update the updater takes on its own, a rollback, or an updater identity in a real cloud account ([how it was checked](#how-it-was-checked)). |
 
 An application installed in a customer's own cloud is hard to keep current.
 Nobody is watching the vendor's releases, an update is a migration someone
@@ -247,10 +247,22 @@ Giving the updater its Role and ClusterRole takes rights that someone with
 applies the stack once. After that, `apply` gives the rights again only
 when they change, and otherwise writes only the ServiceAccount, ConfigMap,
 Secret and CronJob, which such a role may write. The CronJob keeps a hash
-of the rights it was given, `differently.dev/updater-grants`. When they
-change, `diff` asks the cluster with a server-side dry run whether the
+of the rights it was given, `differently.dev/updater-grants`. They are
+given again when that hash differs from the rights this apply gives, or
+when `diff` finds one of them missing or changed in the cluster, as below.
+Then `diff` asks the cluster with a server-side dry run whether the
 kubectl context may give them, and a refusal stops the stack before
 anything is deployed.
+
+An updater without its rights fails only in its Job's log, so `differently
+diff` also reads the ServiceAccount, the two roles and their bindings. One
+that is missing, or whose rules, role or subjects were changed in the
+cluster, is named ("updater: its Role notes-updater is missing from the
+cluster"), and `apply` puts back what it gives. Kubernetes changes no
+binding's role in place, so `apply` deletes a binding that was given another
+role and makes it again. A kubectl context that may not read one of them,
+such as the ClusterRole for a person whose role covers only the namespace,
+leaves that one uncompared.
 
 The in-cluster updater refuses a stack with a `sandboxes` need, a need
 deployed to Cloudflare or Vercel, or a bucket of your own (`existing`),
@@ -548,9 +560,17 @@ packaged by real Helm, tests run:
 - the console switch writing each key.
 
 The updater image was built from `build/updater.Dockerfile`; its `-aws`,
-`-gcp` and `-azure` images were not built locally. The in-cluster CronJob
-has not yet run on a real cluster, and no updater identity has been made in
-a real AWS, Google Cloud or Azure account. What only a real account can
+`-gcp` and `-azure` images were not built locally.
+
+On 2026-12-10 the released updater image (`0.1.0-rc.9`, by digest) ran as
+the CronJob on a GKE cluster for OpenWork 0.18.78. It read OpenWork's
+signed feed, verified it, pulled 0.18.79 in the cluster and refused it for
+an input the file still gave. A person then took the version with
+`update --accept-downtime`, and the application stayed ready through the
+watch
+([the run](verification.md#run-on-google-cloud-december-10-2026)). No
+update the updater takes on its own, no rollback, and no updater identity
+in a real AWS, Google Cloud or Azure account has run yet. What only a real account can
 prove: that EKS accepts the session-tag conditions in the role's trust
 policy, that the secret RDS keeps carries the instance's ARN as
 `aws:rds:primaryDBInstanceArn`, and that Azure lets the custom role follow a

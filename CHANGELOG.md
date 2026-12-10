@@ -6,6 +6,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- The OpenWork examples deploy openwork-ee 0.18.79. The accept, adjust and
+  replace levels use the description the chart now carries. The full
+  example keeps this folder's copy, the same with Workbot's Ingress added.
+  Mail is one `EMAIL_URL` and the update feed is the chart's. The run of
+  2026-12-10 on Google Cloud is recorded in
+  [verifying stacks](docs/stacks/verification.md#run-on-google-cloud-december-10-2026):
+  the update from 0.18.78 to 0.18.79 through the signed feed, and 0.18.79
+  on Cloud SQL and Memorystore with verified TLS.
+
 ### Fixed
 
 - **A stack applies into a namespace someone else made, with a role that
@@ -24,11 +35,27 @@ All notable changes are recorded here. The format follows
   that `updates.runner: external` is the way without one. The updater's
   ClusterRole no longer patches its namespace; it only reads it. Once the
   updater is there, `apply` gives its Role and ClusterRole again only when
-  they change, so a person with `edit` can change the stack; when they do
-  change, `diff` asks the cluster with a server-side dry run and stops the
+  they change or `diff` finds one missing or changed in the cluster, so a
+  person with `edit` can change the stack; when they are given again,
+  `diff` asks the cluster with a server-side dry run and stops the
   stack before Helm runs if it is refused. When a step fails after the
   stack was deployed, `apply` says what was already done instead of "the
   rest is unchanged".
+- **`diff` sees when the in-cluster updater lost its rights.** A deleted or
+  edited Role, ClusterRole or binding of the updater, or its
+  ServiceAccount, left `diff` saying the stack matched while every run of
+  the updater failed in its Job's log. `diff` now reads those objects and
+  names each one that is missing or whose rules, role or subjects differ,
+  and `apply` puts back what it gives. A binding given another role is
+  deleted and made again, since Kubernetes refuses to change a binding's
+  role in place. What the kubectl context may not read is left uncompared.
+- **`diff` after a rollback asks for no second apply.** `helm
+  rollback`, which an update that does not stay healthy runs, describes the
+  revision it makes as "Rollback to N" and records no chart source. `diff`
+  read the source from that description and showed "chart source:
+  (previous source unrecorded) → …" with one change to apply, even when
+  nothing differed. It now follows the rollback to the revision it went
+  back to and takes that revision's source.
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's
