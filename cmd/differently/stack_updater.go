@@ -157,7 +157,14 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	}
 	credentialsChanged := !sameSecret(haveSecret, secretData)
 	identityLines := ident.lines()
-	if there == spec && !credentialsChanged && len(identityLines) == 0 {
+	var grantLines []string
+	var rebind []map[string]any
+	if there != "" {
+		if grantLines, rebind, err = updaterGrantsChanged(ctx, w.kube, objects); err != nil {
+			return nil, err
+		}
+	}
+	if there == spec && !credentialsChanged && len(identityLines) == 0 && len(grantLines) == 0 {
 		return nil, nil
 	}
 	win, _ := updates.ParseWindow(u.Window)
@@ -171,6 +178,9 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 	}
 	if imageNote != "" && there != spec {
 		details = append(details, imageNote)
+	}
+	if there == spec {
+		details = append(details, grantLines...)
 	}
 	if credentialsChanged && there != "" {
 		details = append(details, fmt.Sprintf("updater: the credentials its setup file references changed; apply writes the Secret %s", updaterName(w.name)))
@@ -193,12 +203,97 @@ func readStackUpdater(ctx context.Context, m *manifest.Manifest, file string, w 
 				return err
 			}
 		}
+		// Kubernetes changes no binding's role in place: kubectl apply
+		// refuses one whose roleRef differs, so it is deleted first and
+		// made again with the rest.
+		for _, o := range rebind {
+			if err := deleteBinding(ctx, w.kube, o); err != nil {
+				return err
+			}
+		}
 		// The Secret reaches kubectl on its standard input, as every Secret
 		// apply writes does.
 		secret := secretObject(ns, updaterName(w.name), w.name, secretData)
 		all := append([]map[string]any{secret}, objects...)
 		return kubectlApply(ctx, "install the updater of "+w.name, w.kube, all...)
 	}}, nil
+}
+
+// deleteBinding deletes one of the updater's bindings, so that apply can
+// make it again with another role.
+func deleteBinding(ctx context.Context, kube string, o map[string]any) error {
+	kind, _ := o["kind"].(string)
+	md, _ := o["metadata"].(map[string]any)
+	name, _ := md["name"].(string)
+	args := []string{"--context", kube}
+	if ns, _ := md["namespace"].(string); ns != "" {
+		args = append(args, "--namespace", ns)
+	}
+	args = append(args, "delete", "--ignore-not-found", strings.ToLower(kind)+".rbac.authorization.k8s.io/"+name)
+	_, err := installExec(ctx, "replace the updater's "+kind+" "+name, nil, "kubectl", args...)
+	return err
+}
+
+// updaterGrantFields are the updater's objects that give it its rights,
+// with the fields of each that must be as apply gives them. The CronJob's
+// spec hash says what apply last wrote, not what was changed or deleted in
+// the cluster since, and an updater without its rights fails only in its
+// Job's log.
+var updaterGrantFields = map[string][]string{
+	"ServiceAccount":     nil,
+	"Role":               {"rules"},
+	"RoleBinding":        {"roleRef", "subjects"},
+	"ClusterRole":        {"rules"},
+	"ClusterRoleBinding": {"roleRef", "subjects"},
+}
+
+// updaterGrantsChanged says which of the updater's objects that give it
+// its rights are missing from the cluster or differ from what apply gives,
+// and which bindings point at another role: those apply deletes and makes
+// again. One the kubectl context may not read, such as the ClusterRole for
+// a person whose role covers only the namespace, is not compared.
+func updaterGrantsChanged(ctx context.Context, kube string, objects []map[string]any) (lines []string, rebind []map[string]any, err error) {
+	for _, o := range objects {
+		kind, _ := o["kind"].(string)
+		fields, ok := updaterGrantFields[kind]
+		if !ok {
+			continue
+		}
+		md, _ := o["metadata"].(map[string]any)
+		name, _ := md["name"].(string)
+		args := []string{"--context", kube}
+		if ns, _ := md["namespace"].(string); ns != "" {
+			args = append(args, "--namespace", ns)
+		}
+		args = append(args, "get", strings.ToLower(kind), name, "--ignore-not-found", "-o", "json")
+		out, err := toolRun(ctx, "kubectl", args...)
+		switch {
+		case err != nil && strings.Contains(err.Error(), " is forbidden: "):
+			continue
+		case err != nil:
+			return nil, nil, fmt.Errorf("kubectl could not read the updater's %s %s: %w", kind, name, err)
+		case strings.TrimSpace(out) == "":
+			lines = append(lines, fmt.Sprintf("updater: its %s %s is missing from the cluster; apply puts it back", kind, name))
+			continue
+		}
+		var have map[string]any
+		if err := json.Unmarshal([]byte(out), &have); err != nil {
+			return nil, nil, fmt.Errorf("the updater's %s %s: %w", kind, name, err)
+		}
+		for _, f := range fields {
+			if sameJSON(o[f], have[f]) {
+				continue
+			}
+			if f == "roleRef" {
+				lines = append(lines, fmt.Sprintf("updater: its %s %s was given another role in the cluster; apply deletes it and makes it again, since Kubernetes changes no binding's role in place", kind, name))
+				rebind = append(rebind, o)
+			} else {
+				lines = append(lines, fmt.Sprintf("updater: the %s of its %s %s were changed in the cluster; apply puts back what it gives", f, kind, name))
+			}
+			break
+		}
+	}
+	return lines, rebind, nil
 }
 
 func inClusterError(why string) error {

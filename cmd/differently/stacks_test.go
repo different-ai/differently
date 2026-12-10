@@ -172,6 +172,10 @@ func (f *fakeCluster) read(name string, args []string) (string, error) {
 		return f.objects["ConfigMap "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get serviceaccount "):
 		return f.objects["ServiceAccount "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
+	case name == "kubectl" && (strings.Contains(command, " get role ") || strings.Contains(command, " get rolebinding ") ||
+		strings.Contains(command, " get clusterrole ") || strings.Contains(command, " get clusterrolebinding ")):
+		kind := map[string]string{"role": "Role", "rolebinding": "RoleBinding", "clusterrole": "ClusterRole", "clusterrolebinding": "ClusterRoleBinding"}[args[len(args)-5]]
+		return f.objects[kind+" "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get cronjob "):
 		return f.objects["CronJob "+flag(args, "--namespace")+"/"+args[len(args)-4]], nil
 	case name == "kubectl" && strings.Contains(command, " get "+gatewayKinds+" "):
@@ -242,11 +246,27 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 			Items []json.RawMessage `json:"items"`
 		}
 		_ = json.Unmarshal(input, &raw)
+		// As the API server does, refuse a binding whose role differs
+		// from the one it has, before anything is written.
+		for i, it := range list.Items {
+			have, there := f.objects[it.Kind+" "+it.Metadata.Namespace+"/"+it.Metadata.Name]
+			if !there || (it.Kind != "RoleBinding" && it.Kind != "ClusterRoleBinding") {
+				continue
+			}
+			var was, now struct {
+				RoleRef json.RawMessage `json:"roleRef"`
+			}
+			_ = json.Unmarshal([]byte(have), &was)
+			_ = json.Unmarshal(raw.Items[i], &now)
+			if !sameJSON(was.RoleRef, now.RoleRef) {
+				return fmt.Errorf("The %s %q is invalid: roleRef: Invalid value: %s: cannot change roleRef", it.Kind, it.Metadata.Name, now.RoleRef)
+			}
+		}
 		for i, it := range list.Items {
 			id := it.Metadata.Namespace + "/" + it.Metadata.Name
 			f.applied = append(f.applied, it.Kind+" "+id)
 			f.labels[it.Kind+" "+id] = it.Metadata.Labels
-			if it.Kind == "ConfigMap" || it.Kind == "CronJob" || it.Kind == "ServiceAccount" || it.Kind == "Deployment" {
+			if slices.Contains([]string{"ConfigMap", "CronJob", "ServiceAccount", "Deployment", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}, it.Kind) {
 				f.objects[it.Kind+" "+id] = string(raw.Items[i])
 			}
 			if it.Kind != "Secret" {
@@ -371,7 +391,8 @@ var (
 	fakeKinds = map[string]string{"deployment": "Deployment", "service": "Service", "networkpolicy": "NetworkPolicy",
 		"serviceaccount": "ServiceAccount", "secret": "Secret"}
 	fakeKubectlNames = map[string]string{"Deployment": "deployment.apps", "Service": "service",
-		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret"}
+		"NetworkPolicy": "networkpolicy.networking.k8s.io", "ServiceAccount": "serviceaccount", "Secret": "secret",
+		"RoleBinding": "rolebinding.rbac.authorization.k8s.io", "ClusterRoleBinding": "clusterrolebinding.rbac.authorization.k8s.io"}
 )
 
 func copyDir(from, to string) error {

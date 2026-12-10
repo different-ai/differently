@@ -19,6 +19,14 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **`diff` sees when the in-cluster updater lost its rights.** A deleted or
+  edited Role, ClusterRole or binding of the updater, or its
+  ServiceAccount, left `diff` saying the stack matched while every run of
+  the updater failed in its Job's log. `diff` now reads those objects and
+  names each one that is missing or whose rules, role or subjects differ,
+  and `apply` puts back what it gives. A binding given another role is
+  deleted and made again, since Kubernetes refuses to change a binding's
+  role in place. What the kubectl context may not read is left uncompared.
 - **`diff` after a rollback asks for no second apply.** `helm
   rollback`, which an update that does not stay healthy runs, describes the
   revision it makes as "Rollback to N" and records no chart source. `diff`
