@@ -559,3 +559,19 @@ func TestRemoveTakesOnlyTheThingsOwnNotFoundAsGone(t *testing.T) {
 		}
 	}
 }
+
+// A context Kubernetes refuses: remove says which role lifts it, as diff
+// and apply do. It writes, so in the stack's namespace that is the
+// built-in edit role, not Helm's "secrets is forbidden".
+func TestRemoveSaysWhichRoleARefusalNeeds(t *testing.T) {
+	needHelm(t)
+	f := newFakeCluster(t, "lab")
+	f.release, f.version, f.namespaces = map[string]any{}, "1.4.2", []string{"notes"}
+	f.forbidden = `Error: list: failed to list: secrets is forbidden: User "bob" cannot list resource "secrets" in API group "" in the namespace "notes"`
+	file := setup(t, "version: 2\ninstallation: acme\nstacks:\n  notes:\n    context: lab\n    release: oci://ghcr.io/acme/charts/notes\n    version: 1.4.2\n"+evaluation)
+	_, _, err := runCLI(t, "", "remove", "notes", "-f", file)
+	if err == nil || !strings.Contains(err.Error(), "Kubernetes user bob may not list secrets in namespace notes.") ||
+		!strings.Contains(err.Error(), "kubectl create rolebinding differently-bob-edit --clusterrole=edit --user=bob --namespace=notes") {
+		t.Fatalf("a refused remove: %v", err)
+	}
+}

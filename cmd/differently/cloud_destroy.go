@@ -225,6 +225,11 @@ type cleanupCommand struct {
 func planClusterCleanup(ctx context.Context, p *destroyPlan, tp infraTargetPlan, skip bool) {
 	target, kube := tp.Target, tp.Context
 	refuse := func(why string, err error) {
+		if err != nil {
+			// Deleting what the whole cluster made is a cluster admin's step:
+			// a refusal says so, on one line of the plan.
+			err = errors.New(strings.ReplaceAll(kubeAccess(ctx, err, kubeUse{Writes: true}).Error(), "\n", " "))
+		}
 		if skip {
 			// What the tool said changes from run to run: it is a note,
 			// which the review does not cover.
@@ -602,15 +607,20 @@ func planDestroy(ctx context.Context, f infraFile, m *manifest.Manifest, file, s
 			if m.Stacks[s].Target != t.Name {
 				continue
 			}
+			// Reading a stack's release is a read in its namespace.
+			unread := func(err error) string {
+				err = kubeAccess(ctx, err, kubeUse{Namespace: stackNamespace(s, m.Stacks[s])})
+				return fmt.Sprintf("stack %s: could not check whether it is deployed on the target: %s", s, strings.ReplaceAll(err.Error(), "\n", " "))
+			}
 			pl, at, err := locateStack(ctx, m, file, s)
 			if err != nil {
-				p.Refused = append(p.Refused, fmt.Sprintf("stack %s: could not check whether it is deployed on the target: %v", s, err))
+				p.Refused = append(p.Refused, unread(err))
 				continue
 			}
 			release, err := pl.Installed(ctx, at, "")
 			switch {
 			case err != nil:
-				p.Refused = append(p.Refused, fmt.Sprintf("stack %s: could not check whether it is deployed on the target: %v", s, err))
+				p.Refused = append(p.Refused, unread(err))
 			case release != nil:
 				p.Refused = append(p.Refused, fmt.Sprintf("stack %s is deployed on the target (%s, %s): differently remove %s takes it away first", s, release.version, at.Where, s))
 			}
@@ -940,7 +950,7 @@ func runDestroy(ctx context.Context, p *destroyPlan, say func(string, ...any)) e
 			say("%s: deleting the cluster's load balancers and the disks of its volumes", p.Target)
 			for _, command := range p.cleanup {
 				if err := runRemoveCommand(ctx, command.args); err != nil {
-					return fmt.Errorf("%w; the cluster was not destroyed. Run differently cloud destroy %s again", err, p.Target)
+					return stepAccess(ctx, fmt.Errorf("%w; the cluster was not destroyed. Run differently cloud destroy %s again", err, p.Target), kubeUse{Writes: true})
 				}
 				for _, d := range command.done {
 					say("%s: %s", p.Target, d)

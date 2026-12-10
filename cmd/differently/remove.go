@@ -160,9 +160,13 @@ again.`,
 				return fmt.Errorf("%s has no stack %s (it has %s)", file, name, strings.Join(manifest.Names(d.manifest.Stacks), ", "))
 			}
 			ctx := cmd.Context()
+			// A Kubernetes refusal is said with what lifts it, as diff and
+			// apply say it: remove writes, so in the stack's namespace that
+			// is the built-in edit role.
+			use := kubeUse{Namespace: stackNamespace(name, d.manifest.Stacks[name]), Writes: true}
 			p, err := planRemoval(ctx, d.manifest, file, name, noFinalBackup)
 			if err != nil {
-				return err
+				return stepAccess(ctx, err, use)
 			}
 			out := cmd.OutOrStdout()
 			if review == "" || len(p.Refused) > 0 || len(p.Deletes) == 0 {
@@ -188,6 +192,7 @@ again.`,
 				return fmt.Errorf("the review of stack %s's removal differs or is out of date: what is there changed since it was printed. Run differently remove %s, review it again and use its value; nothing was changed", name, name)
 			}
 			taken, err := runRemoval(ctx, p, func(format string, a ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", a...) })
+			err = stepAccess(ctx, err, use)
 			if flagOutput == "json" {
 				done := struct {
 					*removePlan
@@ -835,6 +840,11 @@ func runRemoval(ctx context.Context, p *removePlan, say func(string, ...any)) ([
 	if p.updater {
 		say("Removing the updater of %s", p.Stack)
 		if err := removeUpdater(ctx, w.kube, w.dep.Namespace, p.Stack); err != nil {
+			// No role in a namespace lifts it: granting or taking away
+			// rights takes holding them, as installing the updater did.
+			if m := kubeForbidden.FindStringSubmatch(err.Error()); m != nil && m[4] == "rbac.authorization.k8s.io" {
+				err = fmt.Errorf("%w. The updater's Role, RoleBinding, ClusterRole and ClusterRoleBinding give it rights, so only someone who holds those rights may delete them: a cluster admin runs differently remove %s once", err, p.Stack)
+			}
 			return stop(err)
 		}
 		done = append(done, "the updater")

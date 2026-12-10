@@ -1759,7 +1759,7 @@ and `differently cloud connect --target TARGET` connects it. In order, it:
    --no-final-backup`). These changes are made before anything is
    deleted, and the plan lists them on `~` lines;
 3. on a cluster, removes the updater's CronJob, so it does not deploy the
-   stack again;
+   stack again, with its Role, ClusterRole and their bindings;
 4. takes the deployment away: `helm uninstall` on a cluster, with each
    volume of the release's claims set to `Retain` first, or the platform's
    own removal on ECS, Cloud Run or Container Apps;
@@ -1780,6 +1780,13 @@ and `differently cloud connect --target TARGET` connects it. In order, it:
 
 The review value covers each resource the tool destroys by its address,
 though the plan names it by its kind and name.
+
+When Kubernetes refuses the kubectl context, the error says which role
+lifts it, as `differently apply` does: removing writes, so in the stack's
+namespace that is the built-in edit role, with the command a cluster admin
+runs. The updater's Role, ClusterRole and their bindings give it rights,
+so only someone who holds them may delete them: a cluster admin removes
+such a stack once.
 
 When a step fails it stops, says what was done before it, and the next
 `differently remove` plans only what is left. Two failures say what to run,

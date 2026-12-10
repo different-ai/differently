@@ -849,7 +849,10 @@ and a cluster it cannot read through the target's kubectl context, or
 whose context points at another cluster, since what that cluster made
 would outlive it: connect kubectl with `differently cloud connect`, or,
 for a cluster that cannot be reached at all, pass
-`--skip-cluster-cleanup`, and the plan says what may be left.
+`--skip-cluster-cleanup`, and the plan says what may be left. Deleting
+what the whole cluster made is a cluster admin's step: when Kubernetes
+refuses the context, the plan says so, and that the command runs again
+from a cluster admin's context.
 The plan lists as data lost what `remove` kept on ECS. It keeps the
 existing network a target names, the Azure resource group, a cluster the
 state does not hold (made by `--add-only`, say), and the kubectl context

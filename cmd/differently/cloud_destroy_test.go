@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -456,5 +457,25 @@ func TestCloudDestroyShowsWhatTheToolSaidInTheStepThatFailed(t *testing.T) {
 	dump := stderr[strings.Index(stderr, "What the tool said in the step that failed:\n")+1:]
 	if !strings.Contains(stderr, "What the tool said in the step that failed:\n") || !strings.Contains(dump, "tofu said: apply") || strings.Contains(dump, "tofu said: plan") {
 		t.Errorf("the failed step's output, and only its:\n%s", stderr)
+	}
+}
+
+// Deleting what the whole cluster made is a cluster admin's step: a
+// context that may not list the cluster's volumes is refused with that,
+// not with kubectl's words alone.
+func TestCloudDestroySaysTheCleanupIsAClusterAdminsStep(t *testing.T) {
+	_, _, path := gkeTarget(t)
+	old := toolRun
+	t.Cleanup(func() { toolRun = old })
+	toolRun = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "kubectl" && slices.Contains(args, "persistentvolumes") {
+			return "", errors.New(`Error from server (Forbidden): persistentvolumes is forbidden: User "bob" cannot list resource "persistentvolumes" in API group "" at the cluster scope`)
+		}
+		return old(ctx, name, args...)
+	}
+	out, _, err := runCLI(t, "", "cloud", "destroy", "gcp", "-f", path)
+	if err == nil || !strings.Contains(out, "Kubernetes user bob may not list persistentvolumes, which belong to no namespace") ||
+		!strings.Contains(out, "A cluster admin does this step") || reviewValue.MatchString(out) {
+		t.Fatalf("a cleanup the context may not do: %v\n%s", err, out)
 	}
 }
