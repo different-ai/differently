@@ -14,8 +14,11 @@ candidate verified. This page says what is left and why.
 1. **One product.** Differently is what a team needs to run agents, and the
    applications around them, on infrastructure it controls. Sandboxes and
    application stacks are two parts of that, set up from one file.
-2. **Lead with sandboxes.** Sandboxes are what a person reads about first,
-   tries first and adopts first. Every first-contact page opens with them.
+2. **Lead with deploying your sandboxes.** The first thing Differently
+   tells a person is that it solves their sandbox need: their agents'
+   sandboxes, deployed on infrastructure they control. The rest is
+   disclosed in steps, each when the person is ready for it
+   ([what people read first](#what-people-read-first)).
 3. **Design for all of it.** The whole requirement is designed and built:
    sandboxes and stacks, on AWS, Google Cloud and Azure, on a Kubernetes
    cluster and on each cloud's container service. Knowing the whole
@@ -49,6 +52,9 @@ These rules apply to every change, review and recommendation.
   needs it.
 - **Say what Differently does, plainly.** First-contact pages describe the
   product in positive sentences. They do not list what has not run.
+- **Disclose in steps.** Put a sentence at the step it belongs to. A person
+  who came for sandboxes gets one running without reading about stacks, and
+  finds the rest one step further on, never hidden.
 - **Keep the evidence in one place, and keep it true.** What ran, where,
   when and with which versions goes in the matrix below, in
   [verifying stacks](../stacks/verification.md) and in the readiness
@@ -64,34 +70,60 @@ These rules apply to every change, review and recommendation.
 
 ## What people read first
 
-Every first-contact page follows one order. The pages are the README and
-its picture, the website's first page, `differently --help`, the
-[agents guide](../guides/agents.md) with `agents.txt`, the agent skill, the
-explainer, the quickstart and the FAQ.
+Differently tells its story in steps, as progressive disclosure. A person
+arrives with one need, a place to run their agents' sandboxes. The first
+step answers that need and nothing else. Each later step is one click or
+one scroll further on, and says what else the same installation does.
 
-1. **Sandboxes.** One API for a sandbox, wherever it runs. Policy decides
-   the pool, quotas hold per organization and project, and every placement
-   is explained and recorded.
-2. **Then the applications around them.** The same setup file deploys an
-   application from its Helm chart into the same cloud account, with the
-   database, cache and buckets it needs, on a cluster or with no cluster.
-3. **It is yours and it is local.** The CLI works with the cloud sign-ins a
-   person already has. There is no hosted service, no account and no
-   telemetry. `differently discover` only reads, and `differently diff`
-   shows every change before `differently apply` makes it.
-4. **Where it has run.** One table, the matrix on this page, linked from
-   every first-contact page.
-5. **Run it in your own account.** One command for each row, with what it
-   creates, what it costs and how it is removed.
+| Step | When a person meets it | What it says |
+|---|---|---|
+| **1. Deploy your sandboxes** | The first screen, the first sentence, the first command | Differently deploys your agents' sandboxes on infrastructure you control, and this is how you get one running. One closing line says there is more when you need it. |
+| **2. Run them for a team** | Once a first sandbox has run | The same API on your own cloud account: policy decides the pool, quotas hold for each organization and project, and every placement is explained and recorded. It is yours and local: the CLI works with the cloud sign-ins you already have, with no hosted service, no account and no telemetry. |
+| **3. And the rest** | When the person asks what else, or their agents need something around the sandboxes | The same setup file deploys the applications around the sandboxes from their Helm chart, with the database, cache and buckets they need, on a cluster or with no cluster, kept up to date from a signed feed. |
+| **4. The whole reference** | In the docs | Every platform, need, command and field. |
 
-The headline leads with sandboxes and names the rest as the next step, for
-example: *Run your agents' sandboxes on infrastructure you control. Then
-deploy the applications around them, from one file you review first.*
+Step 1 is the whole of the first screen. The headline is about deploying
+sandboxes and nothing else, for example: *Deploy your agents' sandboxes on
+infrastructure you control.* The line under it opens the next step without
+explaining it, for example: *Start with sandboxes. When you need the rest,
+the same file deploys the applications around them.*
 
-The agents guide gets a short section for an agent that was asked to
-evaluate Differently, since an agent is often the first reader. It answers
-four questions in this order: what Differently is for, where to start, what
-has run where, and how to run any row in the person's own account.
+Two things hold at every step:
+
+- **Where it has run** is one link away: the [matrix](#the-matrix).
+- **Run it in your own account** is one command, with what it creates, what
+  it costs and how it is removed.
+
+A person who arrives at a later step directly, from a link to a stack page,
+reads that page whole. The steps order the story. They do not hide a page.
+
+### The steps on each page
+
+| Page | Step 1 | Where the later steps begin |
+|---|---|---|
+| The website's first page | The headline, the line under it, the three commands and one sandbox example | A section for running sandboxes for a team, then one for the applications around them, then the matrix |
+| The README and its picture | The picture and the first paragraph are about sandboxes, followed by the three commands | **For a team**, then **And the rest**, each a short section that links to its guide |
+| `differently --help` | The first sentence and every line under **Start here** are about sandboxes | The groups below, as they are now: sandboxes, then applications, then the installation and its clouds |
+| The agents guide and `agents.txt` | The tasks that install Differently, run a first sandbox and call it from code | The task for a team's installation, then the stack tasks under one heading for when the person needs more |
+| The agent skill | Its description starts with sandboxes | The stack tasks, named after them |
+| The quickstart and the explainer | A first sandbox | Links onward at the end |
+| The local console's tour | A first sandbox | The cloud and application screens, after it |
+
+### What an agent tells a person
+
+An agent is often the first reader, so the agents guide says how to tell
+the same story.
+
+- **Asked to try or set up Differently:** get a sandbox running first. Once
+  it has run, say in one sentence that the same installation can deploy the
+  applications around the sandboxes, and offer to show it.
+- **Asked to deploy an application:** go to the stack tasks directly. The
+  person already asked for step 3.
+- **Asked to evaluate Differently:** answer in the order of the steps. Say
+  whether it meets the sandbox need, then what running it for a team adds,
+  then what else it does when the need grows, then where it has run and how
+  to run any row in the person's own account. The answer leads with the
+  need the person has, and the rest reads as room to grow.
 
 ## The matrix
 
@@ -149,9 +181,10 @@ remove`, `differently cloud destroy`, and the account checked empty.
 
 ### Phase 1. Sandboxes on all three clouds
 
-- [ ] **M1** First-contact pages follow [what people read first](#what-people-read-first): the README and its picture, the website's first page, `differently --help`, the agents guide, the skill, the explainer, the quickstart and the FAQ.
-- [ ] **M2** The matrix is one table on the website, and every first-contact page links to it.
-- [ ] **M3** The agents guide has the section for an agent asked to evaluate Differently.
+- [ ] **M1** The website's first page, the README and its picture follow [the steps](#what-people-read-first): the first screen is about deploying sandboxes and nothing else.
+- [ ] **M2** `differently --help`, the quickstart, the explainer, the FAQ and the local console's tour follow the steps.
+- [ ] **M3** The agents guide and the agent skill follow the steps, and say [what an agent tells a person](#what-an-agent-tells-a-person).
+- [ ] **M4** The matrix is one table on the website, one link away at every step.
 - [ ] **B1** The runtime `differently cloud opensandbox` and `cloud apply` install gives signed port URLs and snapshots with fork, so row S3 needs no step by hand.
 - [ ] **B2** The install wizard serves AWS as it serves Google Cloud and Azure.
 - [ ] **B3** One reviewed flow goes from a target to a first sandbox on each cloud: the cluster, the runtime, the server and the pool.

@@ -12,9 +12,13 @@ The first stable release, `v0.1.0`, is the priority, and
 [docs/release/stable-plan.md](docs/release/stable-plan.md) is its plan and
 checklist. Read it before choosing or shaping work. In short:
 
-- Differently is one product. Lead with sandboxes, and design and build for
-  all of it: sandboxes and application stacks, on AWS, Google Cloud and
-  Azure, on a cluster and with no cluster.
+- Differently is one product. Lead with deploying sandboxes, and design and
+  build for all of it: sandboxes and application stacks, on AWS, Google
+  Cloud and Azure, on a cluster and with no cluster.
+- Tell the story in steps. The first screen of every first-contact page
+  says Differently solves the person's sandbox need and how to get one
+  running. Running sandboxes for a team comes next, then the applications
+  around them, then the reference. Put each sentence at its step.
 - Make product choices and write first-contact pages for the product
   `v0.1.0` will be. Something that has not run on a cloud yet is a row to
   run on that page. It is not a reason to cut it, hide it, call it a
