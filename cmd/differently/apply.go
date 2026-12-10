@@ -171,7 +171,10 @@ type planned struct {
 	// Downtime is why applying a stack stops it serving. apply takes it
 	// only when a person accepts it.
 	Downtime []downtimeReason `json:"downtime,omitempty"`
-	steps    []step
+	// SignIn is the sign-in that blocks a stack, and the commands that
+	// give it, when that is why it cannot be applied.
+	SignIn *signInError `json:"signIn,omitempty"`
+	steps  []step
 	// work is what diff read of a stack, for the console's review.
 	work *stackWork
 	// checks run before any step of any item, and stop the apply before

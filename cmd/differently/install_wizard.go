@@ -766,6 +766,9 @@ var runInstallCommand = func(ctx context.Context, input []byte, binary string, a
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
+	if env := commandEnv(ctx); len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	return cmd.CombinedOutput()
 }
 

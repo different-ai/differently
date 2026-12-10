@@ -218,7 +218,7 @@ func deployOpenWork(ctx context.Context, p installRequest, o openWorkRequest) er
 	if err != nil {
 		// Helm and Kubernetes output can include deployment details. The operator can inspect it locally.
 		if strings.Contains(string(output), "ghcr.io") && strings.Contains(string(output), "403") {
-			return fmt.Errorf("GHCR denied access to the OpenWork chart. Check its release version and sign in to GHCR through Helm with package read access")
+			return fmt.Errorf("GHCR denied access to the OpenWork chart (403): Helm's sign-in to ghcr.io is missing, or its token lacks read:packages. Run gh auth refresh -h github.com -s read:packages, then gh auth token | helm registry login ghcr.io --username \"$(gh api user --jq .login)\" --password-stdin, and deploy again")
 		}
 		return fmt.Errorf("Helm could not install OpenWork in %s on %s. Check helm status %s and the migration Job in that namespace. To retry a failed release, resolve the error and remove the failed Helm release first", o.Namespace, p.Context, openWorkRelease)
 	}

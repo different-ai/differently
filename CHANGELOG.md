@@ -34,6 +34,48 @@ All notable changes are recorded here. The format follows
   reads GKE clusters, Cloud SQL instances and VPC networks directly, keeps
   those with Differently's labels or names, and marks the project's
   coverage partial. `differently cloud inventory` prints the same command.
+- **A missing, expired or too narrow sign-in is named, with the commands
+  that fix it.** `diff`, `apply`, `update`, `status` and the local console
+  used to stop on a tool's raw error. Now:
+  - Before a stack is read, its target's cloud CLI is asked for a token,
+    with the target's account, tenant or profile. An expired `gcloud`, `az`
+    or `aws` sign-in stops that stack before any chart pull, Helm call or
+    OpenTofu plan, and the stack says `gcloud auth login` (or
+    `gcloud auth login <identity>`, `az login --tenant …`,
+    `aws sso login --profile …`).
+  - A registry's 401 or 403 to a chart pull, a version range's tag list or
+    an image says which case it is:
+    - no `registry` is given and the chart is private;
+    - the given sign-in was not accepted;
+    - the given sign-in may not read the package.
+  - On `ghcr.io` the message adds the `gh auth refresh -h github.com -s
+    read:packages` command and the commands that fill the setup file's
+    `registry:` references. It names the references, never the token.
+  - `diff -o json` and `status -o json` carry a `signIn` object with the
+    commands, for agents.
+  - The console shows the problem and the commands apart, in a stack's
+    review and on its chart, and beside a cluster's Sign in button.
+  - `differently doctor` checks each target's sign-in and each registry
+    reference of the setup file.
+  - A `ghcr.io` password that is a GitHub OAuth token (`gho_…`, what
+    `gh auth token` prints) gets a line in `diff` when it is about to be
+    written. The line says the pull Secret (or the container service's
+    registry secret) would hold a token that reaches whatever that gh
+    sign-in can. It links to a token with only `read:packages` and gives
+    `read -rs NAME && export NAME` to pass one without echoing it. Only the
+    prefix is looked at.
+
+  Found on Google Cloud, where the private OpenWork chart answered only
+  `403: denied`.
+- **A stale registry sign-in on the machine no longer breaks a chart
+  pull.** Helm read the sign-ins saved in its own registry file and, from
+  Helm 4, in Docker's. A refused `ghcr.io` sign-in saved there was sent
+  even for a public chart, and the pull failed until
+  `HELM_REGISTRY_CONFIG` was emptied by hand. Every chart pull now reads a
+  registry file made for it, holding only the stack's own sign-in, or
+  none. `DOCKER_CONFIG` points at the same folder, and the folder is
+  removed after the pull. This was checked against Helm 4.2.3 and a local
+  registry that logs the sign-in it is sent.
 - **A first Cloud SQL for MySQL on Google Cloud is created.** The recipe
   read the instance's DNS name, which its private zone and verified TLS
   need, through a data source named by the instance. The first plan read

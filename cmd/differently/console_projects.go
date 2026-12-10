@@ -170,15 +170,8 @@ type planObservation struct {
 }
 
 func cloudSignedIn(ctx context.Context, cloud string) bool {
-	tool, args := "", []string{}
-	switch cloud {
-	case "gcp":
-		tool, args = "gcloud", []string{"auth", "print-access-token", "--quiet"}
-	case "azure":
-		tool, args = "az", []string{"account", "get-access-token", "--query", "expiresOn", "-o", "tsv", "--only-show-errors"}
-	case "aws":
-		tool, args = "aws", []string{"sts", "get-caller-identity", "--query", "Account", "--output", "text", "--no-cli-pager"}
-	default:
+	tool, args := cloudSignInCheck(cloud, "", "", "")
+	if tool == "" {
 		return true
 	}
 	if _, err := toolLook(tool); err != nil {

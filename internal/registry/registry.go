@@ -202,6 +202,28 @@ type token struct {
 	anonymous bool
 }
 
+// Refused is a registry's 401 or 403: it would not let the sign-in it was
+// sent, or no sign-in, read a repository. A caller says from it which
+// sign-in to give; it holds no credential.
+type Refused struct {
+	// Status is 401 (the sign-in, or its absence, was not accepted) or 403
+	// (the registry knows who asks, and that one may not read it).
+	Status int
+	// SignedIn says a username and password were sent.
+	SignedIn bool
+	Message  string
+}
+
+func (e *Refused) Error() string { return e.Message }
+
+// refused is a Refused for an answer, nil for any other status.
+func refused(status int, signedIn bool, format string, args ...any) error {
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return nil
+	}
+	return &Refused{Status: status, SignedIn: signedIn, Message: fmt.Sprintf(format, args...)}
+}
+
 // Resolved is one image as its registry has it now.
 type Resolved struct {
 	// Image is the reference as it was written.
@@ -342,7 +364,7 @@ func (r *Resolver) head(ctx context.Context, ref Ref, reference string) (string,
 		return "", err
 	}
 	resp.Body.Close()
-	if err := manifestStatus(ref, reference, resp); err != nil {
+	if err := manifestStatus(ref, reference, resp, r.signedIn(ref)); err != nil {
 		return "", err
 	}
 	d := resp.Header.Get("Docker-Content-Digest")
@@ -354,7 +376,7 @@ func (r *Resolver) head(ctx context.Context, ref Ref, reference string) (string,
 
 // manifestStatus is the error for an answer to a manifest request that is
 // not 200 OK.
-func manifestStatus(ref Ref, reference string, resp *http.Response) error {
+func manifestStatus(ref Ref, reference string, resp *http.Response, signedIn bool) error {
 	what := "tag " + reference
 	if ValidDigest(reference) {
 		what = "digest " + reference
@@ -364,6 +386,8 @@ func manifestStatus(ref Ref, reference string, resp *http.Response) error {
 		return nil
 	case http.StatusNotFound:
 		return fmt.Errorf("%s is not in its registry: %s has no %s in %s", ref.Image, ref.Domain, what, ref.Repository)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return refused(resp.StatusCode, signedIn, "%s: the registry %s answered %s for the %s", ref.Image, ref.Domain, resp.Status, what)
 	default:
 		return fmt.Errorf("%s: the registry %s answered %s for the %s", ref.Image, ref.Domain, resp.Status, what)
 	}
@@ -379,7 +403,7 @@ func (r *Resolver) manifest(ctx context.Context, ref Ref, reference, want string
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if err := manifestStatus(ref, reference, resp); err != nil {
+	if err := manifestStatus(ref, reference, resp, r.signedIn(ref)); err != nil {
 		return nil, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxManifest+1))
@@ -444,6 +468,14 @@ func (r *Resolver) platformOf(ctx context.Context, ref Ref, m *manifest) (Platfo
 	return Platform{OS: c.OS, Architecture: c.Architecture, Variant: c.Variant}, nil
 }
 
+// signedIn says the token for ref's repository came from a sign-in.
+func (r *Resolver) signedIn(ref Ref) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tok := r.tokens[ref.Domain+"/"+ref.Repository]
+	return tok.auth != "" && !tok.anonymous
+}
+
 // get sends a GET, signing in once when the registry asks.
 func (r *Resolver) get(ctx context.Context, ref Ref, address, accept string) (*http.Response, error) {
 	return r.send(ctx, http.MethodGet, ref, address, accept)
@@ -492,9 +524,9 @@ func (r *Resolver) send(ctx context.Context, method string, ref Ref, address, ac
 		resp.Body.Close()
 		switch {
 		case tok.anonymous:
-			return nil, fmt.Errorf("%s: the registry %s gives no anonymous access to %s: give the stack's registry sign-in for %s", ref.Image, ref.Domain, ref.Repository, ref.Domain)
+			return nil, refused(http.StatusUnauthorized, false, "%s: the registry %s gives no anonymous access to %s: give the stack's registry sign-in for %s", ref.Image, ref.Domain, ref.Repository, ref.Domain)
 		case tok.auth != "":
-			return nil, fmt.Errorf("%s: the registry %s refused the sign-in it was given (registry.username and registry.password)", ref.Image, ref.Domain)
+			return nil, refused(http.StatusUnauthorized, true, "%s: the registry %s refused the sign-in it was given (registry.username and registry.password)", ref.Image, ref.Domain)
 		}
 		user, password := "", ""
 		if r.Credentials != nil {
@@ -537,7 +569,7 @@ func SignIn(ctx context.Context, client *http.Client, challenge, scope, user, pa
 	switch strings.ToLower(scheme) {
 	case "basic":
 		if user == "" {
-			return "", errors.New("the registry asks for a sign-in: give the stack's registry.username and registry.password")
+			return "", refused(http.StatusUnauthorized, false, "the registry asks for a sign-in: give the stack's registry.username and registry.password")
 		}
 		req, _ := http.NewRequest(http.MethodGet, "http://unused", nil)
 		req.SetBasicAuth(user, password)
@@ -580,10 +612,14 @@ func SignIn(ctx context.Context, client *http.Client, challenge, scope, user, pa
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		msg := fmt.Sprintf("the registry gives no anonymous access (%s): give the stack's registry sign-in", resp.Status)
 		if user != "" {
-			return "", fmt.Errorf("the registry refused registry.username and registry.password (%s)", resp.Status)
+			msg = fmt.Sprintf("the registry refused registry.username and registry.password (%s)", resp.Status)
 		}
-		return "", fmt.Errorf("the registry gives no anonymous access (%s): give the stack's registry sign-in", resp.Status)
+		if err := refused(resp.StatusCode, user != "", "%s", msg); err != nil {
+			return "", err
+		}
+		return "", errors.New(msg)
 	}
 	var tok struct {
 		Token       string `json:"token"`

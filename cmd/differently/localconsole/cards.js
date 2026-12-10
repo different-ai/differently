@@ -239,6 +239,18 @@ export function setupStepsToggle(provider) {
   return box;
 }
 
+// The command that signs each cloud's CLI in again, as diff and status
+// name it when a sign-in stops them.
+export const signInCommands = { gcp: "gcloud auth login", azure: "az login", aws: "aws sso login" };
+
+// signInCommand is that command, to put beside a Sign in button.
+export function signInCommand(cloud) {
+  const command = el("span", " or run ", "step-command");
+  if (signInCommands[cloud]) command.append(el("code", signInCommands[cloud]));
+  else command.replaceChildren();
+  return command;
+}
+
 export function signInButton(cloud, after) {
   // AWS has no sign-in the console can start: its steps are on Summary.
   if (cloud === "aws" && !practice) return link("View setup steps", paths.summary + "?steps=aws", "btn btn-small");
@@ -327,7 +339,7 @@ export function planCard(plan, { heading = "h3", action = true, onObserve } = {}
     if (observation?.signIn) {
       const note = el("div", "", "plan-alert");
       note.setAttribute("role", "status");
-      note.append(el("p", `Sign in to ${providerNames[observation.signIn]} to check this cluster.`), signInButton(observation.signIn, observe));
+      note.append(el("p", `Sign in to ${providerNames[observation.signIn]} to check this cluster.`), signInButton(observation.signIn, observe), signInCommand(observation.signIn));
       alert.append(note);
     }
     if (observation) open.textContent = planStage(plan, observation) === "infrastructure" ? "Review infrastructure" : plan.preset !== "sandboxes" && (observation.deployment === "unknown" || observation.deployment === "none") ? "Review services" : "Open plan";

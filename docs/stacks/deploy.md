@@ -1109,11 +1109,101 @@ For GitHub's registry, the username is a GitHub login and the password a
 token that may read packages. With the GitHub CLI signed in:
 
 ```bash
+gh auth refresh -h github.com -s read:packages
 export REGISTRY_USERNAME=$(gh api user --jq .login) REGISTRY_TOKEN=$(gh auth token)
 ```
 
-`gh auth status` lists the token's scopes; `gh auth refresh -s read:packages`
-adds the one it needs.
+`gh auth status` lists the token's scopes. That is the quickest way to try
+a private chart, but `apply` keeps the token where the stack runs: in the
+image pull Secret `<stack>-pull` and, for a stack that updates itself,
+`<stack>-updater` on a cluster, or in the stack's registry secret on a
+container service. gh's own token (`gho_…`) reaches whatever your gh
+sign-in can, so for a stack that stays deployed give it a [token with only
+`read:packages`](https://github.com/settings/tokens/new?scopes=read:packages&description=differently),
+read without echoing it:
+
+```bash
+read -rs REGISTRY_TOKEN && export REGISTRY_TOKEN
+```
+
+When the password `diff` is about to write for `ghcr.io` is a GitHub OAuth
+token, the stack's lines say so, with that page and command. Only the
+token's prefix is looked at, and the token is never shown.
+
+Every chart pull, with a `registry` or without one, reads a registry file
+made for that pull, and Docker's sign-ins are not read either
+(`DOCKER_CONFIG` points at the same folder). A sign-in saved on your
+machine for the same registry is never sent, even a stale one: before this,
+a refused `ghcr.io` sign-in in Helm's registry file broke the pull of a
+public chart until `HELM_REGISTRY_CONFIG` was emptied by hand.
+
+## When a sign-in stops a command
+
+`differently diff`, `apply`, `update`, `status` and the local console say
+which sign-in is missing, expired or too narrow, and give the commands that
+fix it, instead of a tool's raw error.
+
+**The target's cloud.** Before a stack is read, its target's cloud CLI is
+asked for a token (`gcloud auth print-access-token`, `az account
+get-access-token`, `aws sts get-caller-identity`), with the target's
+`identity`, `tenant` or `profile`. An expired or missing sign-in stops that
+stack there, before any chart pull, Helm call or OpenTofu plan:
+
+```text
+! stack/openwork
+    The gcloud sign-in has expired, so target gcp-prod (project openwork-rnd) cannot be read.
+    To fix it, run:
+      gcloud auth login
+    Then run the command again.
+```
+
+A sign-in that worked is not asked again for two minutes. A workflow that
+signed in with GitHub's OIDC token (`DIFFERENTLY_CLOUD_SIGN_IN`), or that
+sets a cloud's credentials in the environment (`GOOGLE_OAUTH_ACCESS_TOKEN`,
+`GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_ID`, `AWS_ACCESS_KEY_ID`), is
+not checked this way.
+
+**The chart's registry.** A 401 or 403 from the registry, to the chart
+pull, the tag list of a version range or an image, says which of these it
+is:
+
+- no `registry` is given and the chart is private: on `ghcr.io`, the `gh`
+  commands that make a token with `read:packages`, and the `registry`
+  entry to add, with variables named after the stack
+  (`OPENWORK_REGISTRY_USERNAME`, `OPENWORK_REGISTRY_TOKEN`);
+- the sign-in given was not accepted (401): it is wrong, expired or
+  revoked;
+- the sign-in was accepted and may not read the package (403): on
+  `ghcr.io` the token lacks `read:packages`, or its account has no access
+  to that package.
+
+Each names the references the setup file gives, never their values, and
+says how to fill them from `gh`: `export NAME=…` for `env:NAME`, a file
+only you can read for `file:/path`. A reference that reads nothing (an
+unset variable, a missing file) is said the same way.
+
+```text
+! stack/openwork
+    ghcr.io refused to let the chart oci://ghcr.io/different-ai/charts/openwork-ee 0.18.79 be read without a sign-in (403): it is private, and stack openwork gives no registry sign-in for it.
+    To fix it, run:
+      gh auth refresh -h github.com -s read:packages
+      export OPENWORK_REGISTRY_USERNAME="$(gh api user --jq .login)"
+      export OPENWORK_REGISTRY_TOKEN="$(gh auth token)"
+    Then give stack openwork, in the setup file, registry: {username: env:OPENWORK_REGISTRY_USERNAME, password: env:OPENWORK_REGISTRY_TOKEN}, and run the command again from this shell.
+```
+
+With `-o json`, `diff` gives each such stack a `signIn` object
+(`problem`, `commands`, `then`, `note`), and `status` gives each stack it
+could not read the same, so an agent can run the commands without parsing
+the text. The local console shows the problem and the commands apart, in a
+stack's review and on its chart. It reads `env:` references from the shell
+it was started in: after exporting a variable elsewhere, start it again
+from there with `differently console`.
+
+`differently doctor` checks the same sign-ins for the setup file without
+deploying: each target's cloud sign-in, and whether each stack's registry
+references read. Whether a token may read a chart is known only once the
+chart is pulled, which `diff` does.
 
 ## Updates
 

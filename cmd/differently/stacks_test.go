@@ -70,6 +70,13 @@ type fakeCluster struct {
 	previous string
 }
 
+// fakeSignedIn says a helm call reads a registry file that helm registry
+// login wrote, not the empty one each pull gets.
+func fakeSignedIn(args []string) bool {
+	b, err := os.ReadFile(flag(args, "--registry-config"))
+	return err == nil && strings.Contains(string(b), "signed-in")
+}
+
 func newFakeCluster(t *testing.T, contexts ...string) *fakeCluster {
 	t.Helper()
 	f := &fakeCluster{contexts: contexts, secrets: map[string]map[string]string{}, notes: map[string]map[string]string{}, ingressClasses: []string{"differently"},
@@ -261,10 +268,10 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		if string(input) == "wrong" {
 			return errors.New("Error: unauthorized: " + string(input))
 		}
-		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{}}`), 0o600)
+		return os.WriteFile(flag(args, "--registry-config"), []byte(`{"auths":{"`+args[2]+`":{"auth":"signed-in"}}}`), 0o600)
 	case name == "helm" && args[0] == "pull" && flag(args, "--destination") != "":
-		if f.private && flag(args, "--registry-config") == "" {
-			return errors.New("Error: unauthorized")
+		if f.private && !fakeSignedIn(args) {
+			return errors.New(`Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/acme/charts/notes/manifests/1.4.2": response status code 403: denied: denied`)
 		}
 		v := flag(args, "--version")
 		archive := f.archives[v]
@@ -308,8 +315,8 @@ func (f *fakeCluster) change(input []byte, name string, args []string) error {
 		}
 		return nil
 	case name == "helm" && args[0] == "pull":
-		if f.private && flag(args, "--registry-config") == "" {
-			return errors.New("Error: unauthorized")
+		if f.private && !fakeSignedIn(args) {
+			return errors.New(`Error: failed to perform "FetchReference" on source: GET "https://ghcr.io/v2/acme/charts/notes/manifests/1.4.2": response status code 403: denied: denied`)
 		}
 		// The chart registry holds the example chart.
 		return copyDir("../../examples/stacks/notes", filepath.Join(flag(args, "--untardir"), "notes"))
@@ -676,11 +683,21 @@ func TestAPrivateRegistryGetsASignInAndAPullSecret(t *testing.T) {
 	}
 
 	// A sign-in the registry refuses: Helm's own words, which may repeat
-	// what it was given, are not shown.
+	// what it was given, are not shown. What is is which sign-in, and the
+	// commands that give a token that may read the chart.
 	t.Setenv("REGISTRY_TOKEN", "wrong")
 	out, _, _ = runCLI(t, "", "diff", "-f", setup(t, body))
-	if !strings.Contains(out, "helm could not sign in to ghcr.io with registry.username and registry.password") || strings.Contains(out, "unauthorized: wrong") {
-		t.Errorf("diff with a refused sign-in:\n%s", out)
+	for _, want := range []string{
+		"ghcr.io did not accept the sign-in in registry.username (env:REGISTRY_USER) and registry.password (env:REGISTRY_TOKEN) (401) for the chart oci://ghcr.io/acme/charts/notes 1.4.2",
+		"gh auth refresh -h github.com -s read:packages",
+		`export REGISTRY_TOKEN="$(gh auth token)"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff with a refused sign-in lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "unauthorized: wrong") {
+		t.Errorf("diff with a refused sign-in repeats what helm was given:\n%s", out)
 	}
 }
 
