@@ -6,6 +6,16 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **A page for choosing where sandboxes run.**
+  [Choose where sandboxes run](docs/guides/sandbox-choices.md) says which
+  features each choice gives (a cluster from `differently cloud apply`, the
+  same with a snapshot registry and the ingress gateway, Fast Sandbox, one
+  Docker host, Freestyle, Daytona), what turns the rest on, where each cloud
+  stops and what has run. The agents guide and the skill tell an agent to
+  ask what the sandboxes need and to say what an option does not give.
+
 ### Changed
 
 - **CI is a quick run, and the slow checks run apart from it.** A pull
