@@ -3,6 +3,7 @@ package chart
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -32,7 +33,10 @@ type Setting struct {
 	// Description is the chart's own words for it, from the version that
 	// asks for it.
 	Description string `json:"description,omitempty"`
-	Optional    bool   `json:"optional,omitempty"`
+	// Example is the chart's example value of an input, which the edit
+	// offers; never a key's value.
+	Example  string `json:"example,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
 }
 
 // SettingsChange is how a chart version's description changes the
@@ -198,8 +202,11 @@ func (c SettingsChange) Edit(stack string) []string {
 				continue
 			}
 			value := "…"
-			if kind == SettingKey {
+			switch {
+			case kind == SettingKey:
 				value = "env:" + st.Name
+			case st.Example != "":
+				value = strconv.Quote(st.Example)
 			}
 			row := "+       " + st.Name + ": " + value
 			if st.Description != "" {
@@ -249,7 +256,7 @@ func settingsOf(d *Description, parts []string) map[string]Setting {
 	eff := d.with(on)
 	out := map[string]Setting{}
 	for name, in := range eff.Inputs {
-		out[SettingInput+" "+name] = Setting{Kind: SettingInput, Name: name, Path: "inputs." + name, Description: in.Description, Optional: in.Optional}
+		out[SettingInput+" "+name] = Setting{Kind: SettingInput, Name: name, Path: "inputs." + name, Description: in.Description, Example: in.Example, Optional: in.Optional}
 	}
 	for key, src := range allKeys(eff) {
 		if src.kind() == "" {

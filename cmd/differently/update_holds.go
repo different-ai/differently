@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,13 +40,17 @@ const (
 	// holdRefused: the version cannot be installed, for a reason the
 	// chart, its registry or the platform gives that is none of the above.
 	holdRefused = "refused"
+	// holdFeed: the signed feed was refused, so no version is known to be
+	// its author's. The hold names no version.
+	holdFeed = "feed"
 )
 
 // updateHold is a newer version an update did not take: why, and what a
 // person does so it can be taken.
 type updateHold struct {
 	Version string `json:"version"`
-	// Reason is settings, asks, downtime, held, updater, record or refused.
+	// Reason is settings, asks, downtime, held, updater, record, refused
+	// or feed.
 	Reason string `json:"reason"`
 	// Why says why in a sentence or two.
 	Why string `json:"why"`
@@ -72,6 +77,9 @@ type updateHold struct {
 // line is the hold on one line, for the record's notes and a log.
 func (h updateHold) line() string {
 	s := h.Why
+	if h.listsProblems() && len(h.Problems) > 0 {
+		s = strings.TrimSuffix(s, ":") + ": " + strings.Join(h.Problems, "; ")
+	}
 	if len(h.Do) > 0 {
 		steps := make([]string, len(h.Do))
 		for i, d := range h.Do {
@@ -88,6 +96,11 @@ func (h updateHold) line() string {
 // that names it.
 func (h updateHold) lines() []string {
 	out := []string{h.Why}
+	if h.listsProblems() {
+		for _, p := range h.Problems {
+			out = append(out, "  - "+p)
+		}
+	}
 	for _, l := range downtimeLines(h.Downtime) {
 		out = append(out, "  "+l)
 	}
@@ -102,11 +115,17 @@ func (h updateHold) lines() []string {
 			}
 		}
 	}
-	for _, p := range h.Problems {
-		out = append(out, "  also: "+p)
+	if !h.listsProblems() {
+		for _, p := range h.Problems {
+			out = append(out, "  also: "+p)
+		}
 	}
 	return out
 }
+
+// listsProblems says whether the problems are the reason itself, listed
+// under it, rather than more than the reason says.
+func (h updateHold) listsProblems() bool { return h.Reason == holdRefused || h.Reason == holdFeed }
 
 // holdWords is what the holds' commands need to know of the stack.
 type holdWords struct {
@@ -209,35 +228,58 @@ func downtimeShort(r downtimeReason) string {
 
 // asksHold is a version that asks for more than the installed one, left by
 // the updater for a person.
-func asksHold(w holdWords, version string, extra []string) updateHold {
+func asksHold(w holdWords, s chart.Stack, version string, extra []string) updateHold {
 	words := make([]string, len(extra))
+	var missing, given []string
 	for i, a := range extra {
 		words[i] = askWords(a)
+		if key := askedKey(a); key != "" {
+			if s.Secrets[key] != "" {
+				given = append(given, "secrets."+key)
+			} else {
+				missing = append(missing, "secrets."+key)
+			}
+		}
 	}
 	h := updateHold{Version: version, Reason: holdAsks, Command: w.command(),
 		Why: fmt.Sprintf("%s is ready and asks for %s, which the installed version did not and only a person decides.", version, strings.Join(words, "; "))}
-	h.Do = []string{
-		fmt.Sprintf("Give it in the setup file's entry for stack %s when it needs a value", w.stack),
-		"Read what the update does: " + w.command("--check"),
-		"Take it: " + h.Command,
+	switch {
+	case len(missing) > 0:
+		h.Do = []string{fmt.Sprintf("Give %s in the setup file's entry for stack %s when it needs a value, as a credential reference (secret:NAME, env:NAME or file:/path)", andList(missing), w.stack)}
+	case len(given) > 0:
+		h.Do = []string{fmt.Sprintf("The setup file gives %s already, which %s reads and the installed version does not: diff and apply refuse it until the update", andList(given), version)}
+	default:
+		h.Do = []string{fmt.Sprintf("Give it in the setup file's entry for stack %s when it needs a value", w.stack)}
 	}
+	h.Do = append(h.Do, "Read what the update does: "+w.command("--check"), "Take it: "+h.Command)
 	if w.inCluster {
 		h.Do = append(h.Do, w.applyStep())
 	}
 	return h
 }
 
+// askedKey is the Secret key one line of asksOf asks for, "" for a need.
+func askedKey(a string) string {
+	rest, ok := strings.CutPrefix(a, "key ")
+	if !ok {
+		return ""
+	}
+	key, _, _ := strings.Cut(rest, ": ")
+	key, _, _ = strings.Cut(key, " of ")
+	return key
+}
+
 // askWords is one line of asksOf in a person's words: "key SMTP_PASS of
-// notes: supplied" is "Secret key SMTP_PASS, which you supply".
+// notes: supplied" is "Secret key SMTP_PASS (you supply it)".
 func askWords(a string) string {
 	if rest, ok := strings.CutPrefix(a, "key "); ok {
 		key, from, _ := strings.Cut(rest, ": ")
 		key, _, _ = strings.Cut(key, " of ")
 		switch from {
 		case chart.Supplied:
-			return "Secret key " + key + ", which you supply"
+			return "Secret key " + key + " (you supply it)"
 		case chart.Empty:
-			return "Secret key " + key + ", optional and left empty until you give it"
+			return "Secret key " + key + " (optional, left empty until you give it)"
 		}
 		return "Secret key " + key
 	}
@@ -290,14 +332,77 @@ func recordHold(version string) updateHold {
 // refusedHold is a version that cannot be installed, for a reason the
 // chart, its registry or the platform gives.
 func refusedHold(w holdWords, version string, err error) updateHold {
-	lines := strings.Split(err.Error(), "\n")
-	h := updateHold{Version: version, Reason: holdRefused,
-		Why: fmt.Sprintf("%s cannot be installed: %s", version, strings.TrimSuffix(lines[0], ".")+".")}
-	if len(lines) > 1 {
-		h.Problems = lines[1:]
+	h := updateHold{Version: version, Reason: holdRefused}
+	var contract *errChartContract
+	var digest *errChartDigest
+	switch {
+	case errors.As(err, &contract):
+		h.Why = fmt.Sprintf("%s cannot be installed: the chart %s %s does not meet the chart contract, so no setup file can deploy it:", version, contract.chart, contract.version)
+		h.Problems = contract.items
+		h.Do = []string{
+			"Tell the chart's author: only a new version of the chart fixes it",
+			"See every item of the check: " + contract.check,
+			"Nothing else is needed: a newer version in the range is still tried",
+		}
+	case errors.As(err, &digest):
+		h.Why = fmt.Sprintf("%s cannot be installed: the chart the registry sent is %s, and the signed feed says %s, so it is not the chart its author signed and nothing of it is deployed.", version, digest.got, digest.signed)
+		h.Do = []string{
+			fmt.Sprintf("Tell the chart's author, and check that release (%s) names their registry: the chart under %s was changed after it was signed, or the registry serves another", digest.release, version),
+			"Nothing else is needed: another signed version in the range is still taken",
+		}
+	default:
+		lines := strings.Split(err.Error(), "\n")
+		if len(lines) > 1 {
+			h.Why = fmt.Sprintf("%s cannot be installed: %s:", version, strings.TrimSuffix(strings.TrimSuffix(lines[0], ":"), "."))
+			h.Problems = lines[1:]
+		} else {
+			h.Why = fmt.Sprintf("%s cannot be installed: %s.", version, strings.TrimSuffix(lines[0], "."))
+		}
+		h.Do = []string{"Read what the update would do: " + w.command("--check")}
 	}
-	h.Do = []string{"Read the whole reason, and what the update would do: " + w.command("--check")}
 	return h
+}
+
+// feedHold is a signed feed an update refused: nothing it lists is
+// installed, and what to do depends on why.
+func feedHold(s chart.Stack, err error) updateHold {
+	h := updateHold{Reason: holdFeed, Why: "No version is taken: " + strings.TrimSuffix(err.Error(), ".") + "."}
+	where := "updates.feed in the setup file, or update.feed in the installed chart's " + chart.DescriptionFile
+	keys := "updates.keys in the setup file, or update.keys in the installed chart's " + chart.DescriptionFile
+	switch {
+	case errors.Is(err, updates.ErrUntrustedKey):
+		h.Do = []string{
+			"Ask the chart's author, through a channel you already trust, whether they sign with a new key",
+			"If they do, add its public key to " + keys + "; the old key may stay until every installation has the new one",
+		}
+	case errors.Is(err, updates.ErrBadSignature):
+		h.Do = []string{
+			"Tell the chart's author: the feed at " + strings.TrimSpace(feedAddressOf(err)) + " no longer matches its signature",
+			"Nothing is installed from it until it does; check " + where + " names the author's feed",
+		}
+	case errors.Is(err, updates.ErrExpired):
+		h.Do = []string{"Tell the chart's author: they sign the feed again to keep it current, and nothing is updated until they do"}
+	case errors.Is(err, updates.ErrOlder):
+		h.Do = []string{
+			"Something served an older copy of the feed (a mirror or a cache), or the author's numbering went back: tell the chart's author",
+			"Check " + where + " names the author's own feed",
+		}
+	case errors.Is(err, updates.ErrOtherChart):
+		h.Do = []string{"Check " + where + ": it must be the feed of " + s.Release}
+	default:
+		h.Do = []string{"Check that " + where + " can be reached from where the update runs, and tell the chart's author if it can"}
+	}
+	return h
+}
+
+// feedAddressOf is the address readFeed put before a feed's refusal.
+func feedAddressOf(err error) string {
+	rest, ok := strings.CutPrefix(err.Error(), "the update feed ")
+	if !ok {
+		return "its address"
+	}
+	address, _, _ := strings.Cut(rest, ": ")
+	return address
 }
 
 // installedDescription is the description of the version installed, read

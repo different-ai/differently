@@ -180,3 +180,35 @@ secrets: {EMAIL_URL: env:EMAIL_URL}
 		t.Errorf("a part that is gone:\n%s\n%s", strings.Join(c.Edit("app"), "\n"), c.Words("app"))
 	}
 }
+
+// A new version that asks for an input the entry does not give: the
+// planner says it is not given, and the edit offers the chart's example.
+func TestANewRequiredInputIsNamedWithItsExample(t *testing.T) {
+	after := parsed(t, strings.Replace(mailAfter, "    inputs:\n      mailFrom:", "    inputs:\n      region: {description: Where the mail server is, example: eu-west-1}\n      mailFrom:", 1))
+	s := stackFrom(t, `release: oci://registry.example.com/charts/app
+version: "^0.18.0"
+context: lab
+profile: evaluation
+parts: [mail]
+inputs:
+  address: app.example.com
+  mailFrom: app@example.com
+secrets:
+  EMAIL_URL: env:EMAIL_URL
+`)
+	problems := after.Plan("app", s, "").Problems
+	if len(problems) != 1 || problems[0] != `inputs.region: not given, and the chart needs it: Where the mail server is. For example: region: "eu-west-1"` {
+		t.Fatalf("problems: %q", problems)
+	}
+	c := CompareSettings(parsed(t, mailAfter), after, "0.18.79", "0.18.80", s)
+	if !c.Explains(problems[0]) || len(c.Give) != 1 || c.Give[0].Example != "eu-west-1" {
+		t.Fatalf("give %+v", c.Give)
+	}
+	edit := strings.Join(c.Edit("app"), "\n")
+	if !strings.Contains(edit, "      inputs:\n+       region: \"eu-west-1\"   # Where the mail server is") {
+		t.Errorf("edit:\n%s", edit)
+	}
+	if words := c.Words("app"); !strings.Contains(words, "0.18.80 now asks for input region") || !strings.Contains(words, "add inputs.region") {
+		t.Errorf("words: %s", words)
+	}
+}

@@ -55,6 +55,9 @@ type stackStatus struct {
 	LastUpdate          *updateResult       `json:"lastUpdate,omitempty"`
 	DowntimeAccepted    *downtimeAcceptance `json:"downtimeAccepted,omitempty"`
 	UpdateRecordProblem string              `json:"updateRecordProblem,omitempty"`
+	// UpdaterCopyOlder says the updater in the cluster was given an older
+	// setup file than this one, which the next apply refreshes.
+	UpdaterCopyOlder bool `json:"updaterCopyOlder,omitempty"`
 }
 
 func statusCmd() *cobra.Command {
@@ -163,6 +166,7 @@ func readStatus(ctx context.Context, m *manifest.Manifest, file, name string, no
 	s := readStackHealth(ctx, m, name, p, at, err, now)
 	if err == nil {
 		readStackWaiting(ctx, m, name, at, &s)
+		s.UpdaterCopyOlder, _ = updaterCopyOlder(ctx, m, file, name, at)
 	}
 	s.DNS = readStackDNS(ctx, m, name, func(ctx context.Context) (stackRecords, error) {
 		if err != nil {
@@ -382,6 +386,9 @@ func printStatuses(w io.Writer, out []stackStatus) {
 		}
 		if s.UpdateRecordProblem != "" {
 			fmt.Fprintf(w, "  the update record could not be read: %s\n", s.UpdateRecordProblem)
+		}
+		if s.UpdaterCopyOlder {
+			fmt.Fprintf(w, "  %s\n", updaterCopyWords(s.Stack))
 		}
 		if s.UpdateProblem != "" {
 			fmt.Fprintf(w, "  %s\n", updateProblemWords(s.UpdateProblem))

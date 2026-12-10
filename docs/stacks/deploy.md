@@ -80,7 +80,11 @@ For each stack, in this order:
    first, as its `pre-upgrade` hook, and the services roll after it.
 8. **Restarts the services** if the Secret changed under a running release,
    because pods read a Secret only when they start. It restarts the
-   Deployments, StatefulSets and DaemonSets Helm lists for the release.
+   Deployments, StatefulSets and DaemonSets Helm lists for the release,
+   except one whose pod template the upgrade changed: Helm replaced its
+   pods after the Secret was written, so they read it already. A StatefulSet
+   or DaemonSet that updates `OnDelete` or by partition, or one that cannot
+   be read, is restarted.
 
 Applying the same file again changes nothing: a generated value is made once
 and kept, so the Secret is the same and Helm is not run.

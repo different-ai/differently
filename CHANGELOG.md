@@ -33,10 +33,30 @@ All notable changes are recorded here. The format follows
     it.
   - `differently update` takes the stack's name as an argument, as
     `status` does; `--stack` still works.
-  Found on GKE on 2026-12-10 ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
+  - When the installed version refuses an entry written for a newer one,
+    `diff` and `apply` say that `differently update STACK` crosses to it.
+  - `status` and a person's `update` say when the updater in the cluster
+    reads an older copy of the setup file than the file, and that `apply`
+    refreshes it: apply records a digest of the copy on the updater.
+  - An update says that the chart's sha256 matched the signed feed.
+  - A refused feed says why and what to do: a key the stack does not trust
+    (the author may have rotated), a signature that no longer matches, an
+    older copy, an expired feed. A tampered chart and a chart that fails
+    the contract name the author as the one to tell, and list each item.
+    A range that leaves out the installed version, and an installed version
+    taken out of the feed, are named.
+  - `update -o json` gives `ok`, `reasons` and `next` on each element.
+  Found on GKE on 2026-12-10, and in a kind run of each update pattern
+  ([updates](docs/stacks/updates.md#when-an-update-waits-for-you)).
 
 ### Fixed
 
+- **An update no longer restarts services Helm just replaced.** After a
+  Secret change, apply and update restarted every workload so it read the
+  new Secret, even one the upgrade had just rolled: a second outage of a
+  few seconds on an update that changed the version. A workload whose pod
+  template the upgrade changed is no longer restarted
+  ([deploy](docs/stacks/deploy.md)).
 - **The local console shows what runs from a setup file no project owns.**
   Under **Setup files on this machine**, each file now lists its
   applications, and each one has a status dot with the words a project's

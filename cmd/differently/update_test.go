@@ -175,7 +175,8 @@ func TestUpdateFollowsTheSignedFeed(t *testing.T) {
 	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
 		t.Fatalf("a new release is not a change to the file:\n%s", out)
 	}
-	if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "2.0.0: outside the range ^1.4.0") || strings.Contains(out, "also takes") || f.version != "1.4.2" {
+	if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "2.0.0: outside the range ^1.4.0") || strings.Contains(out, "also takes") || f.version != "1.4.2" ||
+		!strings.Contains(out, "  chart: "+testRef+" 1.5.0 is "+p.feed.Find("1.5.0").Digest+", the sha256 the signed feed (number 3) gives it") {
 		t.Fatalf("check:\n%s", out)
 	}
 	// A range with no end says that it takes the next major version.
@@ -205,14 +206,50 @@ func TestUpdateFollowsTheSignedFeed(t *testing.T) {
 	p.release("1.5.1", nil)
 	f.archives["1.5.1"] = other
 	out = mustCLI(t, "update", "-f", file)
-	if f.version != "1.5.0" || !strings.Contains(out, "it is not the chart its author signed") {
-		t.Fatalf("a tampered chart is refused, at %q:\n%s", f.version, out)
+	if f.version != "1.5.0" || !strings.Contains(out, "1.5.1 cannot be installed: the chart the registry sent is "+updates.Digest(other)+", and the signed feed says "+p.feed.Find("1.5.1").Digest+", so it is not the chart its author signed and nothing of it is deployed.") ||
+		!strings.Contains(out, "Tell the chart's author, and check that release ("+testRef+") names their registry") {
+		t.Fatalf("a tampered chart is refused, and the person is told what to do, at %q:\n%s", f.version, out)
 	}
 
-	// An older copy of the feed is refused.
+	// A range that leaves out the installed version says so, and that no
+	// update moves it.
+	behind := setup(t, rangedStack("^0.9.0", p.updatesBlock("      runner: external\n")))
+	if out := mustCLI(t, "update", "-f", behind, "--check"); !strings.Contains(out, "the installed 1.5.0 is outside the range ^0.9.0: an update takes only a newer version in the range") ||
+		!strings.Contains(out, "1.5.0 stays: no newer version is in the range ^0.9.0. Write a range that holds 1.5.0, such as ^1.5.0") || strings.Contains(out, "up to date") {
+		t.Errorf("a range behind the installed version:\n%s", out)
+	}
+	// The installed version taken out of the feed is named.
+	listed := p.feed.Releases
+	p.feed.Releases = slices.DeleteFunc(slices.Clone(listed), func(r updates.Release) bool { return r.Version == "1.5.0" })
+	if out := mustCLI(t, "update", "-f", file, "--check"); !strings.Contains(out, "the installed 1.5.0 is not in the signed feed (number 4): its author removed it or never listed it") {
+		t.Errorf("the installed version left out of the feed:\n%s", out)
+	}
+	p.feed.Releases = listed
+
+	// A feed signed by a key the stack does not trust says the key may
+	// have rotated, and what to do.
+	trusted := p.key
+	_, pemKey, _ := updates.GenerateKey()
+	p.key, _ = updates.ParsePrivateKey(pemKey)
+	out, _, err := runCLI(t, "", "update", "-f", file, "--check")
+	if err == nil || !strings.Contains(out, "No version is taken: the update feed "+testFeedAddress+": no trusted key signed the feed: it is signed by "+updates.KeyID(p.key.Public().(ed25519.PublicKey))+", and this stack trusts "+updates.KeyID(p.pub)+": the author may have rotated keys.") ||
+		!strings.Contains(out, "1. Ask the chart's author, through a channel you already trust, whether they sign with a new key") ||
+		strings.Contains(out, "failed:") || !strings.Contains(err.Error(), "the check of notes failed") {
+		t.Errorf("a feed signed by another key: %v\n%s", err, out)
+	}
+	p.key = trusted
+
+	// An older copy of the feed is refused, and says what to do.
 	p.feed.Sequence = 1
-	if _, _, err := runCLI(t, "", "update", "-f", file); err == nil {
-		t.Fatal("an older feed must fail the update")
+	out, _, err = runCLI(t, "", "update", "-f", file)
+	if err == nil || !strings.Contains(out, "the feed is older than one this stack accepted: it is number 1 and this stack already accepted number 4") ||
+		!strings.Contains(out, "Something served an older copy of the feed (a mirror or a cache)") || !strings.Contains(err.Error(), "the update of notes failed") {
+		t.Fatalf("an older feed must fail the update, and say what to do: %v\n%s", err, out)
+	}
+	raw, _, _ := runCLI(t, "", "update", "notes", "-f", file, "-o", "json")
+	var outcomes []updateOutcome
+	if err := json.Unmarshal([]byte(raw), &outcomes); err != nil || len(outcomes) != 1 || outcomes[0].OK || len(outcomes[0].Reasons) != 1 || outcomes[0].Reasons[0].Code != "feed-refused" || outcomes[0].Waiting[0].Reason != holdFeed {
+		t.Errorf("update -o json with a refused feed: %v\n%s", err, raw)
 	}
 }
 
@@ -360,13 +397,25 @@ func TestAVersionThatAsksForMoreWaitsForAPerson(t *testing.T) {
 	})
 	p.release("1.5.0", asks)
 	out := mustCLI(t, "update", "-f", file, "--due")
-	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 is ready and asks for Secret key SMTP_PASSWORD, optional and left empty until you give it, which the installed version did not") ||
+	if f.version != "1.4.2" || !strings.Contains(out, "1.5.0 is ready and asks for Secret key SMTP_PASSWORD (optional, left empty until you give it), which the installed version did not") ||
+		!strings.Contains(out, "1. Give secrets.SMTP_PASSWORD in the setup file's entry for stack notes when it needs a value, as a credential reference") ||
 		!strings.Contains(out, "2. Read what the update does: differently update --check notes") || !strings.Contains(out, "3. Take it: differently update notes") {
 		t.Fatalf("a new key waits for a person:\n%s", out)
 	}
+	// The person gives the key: the installed version refuses it, and diff
+	// says that an update crosses; the updater still leaves the decision
+	// to a person, and no longer asks for the key.
+	t.Setenv("SMTP_PASSWORD", "a-test-password")
+	file = setup(t, rangedStack("^1.4.0", "    secrets: {SMTP_PASSWORD: \"env:SMTP_PASSWORD\"}\n"+p.updatesBlock("      auto: true\n      runner: external\n")))
+	if diff, _, _ := runCLI(t, "", "diff", "-f", file); !strings.Contains(diff, "secrets.SMTP_PASSWORD: the chart reads no such key") || !strings.Contains(diff, "differently update notes installs it") {
+		t.Errorf("diff with the key given:\n%s", diff)
+	}
+	if out := mustCLI(t, "update", "-f", file, "--due"); f.version != "1.4.2" || !strings.Contains(out, "1. The setup file gives secrets.SMTP_PASSWORD already, which 1.5.0 reads and the installed version does not") || strings.Contains(out, "a-test-password") {
+		t.Fatalf("the updater with the key given:\n%s", out)
+	}
 	// The person: --check shows what it asks, and update takes it, with the
 	// range and the switch left as they are.
-	if out := mustCLI(t, "update", "-f", file, "--check"); f.version != "1.4.2" || !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "1.5.0 asks for Secret key SMTP_PASSWORD, optional and left empty until you give it") {
+	if out := mustCLI(t, "update", "-f", file, "--check"); f.version != "1.4.2" || !strings.Contains(out, "would update 1.4.2 → 1.5.0") || !strings.Contains(out, "1.5.0 asks for Secret key SMTP_PASSWORD (you supply it), which the installed version did not") {
 		t.Fatalf("check:\n%s", out)
 	}
 	if out := mustCLI(t, "update", "-f", file); f.version != "1.5.0" {
@@ -375,6 +424,23 @@ func TestAVersionThatAsksForMoreWaitsForAPerson(t *testing.T) {
 	// What 1.5.0 asks is now the record: the updater compares the next one with it.
 	if st := f.record(t); !slices.ContainsFunc(st.Asks, func(a string) bool { return strings.Contains(a, "SMTP_PASSWORD") }) {
 		t.Fatalf("asks after the update: %v", st.Asks)
+	}
+
+	// A version that does not meet the chart contract says each item it
+	// fails, and that its author fixes it.
+	broken, _ := packageChart("../../examples/stacks/notes", "1.6.0", func(name string, b []byte) []byte {
+		if name == filepath.Join("templates", "_helpers.tpl") {
+			return bytes.Replace(b, []byte(`"ENCRYPTION_KEY" }}`), []byte(`"ENCRYPTION_KEY" "MAIL_TOKEN" }}`), 1)
+		}
+		return b
+	})
+	p.release("1.6.0", broken)
+	out = mustCLI(t, "update", "-f", file, "--check")
+	if !strings.Contains(out, "1.6.0 cannot be installed: the chart notes 1.6.0 does not meet the chart contract, so no setup file can deploy it:\n") ||
+		!regexp.MustCompile(`\n      - \d\. [^\n]*MAIL_TOKEN`).MatchString(out) ||
+		!strings.Contains(out, "1. Tell the chart's author: only a new version of the chart fixes it") ||
+		!strings.Contains(out, "2. See every item of the check: differently chart check ") {
+		t.Errorf("a version that fails the contract:\n%s", out)
 	}
 }
 
@@ -424,6 +490,33 @@ func TestTheUpdaterInTheCluster(t *testing.T) {
 	}
 	if out := mustCLI(t, "diff", "-f", file); !strings.Contains(out, "matches") {
 		t.Fatalf("applied again, nothing changes:\n%s", out)
+	}
+	if !strings.Contains(raw, `"differently.dev/updater-setup":"`) {
+		t.Errorf("the CronJob does not record the digest of the updater's setup file:\n%s", raw)
+	}
+
+	// The file changes after the apply: status and a person's update say
+	// that the updater still reads the older copy, and apply refreshes it.
+	older := "the updater's copy of the setup file is older than the file: it keeps the copy the last differently apply gave it, and reads none of the changes since. differently apply --stack notes refreshes it"
+	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); strings.Contains(status, older) {
+		t.Fatalf("status calls a fresh copy older:\n%s", status)
+	}
+	changed := strings.Replace(rangedStack("^1.4.0", signIn+block), "hours: 3", "hours: 4", 1)
+	if err := os.WriteFile(file, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); !strings.Contains(status, older) {
+		t.Errorf("status does not say the updater's copy is older:\n%s", status)
+	}
+	if raw, _, _ := runCLI(t, "", "status", "-f", file, "notes", "-o", "json"); !strings.Contains(raw, `"updaterCopyOlder": true`) {
+		t.Errorf("status -o json:\n%s", raw)
+	}
+	if out, _, _ := runCLI(t, "", "update", "notes", "-f", file, "--check"); !strings.Contains(out, older) {
+		t.Errorf("update --check does not say the updater's copy is older:\n%s", out)
+	}
+	mustCLI(t, "apply", "-f", file)
+	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); strings.Contains(status, older) {
+		t.Errorf("apply did not refresh the updater's copy:\n%s", status)
 	}
 
 	// Turning it off removes it.
@@ -654,6 +747,11 @@ func TestAVersionWhoseSettingsChangedSaysTheSetupFileChange(t *testing.T) {
 		outcomes[0].Waiting[0].Reason != holdSettings || len(outcomes[0].Waiting[0].Edit) == 0 || outcomes[0].Installed != "1.4.2" {
 		t.Errorf("update --check -o json: %v\n%s", err, raw)
 	}
+	// The fields every command an agent reads gives.
+	if o := outcomes[0]; o.OK || len(o.Reasons) != 1 || o.Reasons[0].Code != "setup-file-change" || o.Reasons[0].Subject != "stack/notes" ||
+		!slices.Equal(o.Next, []string{"differently update notes"}) || !strings.Contains(raw, `"ok": false`) {
+		t.Errorf("ok, reasons and next: %+v", o)
+	}
 	// differently status says it too.
 	if status, _, _ := runCLI(t, "", "status", "-f", file, "notes"); !strings.Contains(status, "1.5.0 is ready, and its description changes the settings stack notes gives") || !strings.Contains(status, "+       EMAIL_URL: env:EMAIL_URL") {
 		t.Errorf("status:\n%s", status)
@@ -661,8 +759,32 @@ func TestAVersionWhoseSettingsChangedSaysTheSetupFileChange(t *testing.T) {
 
 	// The person changes the file as it says; a person's update takes 1.5.0.
 	file = setup(t, stackWith("    parts: [mail]\n    inputs: {address: notes.acme.com}\n    secrets: {EMAIL_URL: \"env:EMAIL_URL\"}\n"))
-	if out := mustCLI(t, "update", "notes", "-f", file); f.version != "1.5.0" {
+	// diff keeps the installed version, which refuses the changed entry:
+	// it says that an update crosses to the version the entry is for.
+	diff, _, _ := runCLI(t, "", "diff", "-f", file)
+	for _, want := range []string{
+		"secrets.EMAIL_URL: the chart reads no such key",
+		"version: ^1.4.0 is 1.4.2 (installed); 1.5.0 is the newest it allows, from the signed feed: differently update takes it",
+		"These are the installed 1.4.2's problems with the entry",
+		"If the entry is written for a newer version, differently update notes installs it, and differently update --check notes says first whether that version takes the entry",
+	} {
+		if !strings.Contains(diff, want) {
+			t.Errorf("diff lacks %q:\n%s", want, diff)
+		}
+	}
+	restarts := f.restarts
+	out = mustCLI(t, "update", "notes", "-f", file)
+	if f.version != "1.5.0" {
 		t.Fatalf("after the change, a person's update takes 1.5.0, at %s:\n%s", f.version, out)
+	}
+	// It says the chart is the one the feed signed.
+	if !regexp.MustCompile(`chart: ` + regexp.QuoteMeta(testRef) + ` 1\.5\.0 is sha256:[0-9a-f]{64}, the sha256 the signed feed \(number \d+\) gives it`).MatchString(out) {
+		t.Errorf("the update does not show the chart's sha256 matched the feed:\n%s", out)
+	}
+	// The Secret changed with the version, and the upgrade replaced the
+	// pods after it was written: nothing is restarted a second time.
+	if f.restarts != restarts {
+		t.Errorf("the update restarted the services again after Helm replaced them: %d restarts", f.restarts-restarts)
 	}
 	if st := f.record(t); len(st.Waiting) != 0 || st.Next != "" {
 		t.Errorf("nothing waits after the update: %+v", st)

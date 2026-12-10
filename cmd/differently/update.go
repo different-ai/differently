@@ -166,6 +166,50 @@ type updateOutcome struct {
 	// why, and what to do.
 	Waiting []updateHold `json:"waiting,omitempty"`
 	Error   string       `json:"error,omitempty"`
+	// OK, Reasons and Next are what every command an agent reads gives:
+	// whether nothing waits for a person, why not, and the commands that
+	// move it on.
+	OK      bool           `json:"ok"`
+	Reasons []updateReason `json:"reasons"`
+	Next    []string       `json:"next"`
+}
+
+// updateReason is one reason an outcome is not OK. Code is kebab-case
+// and stays the same between releases.
+type updateReason struct {
+	Code    string `json:"code"`
+	Text    string `json:"text"`
+	Subject string `json:"subject"`
+}
+
+// holdCodes are the reasons' codes, by hold.
+var holdCodes = map[string]string{
+	holdSettings: "setup-file-change",
+	holdAsks:     "asks-for-more",
+	holdDowntime: "downtime-not-accepted",
+	holdFailed:   "held-after-failure",
+	holdUpdater:  "updater-cannot-update",
+	holdRecord:   "no-update-record",
+	holdRefused:  "version-refused",
+	holdFeed:     "feed-refused",
+}
+
+// agentFields fills OK, Reasons and Next from the holds and the error.
+func (o *updateOutcome) agentFields() {
+	o.Reasons, o.Next = []updateReason{}, []string{}
+	subject := "stack/" + o.Stack
+	for _, h := range o.Waiting {
+		o.Reasons = append(o.Reasons, updateReason{Code: holdCodes[h.Reason], Text: h.Why, Subject: subject})
+		for _, c := range []string{h.Command, h.InWindow} {
+			if c != "" && !slices.Contains(o.Next, c) {
+				o.Next = append(o.Next, c)
+			}
+		}
+	}
+	if o.Error != "" && len(o.Waiting) == 0 {
+		o.Reasons = append(o.Reasons, updateReason{Code: "update-failed", Text: o.Error, Subject: subject})
+	}
+	o.OK = o.Error == "" && len(o.Waiting) == 0
 }
 
 // runUpdates updates every stack it is asked to, and fails when one failed.
@@ -207,6 +251,7 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 			out.Result, out.Error = "failed", err.Error()
 			failed = append(failed, name)
 		}
+		out.agentFields()
 		if o.json {
 			all = append(all, out)
 			continue
@@ -215,7 +260,8 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		for _, l := range out.Lines {
 			fmt.Fprintf(o.out, "    %s\n", l)
 		}
-		if err != nil {
+		var shown shownError
+		if err != nil && !errors.As(err, &shown) {
 			fmt.Fprintf(o.out, "    failed: %v\n", err)
 		}
 	}
@@ -227,10 +273,18 @@ func runUpdates(ctx context.Context, m *manifest.Manifest, file, only string, sr
 		}
 	}
 	if len(failed) > 0 {
+		if o.check {
+			return fmt.Errorf("the check of %s failed", strings.Join(failed, ", "))
+		}
 		return fmt.Errorf("the update of %s failed", strings.Join(failed, ", "))
 	}
 	return nil
 }
+
+// shownError is an error whose words the outcome's lines already say.
+type shownError struct{ error }
+
+func (e shownError) Unwrap() error { return e.error }
 
 // candidate is one version an update may move to.
 type candidate struct{ version, digest string }
@@ -325,9 +379,12 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 
 	feed, err := readFeed(ctx, s, st)
 	if err != nil {
-		st.Notes, st.Waiting = []string{err.Error()}, nil
+		// A refused feed says what to do; nothing in it is used.
+		h := feedHold(s, err)
+		out.Waiting, out.Lines = []updateHold{h}, h.lines()
+		st.Notes, st.Waiting = []string{h.line()}, out.Waiting
 		_ = save()
-		return out, err
+		return out, shownError{err}
 	}
 	// notes are one line each, as the record keeps them; shown is what the
 	// text prints after the result, a hold with its steps.
@@ -345,6 +402,17 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 	}
 	if o.check && st.Last != nil {
 		lines = append(lines, st.Last.line())
+	}
+	// A person's run reads the file the updater's copy came from; the
+	// updater reads only its copy.
+	if !o.due {
+		if older, err := updaterCopyOlder(ctx, m, file, name, at); err == nil && older {
+			lines = append(lines, updaterCopyWords(name))
+		}
+	}
+	outside := !r.Contains(installed)
+	if outside {
+		lines = append(lines, fmt.Sprintf("the installed %s is outside the range %s: an update takes only a newer version in the range", installed, r))
 	}
 	if next := r.Breaking(installed); o.check && next != "" {
 		lines = append(lines, fmt.Sprintf("the range %s also takes %s and later, which npm's ^ counts as breaking: an update takes one when its chart's update.from allows it and it asks for nothing new. ^%s keeps to versions before %s", r, next, strings.TrimPrefix(installed, "v"), next))
@@ -366,7 +434,10 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		lines = append(lines, "versions from the registry's tags: the chart publishes no signed feed, so nothing proves who published them")
 	} else {
 		st.Sequence = feed.Sequence
-		if f := feed.Find(installed); f != nil && f.Yanked {
+		switch f := feed.Find(installed); {
+		case f == nil:
+			lines = append(lines, fmt.Sprintf("the installed %s is not in the signed feed (number %d): its author removed it or never listed it, so the feed no longer says anything of it", installed, feed.Sequence))
+		case f.Yanked:
 			lines = append(lines, fmt.Sprintf("the installed %s was yanked by its author", installed))
 		}
 		seed, err := rec.seed(ctx)
@@ -400,6 +471,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if err := save(); err != nil {
 			return out, err
 		}
+		if outside {
+			return done("left", fmt.Sprintf("%s stays: no newer version is in the range %s. Write a range that holds %s, such as ^%s, to keep updating it; differently diff says what the range deploys as written", installed, r, installed, strings.TrimPrefix(installed, "v"))), nil
+		}
 		return done("up-to-date", fmt.Sprintf("up to date: %s is the newest version it may take", installed)), nil
 	}
 
@@ -429,6 +503,12 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			hold(refusedHold(hw, c.version, err))
 			continue
 		}
+		// The chart is the one the feed's author signed: its sha256 was
+		// compared before anything of it was read.
+		signed := ""
+		if c.digest != "" && feed != nil {
+			signed = fmt.Sprintf("chart: %s %s is %s, the sha256 the signed feed (number %d) gives it", s.Release, c.version, c.digest, feed.Sequence)
+		}
 		if rules == chart.RunnerCluster {
 			if why := inClusterRefusal(w); why != "" {
 				hold(updaterHold(hw, c.version, why))
@@ -444,7 +524,7 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 			_ = save()
 			return done("stays"), nil
 		case len(extra) > 0 && st.Asks != nil && unattended:
-			hold(asksHold(hw, c.version, extra))
+			hold(asksHold(hw, s, c.version, extra))
 			continue
 		case len(extra) > 0 && st.Asks != nil:
 			words := make([]string, len(extra))
@@ -502,6 +582,9 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 
 		if o.check {
 			lines = append(lines, fmt.Sprintf("would update %s → %s", installed, c.version))
+			if signed != "" {
+				lines = append(lines, "  "+signed)
+			}
 			for _, d := range details {
 				lines = append(lines, "  "+d)
 			}
@@ -573,7 +656,11 @@ func updateStack(ctx context.Context, m *manifest.Manifest, file, name string, s
 		if err := save(); err != nil {
 			return out, err
 		}
-		return done("updated", fmt.Sprintf("updated %s → %s, and it stayed healthy for %s", installed, c.version, watch)), nil
+		more := []string{fmt.Sprintf("updated %s → %s, and it stayed healthy for %s", installed, c.version, watch)}
+		if signed != "" {
+			more = append(more, "  "+signed)
+		}
+		return done("updated", more...), nil
 	}
 	out.To = ""
 	// The newest version that waits is what the stack would move to once

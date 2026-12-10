@@ -442,7 +442,7 @@ func stackChartVerified(ctx context.Context, file, name string, s chart.Stack, d
 		return "", err
 	}
 	if got := updates.Digest(b); got != digest {
-		return "", fmt.Errorf("the chart %s %s the registry sent is %s, and the signed feed says %s: it is not the chart its author signed, so it is not deployed", s.Release, s.Version, got, digest)
+		return "", &errChartDigest{release: s.Release, version: s.Version, got: got, signed: digest}
 	}
 	tree := filepath.Join(staging, "chart")
 	if err := untarChart(b, tree); err != nil {
@@ -630,4 +630,12 @@ func inClusterRefusal(w *stackWork) string {
 		return w.needs.engine.UpdaterRefusal(w.needs.req)
 	}
 	return ""
+}
+
+// errChartDigest is a chart the registry sent that is not the one the
+// signed feed names for its version: nothing of it is deployed.
+type errChartDigest struct{ release, version, got, signed string }
+
+func (e *errChartDigest) Error() string {
+	return fmt.Sprintf("the chart %s %s the registry sent is %s, and the signed feed says %s: it is not the chart its author signed, so it is not deployed", e.release, e.version, e.got, e.signed)
 }

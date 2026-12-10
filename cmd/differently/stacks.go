@@ -437,16 +437,16 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 		if description != "" {
 			again += " --description " + description
 		}
-		lines := []string{fmt.Sprintf("the chart %s %s does not meet the chart contract (%s):", report.Chart, report.Version, again)}
+		e := &errChartContract{chart: report.Chart, version: report.Version, check: again}
 		for _, it := range report.Items {
 			for _, p := range it.Problems {
-				lines = append(lines, fmt.Sprintf("%d. %s: %s", it.Number, it.Title, p))
+				e.items = append(e.items, fmt.Sprintf("%d. %s: %s", it.Number, it.Title, p))
 			}
 			if it.Status == chart.NotChecked {
-				lines = append(lines, fmt.Sprintf("%d. %s: not checked, %s", it.Number, it.Title, it.Summary))
+				e.items = append(e.items, fmt.Sprintf("%d. %s: not checked, %s", it.Number, it.Title, it.Summary))
 			}
 		}
-		return nil, errors.New(strings.Join(lines, "\n"))
+		return nil, e
 	}
 	b, err := os.ReadFile(report.Description)
 	if err != nil {
@@ -470,9 +470,34 @@ func readStackChart(ctx context.Context, m *manifest.Manifest, file, name string
 	w.dep = d.Plan(name, s, on)
 	var problems []string
 	if problems, w.files = stackProblems(w.dep, s, root); len(problems) > 0 {
-		return nil, &errPlanProblems{problems: problems, desc: d, version: w.chartVersion}
+		e := &errPlanProblems{problems: problems, desc: d, version: w.chartVersion}
+		if pin == nil && keptInstalled(w.versionLine) {
+			// diff and apply keep the installed version, and the entry may
+			// be written for the newer one the range allows: only an
+			// update crosses to it.
+			e.hint = []string{w.versionLine,
+				fmt.Sprintf("These are the installed %s's problems with the entry: diff and apply keep the installed version while it is in the range, so an unrelated change never brings a new one. If the entry is written for a newer version, differently update %s installs it, and differently update --check %s says first whether that version takes the entry", w.chartVersion, name, name)}
+		}
+		return nil, e
 	}
 	return w, nil
+}
+
+// keptInstalled says whether resolveStackRange kept the installed version
+// while the range allows a newer one, from the line it wrote.
+func keptInstalled(versionLine string) bool {
+	return strings.Contains(versionLine, " (installed); ") && strings.HasSuffix(versionLine, ": differently update takes it")
+}
+
+// errChartContract is a chart version that does not meet the chart
+// contract: no entry can deploy it, so its author must change it.
+type errChartContract struct {
+	chart, version, check string
+	items                 []string
+}
+
+func (e *errChartContract) Error() string {
+	return strings.Join(append([]string{fmt.Sprintf("the chart %s %s does not meet the chart contract (%s):", e.chart, e.version, e.check)}, e.items...), "\n")
 }
 
 // errPlanProblems is a chart version the stack's entry cannot deploy as
@@ -482,9 +507,14 @@ type errPlanProblems struct {
 	problems []string
 	desc     *chart.Description
 	version  string
+	// hint is what diff and apply add when the version planned is the
+	// installed one and the range allows a newer.
+	hint []string
 }
 
-func (e *errPlanProblems) Error() string { return strings.Join(e.problems, "\n") }
+func (e *errPlanProblems) Error() string {
+	return strings.Join(append(e.problems[:len(e.problems):len(e.problems)], e.hint...), "\n")
+}
 
 // Diff is what readStack does on a cluster once it has the chart: the way
 // in, the needs, the pull Secret, the release and the Secrets as the
@@ -1491,6 +1521,15 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 		args = append(args, "--description", chartSourceDescription+w.stack.Release)
 	}
 	args = append(args, "--wait", "--timeout", "15m")
+	// The pod templates as they are before the upgrade, after the Secrets
+	// were written: a workload the upgrade rolls starts pods that read the
+	// new Secret, and needs no restart after it.
+	var before map[string]string
+	if w.installed != "" && len(changed) > 0 {
+		if services, err := releaseServices(ctx, w.kube, p.Namespace, w.name); err == nil {
+			before = podTemplates(ctx, w.kube, p.Namespace, services)
+		}
+	}
 	switch w.installed {
 	case "":
 		say("Installing %s %s with Helm; the migration runs first", w.name, w.chartVersion)
@@ -1526,6 +1565,23 @@ func (w *stackWork) helmUpgrade(ctx context.Context, connections map[string]char
 		}
 		if len(services) == 0 {
 			say("The Secret changed and the release has no Deployment, StatefulSet or DaemonSet to restart")
+			return nil
+		}
+		after := podTemplates(ctx, w.kube, p.Namespace, services)
+		var rolled []string
+		services = slices.DeleteFunc(services, func(service string) bool {
+			// Unread or unchanged, it restarts: a pod that kept the old
+			// Secret is worse than a restart.
+			if b, a := before[service], after[service]; b != "" && a != "" && b != a {
+				rolled = append(rolled, service)
+				return true
+			}
+			return false
+		})
+		if len(rolled) > 0 {
+			say("%s started new pods in the update, after the Secret was written, so they read it and are not restarted again", strings.Join(rolled, ", "))
+		}
+		if len(services) == 0 {
 			return nil
 		}
 		say("Restarting %s so they read the new Secret", strings.Join(services, ", "))
@@ -1643,6 +1699,40 @@ func existingConnection(n chart.NeedUse) (chart.Connection, error) {
 		return chart.Connection{}, fmt.Errorf("needs.%s.existing (%s): %w", n.Name, n.Existing, err)
 	}
 	return c, nil
+}
+
+// podTemplates is each workload's pod template, as JSON, for one that
+// replaces every pod when it changes: a Deployment, or a StatefulSet or
+// DaemonSet that rolls (not OnDelete, no partition). A workload that
+// cannot be read, or does not roll by itself, is left out.
+func podTemplates(ctx context.Context, kube, namespace string, services []string) map[string]string {
+	out := map[string]string{}
+	for _, service := range services {
+		b, err := toolRun(ctx, "kubectl", "--context", kube, "--namespace", namespace, "get", service, "-o", "json")
+		if err != nil {
+			continue
+		}
+		var obj struct {
+			Kind string `json:"kind"`
+			Spec struct {
+				Template       json.RawMessage `json:"template"`
+				UpdateStrategy struct {
+					Type          string `json:"type"`
+					RollingUpdate struct {
+						Partition int `json:"partition"`
+					} `json:"rollingUpdate"`
+				} `json:"updateStrategy"`
+			} `json:"spec"`
+		}
+		if json.Unmarshal([]byte(b), &obj) != nil || len(obj.Spec.Template) == 0 {
+			continue
+		}
+		if u := obj.Spec.UpdateStrategy; obj.Kind != "Deployment" && (u.Type == "OnDelete" || u.RollingUpdate.Partition > 0) {
+			continue
+		}
+		out[service] = string(obj.Spec.Template)
+	}
+	return out
 }
 
 // releaseServices names the workloads of a release, as kubectl takes them

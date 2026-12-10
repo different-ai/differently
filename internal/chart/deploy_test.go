@@ -234,7 +234,7 @@ func TestPlanSaysWhatIsWrong(t *testing.T) {
 		{"no target", "target: gcp-prod\n", "", "target: say which of the setup file's targets"},
 		{"no profile", "profile: small\n", "", "profile: choose one of evaluation, production, small"},
 		{"an unknown profile", "profile: small", "profile: huge", "the chart has no profile huge"},
-		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: The email address of the first administrator."},
+		{"an input left out", "  adminEmail: it@acme.com\n", "", "inputs.adminEmail: not given, and the chart needs it: The email address of the first administrator."},
 		{"an input nobody asked for", "  adminEmail: it@acme.com", "  adminEmail: it@acme.com\n  region: eu", "inputs.region: the chart asks for no such input"},
 		{"an unknown part", "profile: small", "profile: small\nparts: [search]", "parts: the chart has no part search; it has computers, gateway, mail, runner, workbot"},
 		{"an unknown need", "profile: small", "profile: small\nneeds: {queue: {provider: managed}}", "needs.queue: the chart has no such need"},
