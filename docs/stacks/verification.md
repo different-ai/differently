@@ -501,10 +501,44 @@ deleted after it, with no key:
 - `differently cloud inventory` said only "GCP No accessible scopes
   returned".
 
+The in-cluster updater with a Google identity, on the same cluster, with
+the CLI and the published updater image of v0.1.0-rc.9 (`0.1.0-rc.9-gcp`
+by digest). The stack had one managed bucket and auto updates from a
+signed feed. A registry in the stack's namespace served its chart over
+HTTPS, read-only. Everything below was made for the run and deleted after
+it, with the user's OK:
+
+- `diff` planned exactly the stack identity and its bucket grants, the
+  bucket, the updater identity, its Workload Identity binding, and a grant
+  on the state bucket conditioned on the stack's own state object. `apply`
+  made them, the HMAC key, the stack's Secret and the CronJob. The updater's
+  Kubernetes service account carried `iam.gke.io/gcp-service-account`.
+- The updater with nothing new said "up to date: 1.0.0 is the newest
+  version it may take" and called no Google API. With 1.1.0 in the feed it
+  read the needs' state as its Google identity, checked the HMAC key against
+  the bucket, and said "updated 1.0.0 → 1.1.0, and it stayed healthy for
+  5m0s". The pod held no other credential.
+- With the Workload Identity binding removed, a run a minute later still
+  updated: IAM had not propagated. Seven minutes later the run left 1.1.1
+  in place and recorded gcloud's own words: "1.1.2: needs: gcloud: ERROR:
+  gcloud crashed (MetadataServerException): The request is rejected.
+  Please check if the metadata server is concealed." That says neither
+  that the identity was refused nor which binding is missing, the Job
+  ended as complete, and `status` said healthy. `diff` showed "updater: +
+  google_service_account_iam_member" and one change to apply, without
+  naming the binding. `apply` put it back, and the next run updated.
+- With the HMAC key deactivated, the run said "Cloud Storage refuses the
+  HMAC key in Secret updwi, and the updater in the cluster makes no new
+  one. Run `differently apply` to replace it. 1.1.3 is held", and the Job
+  failed. `diff` said "the access key in the Secret is no longer one its
+  user has; apply makes a new one and the services restart to read it".
+  The key was reactivated instead, so no second key was made.
+
 Not verified in this run:
 
-- EKS and AKS, the updater's cloud identity through Workload Identity, and
-  a cloud's own registry.
+- EKS and AKS, and a cloud's own registry.
+- The updater identity snapshotting a database or reading its password:
+  the stack had only a bucket.
 - What `cloud diff` and the managed needs need beyond the state bucket,
   and what Cloud Asset Inventory needs: the narrow account stopped at the
   first refusal, and was given nothing more.
