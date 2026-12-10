@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4 and 6, with a managed cache and sandboxes, ran on Google Cloud on December 4, 2026 ([the run](#run-on-google-cloud-december-4-2026)). Steps 5, 7 and 8, and every step on AWS and Azure, still require a cloud account. |
+| Status | Local kind, Helm, registry and provider-schema checks ran on December 3, 2026. Steps 4 and 6, with a managed cache and sandboxes, ran on Google Cloud on December 4, 2026 ([the run](#run-on-google-cloud-december-4-2026)). Updates and limited access ran on kind on December 9, 2026 ([the run](#run-on-kind-updates-and-limited-access-december-9-2026)). Steps 5, 7 and 8, and every step on AWS and Azure, still require a cloud account. |
 | Written | 2026-12-02. Costs are rough list prices, not read from a price page that day. |
 
 This is the order to prove [deploying an application from its
@@ -410,6 +410,75 @@ entry and applied first. Then the cluster, the same way from the folder
 `differently cloud render` prints, and last the state bucket, which is
 versioned: delete its versions too. Snapshots taken before updates are not
 in the state and stay until deleted in the cloud's console.
+
+## Run on kind: updates and limited access, December 9, 2026
+
+The test chart from `test/stacks/hello` was published at versions 0.9.0 to
+2.0.0. Some versions changed it: a new Secret key, a new input, a migration
+that is not rolling, one that never becomes ready, and one that fails its
+health watch. They went to a local OCI registry, with a signed update feed
+served from the cluster. The cluster was kind 1.37 with Helm 4.2.3. The feed
+was signed with a key made for the run. The CLI was built from
+`pre-release` at 227ab96. Each person was a kubectl context that
+impersonates a user (`as`, `as-groups`), with the built-in `edit`, `admin`
+or `view` role bound in one namespace. What each command needs is on [its
+own page](../guides/permissions.md).
+
+Verified:
+
+- Ranges:
+  - `^1.0.0` took 1.1.0 and said "2.0.0: outside the range ^1.0.0";
+  - `~1.0.0` took 1.0.1;
+  - an exact version said there was nothing to choose;
+  - `>=1.0.0` warned that it also takes 2.0.0.
+- The window:
+  - run early, the updater said "outside its window (Thu, 03:50 for 1 hour, UTC); it next opens at Thu 10 Dec 03:50 UTC";
+  - `update --due` on a laptop left the stack to the cluster's updater;
+  - the CronJob started at 03:50:00 and updated 1.0.0 to 1.1.0 "by the updater in the cluster".
+- Downtime:
+  - a version whose migration is not rolling was held with its reason;
+  - `--accept-downtime` took it;
+  - `--due --accept-downtime` was refused.
+- The feed. A feed that was badly signed, signed with another key, expired, or older by sequence was refused. A version whose archive did not match its digest was refused, and the older signed version was taken. A feed whose newest version was lower than the one installed did not downgrade.
+- A failed update:
+  - one that failed its health watch was rolled back and held;
+  - one that never became ready stopped at Helm's progress deadline, said nothing was rolled back, and held the version;
+  - the old pod kept serving.
+- Limited access, with the fixes below. A person with `edit` in a namespace a cluster admin made ran `diff`, `apply`, `status` and `update --check`: for the test chart with a container database, and for one with an Ingress. A person with `view` was refused before any change.
+- The updater's rights. With the built-in `admin` role in place of its own, the updater still updated the stack. Without Secrets, the run failed in its Job's log and left the update record as it was.
+
+Found and fixed during the run:
+
+| What happened | Fix |
+|---|---|
+| `apply` by a person with `edit` or `admin` in one namespace was refused. It patched the Namespace that was there, read the IngressClass and listed storage classes, and all three belong to no namespace. | The namespace is created only when missing, and an RBAC refusal of either read is said and passed ([#439](https://github.com/different-ai/differently/pull/439)) |
+| Installing the updater without the rights to grant its roles said only "exit status 1": the output was dropped because the input held a Secret | The cluster's refusal is printed, with why a cluster admin applies once or `runner: external` ([#439](https://github.com/different-ai/differently/pull/439)) |
+| After a rollback, `diff` showed "chart source: (previous source unrecorded) → …" and one change to apply | The source is read from the revision the rollback went back to |
+| A deleted or changed updater Role or binding left `diff` saying the stack matched | `diff` compares them and `apply` puts them back |
+
+Found and not fixed here. Each is passed to the work on held updates or on
+narrow access:
+
+- `update --check -o json` printed text.
+- `status` showed only replicas: no version, last update or held version. It said "healthy" during a pending upgrade and after a failed release.
+- `--check` said "up to date" while versions were held, and for `^0.9.0` with 1.1.0 installed.
+- A badly signed feed and one signed with another key gave the same message.
+- A held version's reason was cut to its first line. A missing input was described by the input's own description, not by the problem.
+- A Secret key given in the setup file was still asked for.
+- `diff` after a rollback still said the held version is what `differently update` takes.
+- The local console said the window "next opens" on Friday while it was open, and it shows no installed version or held versions.
+- A person with `view` cannot run `status`, because Helm keeps releases in Secrets and `view` excludes them. No refusal names the role to ask for.
+- A chart that renders a ClusterRole is refused by Helm for a person with `edit`, after the stack's Secrets were written. `diff` does not warn.
+- `differently cloud ingress` for a person with `edit` cut the refusal at 100 characters.
+- Helm 4 needs `--plain-http` for a registry on `localhost`, which Differently treats as plain HTTP but does not pass. The run used a wrapper.
+
+Not verified in this run:
+
+- Any of it on GKE, EKS or AKS: their IAM roles mapped onto Kubernetes,
+  the updater's cloud identity, and a cloud's own registry.
+- A narrow cloud account for `cloud diff`, the managed needs in `diff`, and
+  Cloud Asset Inventory.
+- The local console's update view with a person who has `edit` or `view`.
 
 ## What no step covers
 

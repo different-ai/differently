@@ -6,6 +6,21 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **What each command needs.** A new page, `docs/guides/permissions.md`,
+  says what each command reads and changes on a cluster and on each cloud,
+  and the smallest built-in role for it. On a cluster that is `edit` in
+  the stack's namespace for `diff`, `apply`, `update` and `status`. `view`
+  is not enough, because it excludes the Secrets Helm keeps releases in.
+  The in-cluster updater and the ingress need `cluster-admin` once. The page
+  also shows what you are told when the cluster refuses, and marks what has
+  not been run with a narrow account. The agents guide and the agent skill
+  link it. `docs/stacks/verification.md` records the run on kind of
+  December 9, 2026: version ranges, the window, downtime, feed problems, a
+  failed update, and people with `edit`, `admin` and `view` in one
+  namespace.
+
 ### Fixed
 
 - **The local console shows what runs from a setup file no project owns.**

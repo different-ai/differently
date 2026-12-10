@@ -1,0 +1,130 @@
+# What each command needs
+
+Differently has no rights of its own on a cluster or a cloud. Every command
+runs `kubectl`, `helm` and the cloud's CLI as you, with the kubectl context
+and the sign-in you give it. This page lists what each command reads and
+changes, the smallest built-in role that covers it, and what you are told
+when a right is missing.
+
+| | |
+|---|---|
+| Status | The Kubernetes part ran on a kind 1.37 cluster on December 9, 2026. Each person was a kubectl context that impersonates a user bound to the built-in `edit`, `admin` or `view` role in one namespace ([the run](../stacks/verification.md#run-on-kind-updates-and-limited-access-december-9-2026)). The cloud roles have not been run with a narrow account. Each cloud row says where it comes from. |
+
+## On a Kubernetes cluster
+
+A stack whose entry names a kubectl `context` runs there. `namespace`
+defaults to the stack's name.
+
+| Command | What it reads and changes | The smallest built-in role |
+|---|---|---|
+| `differently diff` | Reads the Helm release, which Helm keeps as Secrets in the namespace, the stack's Secrets, and the objects the release made. Reads the IngressClass the stack's Ingress names, if it may. | `edit` in the stack's namespace |
+| `differently apply`, `differently update` | Everything `diff` reads. Writes the stack's Secrets and the release (every object the chart renders), and a container need's StatefulSet. Creates the namespace when it is missing. | `edit` in the stack's namespace, and a namespace that a cluster admin created |
+| `differently status` | Reads the Helm release (Secrets) and the release's Deployments, StatefulSets and DaemonSets. | `edit`. The built-in `view` role excludes Secrets, so it cannot read a Helm release. |
+| `differently update --check` | Reads the release and the update record, the ConfigMap `<stack>-updates`. | `edit` |
+| `updates.auto` with `runner: cluster` | `apply` also creates the updater: a ServiceAccount, a Role that grants everything in the namespace, a ClusterRole that reads that namespace, ingress classes and storage classes, both bindings, a ConfigMap, a Secret and a CronJob ([in the cluster](../stacks/updates.md#in-the-cluster)). | `cluster-admin`, once. See [the updater](#the-updater) below. |
+| `differently cloud ingress --yes`, `runtime.ingress` | Installs Traefik and cert-manager, with their CRDs, an IngressClass and a ClusterIssuer, all of which belong to no namespace. | `cluster-admin` |
+| `differently setup install`, `cloud apply` | Install OpenSandbox, with its CRDs. | `cluster-admin` |
+
+Three things belong to no namespace, so a role bound in one namespace never
+covers them:
+
+- **The namespace itself.** `apply` leaves one that is there as it is. Have
+  a cluster admin create it first.
+- **The cluster's ingress classes and storage classes.** `apply` reads them
+  to warn you before the application is unreachable or its disk waits for a
+  class. When it may not read them, it goes on and says so: "Could not check
+  that the cluster has IngressClass differently: kubectl context alice may
+  not read ingress classes, which belong to no namespace". It also names
+  the `kubectl get ingress` or `kubectl get pvc` that shows the result.
+- **Objects a chart renders outside the namespace**, such as a ClusterRole,
+  a CustomResourceDefinition or a webhook. Helm refuses them at install,
+  after `apply` has already written the stack's Secrets. `diff` does not
+  check for them yet. A cluster admin applies such a stack.
+
+Give a person one namespace:
+
+```bash
+kubectl create namespace notes
+```
+
+```bash
+kubectl -n notes create rolebinding alice-edit --clusterrole=edit --user=alice@example.com
+```
+
+Check what they may do before they try:
+
+```bash
+kubectl auth can-i --list --namespace notes --as alice@example.com
+```
+
+### When the cluster refuses
+
+`apply` and `update` print the cluster's own words: the user, the verb and
+the object. They print it even when the request carried a Secret, because a
+refusal never quotes an object's contents. Two examples from the run:
+
+- An `edit` user's apply into a namespace where they have no role, here one
+  that was not there: `helm could not read the cluster: Error: list: failed
+  to list: secrets is forbidden: User "alice" cannot list resource
+  "secrets" in API group "" in the namespace "team-z"`. Nothing was
+  changed. The message does not say whether the namespace exists: ask a
+  cluster admin to create it and bind your role there.
+- A `view` user's diff: `helm could not read the cluster: Error: list:
+  failed to list: secrets is forbidden: User "bob" cannot list resource
+  "secrets" in API group "" in the namespace "team-c"`. Nothing was changed.
+  Ask for `edit` in that namespace.
+
+### The updater
+
+Kubernetes lets someone grant only the rights they already hold. The
+updater's Role grants everything in the namespace, and its ClusterRole and
+ClusterRoleBinding belong to no namespace. So even `admin` in the namespace
+cannot create them. `apply` says so: "The updater's ClusterRole and
+ClusterRoleBinding belong to no namespace, and its Role grants everything
+in notes, so only someone with those rights can create them: a cluster
+admin applies this stack once, or set updates.runner: external and run
+differently update --due on a schedule of yours".
+
+After a cluster admin's first apply, a person with `edit` keeps running
+`diff`, `apply` and `update`. One exception: when the updater's own objects
+need changing (its window, its image, or its rights after someone edited
+them), that needs the cluster admin again.
+
+What the updater's ServiceAccount needs, measured in the run:
+
+| Its rights | What happened |
+|---|---|
+| As `apply` gives them | The CronJob started at the window's opening minute and updated the stack. |
+| The built-in `admin` role in the namespace, with no ClusterRole | It updated the stack (1.1.0 to 1.2.0). Its container database was already running, so nothing read storage classes, and the chart had no Ingress. The Role that grants everything is more than an update of that chart needed. |
+| Without Secrets | The run failed with `secrets is forbidden` in its Job's log, and the update record was not touched. Nothing else tells you, so `differently diff` names a missing or changed updater Role or binding, and `apply` puts it back. |
+
+`runner: external` needs none of this in the cluster. Your own schedule
+runs `differently update --due` with the same rights as `apply`.
+
+## On a cloud
+
+These come from each cloud's documentation and from the [Google
+Cloud](../research/cloud-readiness-gcp.md#pre-flight-checklist-for-the-first-real-run),
+[Azure](../research/cloud-readiness-azure.md#roles) and
+[AWS](../research/cloud-readiness-aws.md#permissions) readiness pages. None
+has been run with a narrow account yet. For a person's first run, the
+project's or account's owner role is the honest answer.
+
+| Command | Google Cloud | Azure | AWS |
+|---|---|---|---|
+| `differently cloud diff`, `cloud render`, the managed needs in `diff` | `roles/viewer`, plus `roles/storage.objectViewer` on the state bucket, which `roles/viewer` does not read | Reader on the resource group, plus Storage Blob Data Reader on the state account | `ReadOnlyAccess` |
+| `differently cloud apply` | `roles/owner`, or the [narrower set](../research/cloud-readiness-gcp.md#pre-flight-checklist-for-the-first-real-run): service usage, container, network and IAM administration | Owner, or Contributor with User Access Administrator. Contributor alone fails at the first role assignment. | `AdministratorAccess`, or the [narrower actions](../research/cloud-readiness-aws.md#permissions) |
+| `differently apply` with managed needs | `roles/editor` and `roles/resourcemanager.projectIamAdmin`: `apply` creates a service account for each stack and grants it roles | Contributor and Role Based Access Control Administrator on the resource group, plus Storage Blob Data Contributor on the state account | `AdministratorAccess`: `apply` creates an IAM role for each stack |
+| `differently cloud inventory`, the console's **Cloud resources** | `roles/cloudasset.viewer` on each project, with Cloud Asset Inventory turned on. Turning it on takes `roles/serviceusage.serviceUsageAdmin`. | Reader | `ec2:DescribeRegions` and `tag:GetResources` |
+| The cluster's API, for everything [above](#on-a-kubernetes-cluster) | A GKE IAM role, or Kubernetes RBAC bound to the Google account | Azure Kubernetes Service RBAC roles, or Kubernetes RBAC | An EKS access entry with a Kubernetes access policy |
+
+A GitHub Actions workflow's identities are in [GitHub
+Actions](../stacks/ci.md#the-rights).
+
+## What has not been checked
+
+- A narrow Google Cloud, Azure or AWS account for any command above.
+- GKE's own IAM roles, such as Kubernetes Engine Developer, mapped onto the
+  Kubernetes rights in the table. The run used plain Kubernetes RBAC on kind.
+- The updater's cloud identity for a stack with managed needs, under a
+  narrowed ServiceAccount.
