@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Stop and start, snapshots and fork on a GKE cluster `cloud apply`
+  creates.** With `runtime.opensandbox` on a Google Cloud target,
+  `differently cloud apply` creates an Artifact Registry repository for
+  sandbox disks, lets nodes read it, and installs a job that keeps a
+  one-hour push sign-in fresh through Workload Identity, with no service
+  account key. A pool on that cluster offers `lifecycle.stop-start`,
+  `snapshots.disk` and `fork`. Run on GKE on 2026-12-10; AWS and Azure
+  targets get no registry yet
+  ([the snapshot registry](docs/guides/infrastructure-file.md#the-snapshot-registry-on-google-cloud)).
+
 - **A page for choosing where sandboxes run.**
   [Choose where sandboxes run](docs/guides/sandbox-choices.md) says which
   features each choice gives (a cluster from `differently cloud apply`, the

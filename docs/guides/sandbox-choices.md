@@ -16,7 +16,7 @@ choosing.
 | Run commands and move files | `exec`, `files` | Every pool |
 | Output as it is produced | `exec.stream` | OpenSandbox pools (others return it at the end) |
 | No way out to the internet, or only to named hosts | `network.egress-control` | OpenSandbox with `egress: none` or `allowlist`; Freestyle with `none` |
-| Keep the disk between sessions, free the machine meanwhile | `lifecycle.stop-start` | OpenSandbox on Kubernetes with a snapshot registry; Daytona; Freestyle |
+| Keep the disk between sessions, free the machine meanwhile | `lifecycle.stop-start` | OpenSandbox on Kubernetes with a snapshot registry, which `differently cloud apply` sets up on Google Cloud; Daytona; Freestyle |
 | Come back to running processes | `lifecycle.pause-resume` | One Docker host; OpenSandbox Fast Sandbox; Freestyle |
 | Save a disk and start copies of it | `snapshots.disk`, `fork` | One Docker host; OpenSandbox on Kubernetes with a snapshot registry; Fast Sandbox; Daytona; Freestyle |
 | A URL for a port inside the sandbox | `ports.expose` | OpenSandbox with its ingress gateway and `ports: signed`; Daytona; Freestyle |
@@ -30,7 +30,7 @@ running somewhere weaker.
 
 ## What each choice gives
 
-| | Cluster from `differently cloud apply` | Same cluster, with a snapshot registry and the ingress gateway | Fast Sandbox on KVM nodes | One Docker host | Freestyle | Daytona |
+| | Cluster from `differently cloud apply` on AWS or Azure | On Google Cloud, or any cluster with a snapshot registry; port URLs also need the ingress gateway | Fast Sandbox on KVM nodes | One Docker host | Freestyle | Daytona |
 |---|---|---|---|---|---|---|
 | Isolation | Container | Container | microVM | Container | microVM | Container |
 | Commands, streamed output, files | Yes | Yes | Yes | Yes | Yes, output at the end | Yes, output at the end, no stdin |
@@ -42,23 +42,26 @@ running somewhere weaker.
 | Runs in | Your account | Your account | Your account | Your machine | Freestyle's cloud | Daytona's cloud |
 | You operate | The cluster | The cluster, a registry, a gateway with DNS and TLS | The cluster and KVM nodes | One machine | An account | An account |
 
-Two columns describe the same cluster. `differently cloud apply` with
-`runtime.opensandbox` installs OpenSandbox's Kubernetes runtime and nothing
-beside it, so its pool is registered with `exec`, `exec.stream` and `files`.
-The second column is what the same runtime does once you add:
+The first two columns are the same runtime. `differently cloud apply` with
+`runtime.opensandbox` installs OpenSandbox's Kubernetes runtime. On AWS and
+Azure it installs nothing beside it, so register the pool with `exec`,
+`exec.stream` and `files`. The second column is what the runtime does with:
 
 - **A snapshot registry**: an OCI registry the nodes can push to and pull
   from (Artifact Registry, ECR, Azure Container Registry, Harbor), set as
   OpenSandbox's `controller.snapshot.registry`. Stopping a sandbox commits
   its disk there and frees the pod. It turns on stop and start, disk
-  snapshots and fork.
+  snapshots and fork. On a Google Cloud target `cloud apply` creates one in
+  Artifact Registry and sets OpenSandbox up to use it
+  ([how](infrastructure-file.md#the-snapshot-registry-on-google-cloud)), so
+  leave the pool's `features` empty there.
 - **The ingress gateway**: OpenSandbox's `ingress-gateway` chart with signing
   keys, a DNS name and TLS, and `ports: signed` on the pool. It turns on
   port URLs.
 
-Both are set up by hand today
+On AWS and Azure the registry is set up by hand today, and the gateway is
+set up by hand on every cloud
 ([the steps](opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)).
-`differently cloud apply` does not install either yet.
 
 Pools combine. An installation can hold a private pool on its own cluster
 and an external pool on Freestyle or Daytona
@@ -72,7 +75,7 @@ cloud's documents say it works, and nobody has tried it with Differently.
 
 | | Containers, as `cloud apply` installs | Snapshot registry and gateway | microVMs (Fast Sandbox) | Run with Differently |
 |---|---|---|---|---|
-| Google Cloud (GKE) | Yes | By hand; Artifact Registry is the natural registry | Only on a node pool created with nested virtualization, on Intel series; not E2, not Arm. Slower for CPU work, and outside Google's support. Autopilot is not recommended | Containers: `v0.1.0-rc.11` on 2026-12-10 ([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)). Registry, gateway and microVMs: not run |
+| Google Cloud (GKE) | Yes | The registry comes with `cloud apply` (Artifact Registry); the gateway by hand | Only on a node pool created with nested virtualization, on Intel series; not E2, not Arm. Slower for CPU work, and outside Google's support. Autopilot is not recommended | Containers: `v0.1.0-rc.11` on 2026-12-10 ([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)). Stop and start, snapshots and fork with the registry `cloud apply` creates: 2026-12-10 ([the run](../../test/opensandbox/README.md#stop-start-snapshots-and-fork-on-gke-december-10-2026)). Gateway and microVMs: not run |
 | AWS (EKS) | Yes. The install wizard does not serve AWS; `differently cloud opensandbox` and the chart do | By hand; ECR is the natural registry | Bare-metal instances are the tested platform for Firecracker; nested virtualization on newer Intel sizes is a development setup. Not on Fargate | Nothing has run on EKS |
 | Azure (AKS) | Yes | By hand; Azure Container Registry | Sizes that list nested virtualization (Dsv6), which Microsoft does not officially support for KVM. AKS Pod Sandboxing is not KVM and cannot run Fast Sandbox | Not on AKS. On Azure VMs with k3s: the end-to-end suite with the registry and the gateway, and Fast Sandbox live (2026-10-29) |
 | One Linux VM or bare metal | Yes | Yes, a registry on the machine | Yes where the machine has KVM | The Azure VM runs above |
@@ -122,9 +125,9 @@ answer before one exists.
    say which of those needs its pools meet.
 3. Say plainly what a choice does not give. A cluster from
    `differently cloud apply` runs commands and holds files, with egress
-   rules. It has no stop and start, snapshots, fork or port URLs until a
-   snapshot registry and the gateway are added, and no microVMs without KVM
-   nodes.
+   rules. On Google Cloud it also stops and starts, snapshots and forks; on
+   AWS and Azure those wait for a snapshot registry. No cluster has port
+   URLs until the gateway is added, or microVMs without KVM nodes.
 4. Offer the smallest option that meets the needs, then what it costs to
    operate: an account for Freestyle or Daytona, one machine, or a cluster
    with a registry and a gateway.

@@ -109,6 +109,58 @@ resource "google_container_node_pool" "nodes" {
   depends_on = [google_project_iam_member.nodes]
 }
 
+# Where OpenSandbox keeps the disk of a stopped sandbox and its snapshots.
+resource "google_artifact_registry_repository" "snapshots" {
+  location      = "us-central1"
+  repository_id = "differently-snapshots"
+  format        = "DOCKER"
+  description   = "Sandbox disks and snapshots of GKE cluster differently"
+  labels = {
+    differently-installation = "sandbox-demo"
+    managed-by               = "differently"
+  }
+}
+
+# Nodes pull a stopped sandbox's disk as themselves when it starts again.
+resource "google_artifact_registry_repository_iam_member" "snapshots_pull" {
+  location   = google_artifact_registry_repository.snapshots.location
+  repository = google_artifact_registry_repository.snapshots.name
+  role       = "roles/artifactregistry.reader"
+  member     = google_service_account.nodes.member
+}
+
+# OpenSandbox pushes with a registry sign-in from a Secret, so a job in the
+# cluster keeps a one-hour token of this account there. It may write to
+# this one repository and nothing else, and only the job's Kubernetes
+# service account may act as it.
+resource "google_service_account" "snapshots" {
+  account_id   = "differently-snapshots"
+  display_name = "Pushes sandbox snapshots of GKE cluster differently"
+}
+
+resource "google_artifact_registry_repository_iam_member" "snapshots_push" {
+  location   = google_artifact_registry_repository.snapshots.location
+  repository = google_artifact_registry_repository.snapshots.name
+  role       = "roles/artifactregistry.writer"
+  member     = google_service_account.snapshots.member
+}
+
+resource "google_service_account_iam_member" "snapshots_identity" {
+  service_account_id = google_service_account.snapshots.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:REPLACE_WITH_SERVICE_PROJECT_ID.svc.id.goog[opensandbox-system/opensandbox-snapshot-token]"
+
+  # The workload identity pool exists once the project has a cluster with it.
+  depends_on = [google_container_cluster.cluster]
+}
+
+# The job asks for a fresh token of its own account each time it runs.
+resource "google_service_account_iam_member" "snapshots_token" {
+  service_account_id = google_service_account.snapshots.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = google_service_account.snapshots.member
+}
+
 output "cluster_id" {
   value = google_container_cluster.cluster.id
 }

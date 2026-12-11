@@ -248,6 +248,42 @@ together. For a missing AWS cluster, diff and apply with `--add-only` say so
 and do nothing; on a present one they add tags, connect kubectl and install
 OpenSandbox as on the other clouds.
 
+## The snapshot registry on Google Cloud
+
+OpenSandbox's Kubernetes runtime stops a sandbox by committing its disk to
+an OCI registry and freeing the pod, and starts it again from there;
+snapshots and fork use the same registry. On a Google Cloud target with
+`runtime.opensandbox`, `differently cloud apply` sets that up:
+
+- **An Artifact Registry repository** `CLUSTER-snapshots` in the target's
+  region. The node service account may read it, so a started sandbox is
+  pulled the way any image is.
+- **A service account** `CLUSTER-snapshots` that may write to that
+  repository and nothing else. Only the Kubernetes service account
+  `opensandbox-system/opensandbox-snapshot-token` may act as it, through
+  Workload Identity. No key is created.
+- **A CronJob** `opensandbox-snapshot-token`. OpenSandbox pushes with a
+  registry sign-in from a Secret and knows no cloud identity, so every 15
+  minutes the job asks for a one-hour token of that account and writes it to
+  Secret `opensandbox-snapshot-push` in namespace `opensandbox`. If the job
+  stops, a stop or snapshot fails an hour later with the registry's refusal;
+  `kubectl -n opensandbox-system get cronjob,job` shows it.
+
+Install Differently's chart with `opensandbox.runtime=kubernetes` and leave
+`opensandbox.features` empty: the pool then offers `lifecycle.stop-start`,
+`snapshots.disk` and `fork`, which `differently capabilities` lists.
+
+It ran on 2026-12-10 ([the run](../../test/opensandbox/README.md#stop-start-snapshots-and-fork-on-gke-december-10-2026)).
+What to know:
+
+- A snapshot is the container's disk. Running processes end at a stop.
+- Images stay in the repository after their sandbox is deleted. Nothing
+  removes them yet; an Artifact Registry cleanup policy can.
+  `differently cloud destroy` deletes the repository with everything in it.
+- `apply --add-only` creates no repository, so it installs OpenSandbox
+  without one. A cluster that already had OpenSandbox is left as it is.
+- AWS and Azure targets get no registry yet.
+
 ## An existing network
 
 Many companies do not let a tool create its own network: the network team

@@ -248,10 +248,10 @@ Questions that decide between options:
   reason, instead of getting a cluster planned for it.
 - **Which features do the sandboxes need?** A pool has only what its
   backend was installed with. A cluster from `differently cloud apply` runs
-  commands and holds files, with egress rules; stop and start, snapshots,
-  fork and port URLs need a snapshot registry and OpenSandbox's ingress
-  gateway added to it, and microVMs need nodes with KVM, or a pool on
-  Freestyle. Ask whether sessions come back later, need a URL, need a
+  commands and holds files, with egress rules. On Google Cloud it also
+  stops and starts, snapshots and forks; on AWS and Azure those need a
+  snapshot registry added. Port URLs need OpenSandbox's ingress gateway,
+  and microVMs need nodes with KVM, or a pool on Freestyle. Ask whether sessions come back later, need a URL, need a
   kernel of their own, or must stay in the person's account, then read
   [choose where sandboxes run](sandbox-choices.md) and say what the option
   you offer does not give. On a running installation,
