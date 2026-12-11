@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.12] — release candidate
+
 ### Added
 
 - **Stop and start, snapshots and fork on a GKE cluster `cloud apply`
