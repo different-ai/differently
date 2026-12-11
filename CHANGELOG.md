@@ -6,6 +6,53 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.12] — release candidate
+
+### Added
+
+- **Stop and start, snapshots and fork on a GKE cluster `cloud apply`
+  creates.** With `runtime.opensandbox` on a Google Cloud target,
+  `differently cloud apply` creates an Artifact Registry repository for
+  sandbox disks, lets nodes read it, and installs a job that keeps a
+  one-hour push sign-in fresh through Workload Identity, with no service
+  account key. A pool on that cluster offers `lifecycle.stop-start`,
+  `snapshots.disk` and `fork`. Run on GKE on 2026-12-10; AWS and Azure
+  targets get no registry yet
+  ([the snapshot registry](docs/guides/infrastructure-file.md#the-snapshot-registry-on-google-cloud)).
+
+- **A page for choosing where sandboxes run.**
+  [Choose where sandboxes run](docs/guides/sandbox-choices.md) says which
+  features each choice gives (a cluster from `differently cloud apply`, the
+  same with a snapshot registry and the ingress gateway, Fast Sandbox, one
+  Docker host, Freestyle, Daytona), what turns the rest on, where each cloud
+  stops and what has run. The agents guide and the skill tell an agent to
+  ask what the sandboxes need and to say what an option does not give.
+
+### Changed
+
+- **CI is a quick run, and the slow checks run apart from it.** A pull
+  request, a release prep pull request, the `pre-release` into `main` pull
+  request and a release tag wait only for `ci.yml`: format, vet, the Go
+  tests without the race detector on five runners, the chart and Compose
+  lints, the stack people install started once, the console and the SDKs.
+  The race detector, Postgres, the end-to-end suite, the kind clusters, the
+  published image and the image builds are `deep.yml`: `make deep` starts
+  it for a branch or a tag, and it runs each night on `pre-release` and
+  after a push to `main`. Its result is the `deep checks` status on the
+  commit, and a failed nightly run opens an issue. A release prep pull
+  request that only renames the release waits for half a minute, and
+  `release.yml` runs its checks and its four builds side by side
+  ([what CI runs](docs/maintaining.md#what-ci-runs)).
+- **The CLI no longer sends you to the console.** A command that finds no
+  server on this machine now says to start `differently-server --dev` in
+  another terminal. It used to say to run `differently console`, which
+  opens a window. `differently doctor -o json` gives the same command as
+  its next step. `differently --help` starts with commands that stay in
+  the terminal, `differently discover` suggests
+  `differently run -- echo hello`, and the install script ends with
+  `differently run` and `differently-server --dev`. `differently console`
+  works as before, for you or for an agent that shows you a screen.
+
 ## [0.1.0-rc.11] — release candidate
 
 ### Added

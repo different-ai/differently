@@ -123,7 +123,7 @@ have a DNS entry and either automatic updates or GitHub Actions.
 | Try sandboxes or the console | `differently run -- echo hello`, then `differently console` | Task A |
 | Call sandboxes from code | TypeScript, Python or Go SDK, or HTTP | Task B |
 | Isolated sandboxes on one trusted machine | [One Docker host](https://different-ai.github.io/differently/docs/deploy/docker/index.md): one Compose file | Task C |
-| A sandbox service for a team | One Linux VM, a Kubernetes cluster, or `differently cloud apply` | Task C |
+| A sandbox service for a team | One Linux VM, a Kubernetes cluster, or `differently cloud apply`. First ask what the sandboxes need (sessions that come back, a URL, a kernel of their own, staying in their account): a pool has only what its backend was installed with. [What each choice gives](https://different-ai.github.io/differently/docs/guides/sandbox-choices/index.md) | Task C |
 | Look at or change a running installation | `differently console -o json`, `differently capabilities` | Task D |
 | Deploy an application from its Helm chart | A stack, on a cluster or with no cluster | Task E |
 | Have new releases install themselves | `updates.auto` with a version range | Task F |

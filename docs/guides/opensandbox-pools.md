@@ -7,6 +7,8 @@ runtime (Docker, Kubernetes, or Firecracker microVMs with Fast Sandbox), and
 register it as a pool. Differently adds tenancy, scoped keys, quotas and fair
 queueing, policy-gated placement, audit and the trust report on top.
 Background: the [OpenSandbox spike](../research/opensandbox-spike.md).
+To decide between runtimes and providers first, read
+[choose where sandboxes run](sandbox-choices.md).
 
 > Status: checked live against OpenSandbox release 1.2.0 with `execd`
 > release-1.2.0, through the adapter's live test and the end-to-end suite:

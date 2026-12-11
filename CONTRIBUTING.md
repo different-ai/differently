@@ -64,6 +64,11 @@ gh pr create --base pre-release
    required checks (CI, code scanning, code quality) and **squash-merge** it.
    `main` needs one approval: CI's `approve when CI passes` job gives it once
    every CI job is green (a new push dismisses it), so no person has to.
+   CI is the quick run; the slow checks (race detector, Postgres, end to end,
+   clusters) run apart from it, each night on `pre-release` and when you
+   start them with `make deep`, so read the `deep checks` status of the
+   commit before a release that is to be accepted
+   ([the deep checks](docs/maintaining.md#the-deep-checks)).
    `main` also requires linear history and signed commits, and GitHub signs
    the squash commit. Tag `vX.Y.Z` on the resulting `main` commit.
 3. The `sync-pre-release` workflow then merges `main` back into
@@ -95,7 +100,8 @@ make test             # Go unit and integration tests with -race
 make test-postgres    # store conformance and server acceptance tests against Postgres (a throwaway container, or DIFFERENTLY_TEST_POSTGRES_URL)
 make sdk-test         # TypeScript and Python SDK tests
 make helm-lint        # chart lint and template against ci/ value sets
-make verify           # everything CI runs
+make verify           # what CI's quick run does, with the race detector on
+make deep REF=my-branch  # start the slow checks on GitHub (race, Postgres, end to end, clusters)
 make dev              # run the server in dev mode (no isolation!)
 ```
 

@@ -199,6 +199,9 @@ commands that take it are in `next`; the stack stays `ok` while the version
 it runs is healthy. `doctor` lists the setup file's sign-ins in `signIns`,
 and each one that fails is a `sign-in-failed` reason, with the commands
 that fix it in `next` when the caller runs them, not a cluster admin.
+When no server answers on this machine, `next` holds
+`differently-server --dev`. That command keeps running, so start it in the
+background. It opens no window.
 `differently version -o json` gives the CLI's version and commit. A
 command in `next` that costs money, such as `differently cloud apply --yes`,
 still needs the person's yes first. In a checkout of the repository,
@@ -243,6 +246,16 @@ Questions that decide between options:
   want a cluster, write `runsOn: ecs`, `cloud-run` or `container-apps` in
   the stack: a stack whose chart cannot run there is then refused with the
   reason, instead of getting a cluster planned for it.
+- **Which features do the sandboxes need?** A pool has only what its
+  backend was installed with. A cluster from `differently cloud apply` runs
+  commands and holds files, with egress rules. On Google Cloud it also
+  stops and starts, snapshots and forks; on AWS and Azure those need a
+  snapshot registry added. Port URLs need OpenSandbox's ingress gateway,
+  and microVMs need nodes with KVM, or a pool on Freestyle. Ask whether sessions come back later, need a URL, need a
+  kernel of their own, or must stay in the person's account, then read
+  [choose where sandboxes run](sandbox-choices.md) and say what the option
+  you offer does not give. On a running installation,
+  `differently capabilities -o json` lists each pool's features.
 - **Updates or GitHub Actions, for a stack?** Automatic updates install the
   chart author's new releases inside a window, with no pull request. GitHub
   Actions changes the stack only when a change to the setup file merges. A
@@ -404,7 +417,7 @@ TypeScript (Node.js 20 or newer). The package is not on npm yet, so install
 it from a checkout:
 
 ```bash
-git clone --depth 1 --branch v0.1.0-rc.11 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.12 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```
@@ -421,7 +434,7 @@ await sandbox.delete();
 Python (3.9 or newer). Use a fresh virtual environment and the same tag as the server. The distribution is `differently-sdk` and the import is `differently`. The PyPI project named `differently` belongs to another publisher.
 
 ```bash
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.11#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.12#subdirectory=sdk/python"
 ```
 
 ```python

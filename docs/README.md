@@ -22,6 +22,7 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 | [Keep an installation in version control](guides/installation.md) | One `differently.yaml` as the source of an installation: `differently init`, `open` and `installation`, how commands find the file, and where generated output goes |
 | [Keep the setup in a file](guides/setup-file.md) | `differently diff` and `differently apply`: pools, policies, templates, organizations, projects and quotas in a file in your repository |
 | [Keep the clusters in a file](guides/infrastructure-file.md) | `differently cloud diff` and `differently cloud apply`: one cluster shape for Google Cloud, Azure and AWS targets in `differently.yaml`, deployed as each cloud's native files through the signed-in cloud CLIs |
+| [Choose where sandboxes run](guides/sandbox-choices.md) | Which features each runtime and provider gives, what turns the rest on, and where each cloud stops. |
 | [OpenSandbox pools](guides/opensandbox-pools.md) | The default private runtime, and how to register an OpenSandbox server that you or someone else runs |
 | [The local console](guides/local-console.md) | How `differently console` opens its own window, the session link, and the address of every screen |
 | [Admin console](../console/README.md) | The separate admin app, as static files on any host or on Node with Better Auth sign-in, with CORS and how to reach a private Differently |

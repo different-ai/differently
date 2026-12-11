@@ -289,7 +289,6 @@ differently diff shows what would change, and differently apply changes it.
 
 Start here:
   differently run -- echo hello  Run one command in a new sandbox, then delete the sandbox
-  differently console --start    Open the local console at its tour
   differently sandbox launch     Choose a pool and see where the sandbox is placed
   differently discover           List what your signed-in cloud tools can reach
   differently diff               Show what apply would change, and change nothing
@@ -364,14 +363,20 @@ func projectHint(err error) string {
 		"otherwise pick one from 'differently project list' with --project ID, or save it with: differently login --project ID"
 }
 
+// localServerCommand keeps a local server running from a terminal. What the
+// CLI says after a command that found no server names it and never the
+// console: the console is a window, and a person or an agent who typed a
+// command has not asked for one.
+const localServerCommand = "differently-server --dev"
+
 // startHint says how to get a server when nothing answers on this machine,
 // which is what a first run without one looks like.
 func startHint(err error, url string) string {
 	if !errors.Is(err, syscall.ECONNREFUSED) || !isLoopbackURL(url) {
 		return ""
 	}
-	return "nothing is listening at " + url + ". Start a local server with: differently console\n" +
-		"It stops when you close the console. Or run one yourself: differently-server --dev"
+	return "nothing is listening at " + url + ". Start a local server in another terminal with: " + localServerCommand + "\n" +
+		"It runs until you stop it with Ctrl-C."
 }
 
 // reportError prints a failed command's error. API errors show their code and

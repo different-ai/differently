@@ -41,6 +41,9 @@ type infraFile struct {
 	// why (infra_clusterless.go). nil for the older infrastructure.yaml,
 	// which describes clusters and holds no stacks: each target has one.
 	clusterNeed func(ctx context.Context, t infraTarget) (bool, string)
+	// addOnly is apply --add-only: the create commands make no snapshot
+	// registry, so OpenSandbox is installed without one.
+	addOnly bool
 	// offCluster says what to write so that a target needs no cluster,
 	// when only what its stacks ask needs one: "" otherwise.
 	offCluster func(ctx context.Context, t infraTarget) string
@@ -325,6 +328,8 @@ type infraAction struct {
 	Commands    [][]string `json:"commands,omitempty"`
 	OpenSandbox string     `json:"openSandbox,omitempty"`
 	Ingress     string     `json:"ingress,omitempty"`
+	// snapshots is the registry the OpenSandbox step sets up pushing to.
+	snapshots *openSandboxSnapshots
 	// cloud and ingress are what the Ingress step installs with.
 	cloud   string
 	ingress infraIngress
@@ -666,7 +671,7 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 			Commands:    create,
 		})
 		if f.Runtime.OpenSandbox {
-			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
+			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context, infraGKESnapshots(f, t)))
 		}
 		if f.Runtime.Ingress != nil {
 			p.Actions = append(p.Actions, f.ingressAction(t, p.Context))
@@ -711,13 +716,13 @@ func planInfraTarget(ctx context.Context, f infraFile, t infraTarget) infraTarge
 	}
 	if f.Runtime.OpenSandbox {
 		if !connected {
-			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
+			p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context, infraGKESnapshots(f, t)))
 		} else {
 			switch runtime, err := infraOpenSandboxPresent(ctx, p.Context); {
 			case err != nil:
 				p.Problem = "Could not check OpenSandbox on " + p.Context + ": " + toolProblem(err)
 			case !runtime:
-				p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context))
+				p.Actions = append(p.Actions, infraOpenSandboxAction(p.Context, infraGKESnapshots(f, t)))
 			}
 		}
 	}
@@ -884,11 +889,16 @@ func describeState(state string) string {
 	return strings.ToLower(state)
 }
 
-func infraOpenSandboxAction(kubeContext string) infraAction {
+func infraOpenSandboxAction(kubeContext string, snapshots *openSandboxSnapshots) infraAction {
+	description := "Install OpenSandbox " + openSandboxRelease.Version + " on " + kubeContext
+	if snapshots != nil {
+		description += ", keeping stopped sandboxes and snapshots in " + snapshots.Registry
+	}
 	return infraAction{
-		Description: "Install OpenSandbox " + openSandboxRelease.Version + " on " + kubeContext + " (skipped if its server is already there)",
-		Commands:    openSandboxReview(kubeContext),
+		Description: description + " (skipped if its server is already there)",
+		Commands:    openSandboxReview(kubeContext, snapshots),
 		OpenSandbox: kubeContext,
+		snapshots:   snapshots,
 	}
 }
 
@@ -1109,7 +1119,7 @@ func runInfraAction(ctx context.Context, action infraAction, progress func(strin
 			progress("OpenSandbox is already installed")
 			return nil
 		}
-		return installOpenSandbox(ctx, action.OpenSandbox, progress)
+		return installOpenSandbox(ctx, action.OpenSandbox, action.snapshots, progress)
 	}
 	if action.Ingress != "" {
 		return installIngress(ctx, action.Ingress, action.cloud, false, action.ingress, progress)
@@ -1242,6 +1252,7 @@ installed OpenTofu or Terraform in plain words.`,
 			if err != nil {
 				return err
 			}
+			f.addOnly = addOnly
 			plan, err := planInfra(cmd.Context(), f, target)
 			if err != nil {
 				return err
@@ -1311,6 +1322,7 @@ node group.`,
 			if err != nil {
 				return err
 			}
+			f.addOnly = addOnly
 			plan, err := planInfra(cmd.Context(), f, target)
 			if err != nil {
 				return err
