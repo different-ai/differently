@@ -424,3 +424,56 @@ func TestSnapshotRegistryOnlyWhereItIsRendered(t *testing.T) {
 		t.Fatal("the account ID is longer than 30 characters")
 	}
 }
+
+// The job's script, run with a curl that answers like the metadata server,
+// the IAM Credentials API and the Kubernetes API: it writes a sign-in for
+// the registry's host into the Secret and prints no token.
+func TestOpenSandboxTokenScriptWritesTheSecret(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	fake := `#!/bin/sh
+case "$*" in
+*computeMetadata*) printf '{"access_token":"meta-token-1","expires_in":3599,"token_type":"Bearer"}' ;;
+*generateAccessToken*) printf '{\n  "accessToken": "fresh-token-2",\n  "expireTime": "2026-12-11T00:00:00Z"\n}\n' ;;
+*"-X PUT"*) cat > /dev/null; printf 404 ;;
+*"-X POST"*) cat > "` + dir + `/body"; printf 201 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", openSandboxTokenScript)
+	cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "ACCOUNT=snap@p1.iam.gserviceaccount.com", "HOST=us-central1-docker.pkg.dev", "SECRET=" + openSandboxPushSecret, "NAMESPACE=" + openSandboxSandboxes}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if strings.Contains(string(out), "token-") {
+		t.Fatalf("the script printed a token: %s", out)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secret struct {
+		Type     string
+		Metadata struct{ Name, Namespace string }
+		Data     map[string]string
+	}
+	if err := json.Unmarshal(raw, &secret); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	config, _ := base64.StdEncoding.DecodeString(secret.Data[".dockerconfigjson"])
+	var docker struct {
+		Auths map[string]struct{ Auth string }
+	}
+	if err := json.Unmarshal(config, &docker); err != nil {
+		t.Fatalf("%v: %s", err, config)
+	}
+	auth, _ := base64.StdEncoding.DecodeString(docker.Auths["us-central1-docker.pkg.dev"].Auth)
+	if secret.Type != "kubernetes.io/dockerconfigjson" || secret.Metadata.Name != openSandboxPushSecret || secret.Metadata.Namespace != openSandboxSandboxes || string(auth) != "oauth2accesstoken:fresh-token-2" {
+		t.Fatalf("secret %+v with sign-in %q", secret.Metadata, auth)
+	}
+}
