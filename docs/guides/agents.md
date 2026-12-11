@@ -246,6 +246,16 @@ Questions that decide between options:
   want a cluster, write `runsOn: ecs`, `cloud-run` or `container-apps` in
   the stack: a stack whose chart cannot run there is then refused with the
   reason, instead of getting a cluster planned for it.
+- **Which features do the sandboxes need?** A pool has only what its
+  backend was installed with. A cluster from `differently cloud apply` runs
+  commands and holds files, with egress rules; stop and start, snapshots,
+  fork and port URLs need a snapshot registry and OpenSandbox's ingress
+  gateway added to it, and microVMs need nodes with KVM, or a pool on
+  Freestyle. Ask whether sessions come back later, need a URL, need a
+  kernel of their own, or must stay in the person's account, then read
+  [choose where sandboxes run](sandbox-choices.md) and say what the option
+  you offer does not give. On a running installation,
+  `differently capabilities -o json` lists each pool's features.
 - **Updates or GitHub Actions, for a stack?** Automatic updates install the
   chart author's new releases inside a window, with no pull request. GitHub
   Actions changes the stack only when a change to the setup file merges. A
