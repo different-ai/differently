@@ -147,3 +147,39 @@ nothing else. It has not been repeated.
 Not run there: the end-to-end suite, the install wizard's deploy, a node
 drain, snapshots and port URLs, and what a sandbox with `egress: public`
 reaches inside the cluster.
+
+## Stop, start, snapshots and fork on GKE, December 10, 2026
+
+Run by hand with the CLI built from the branch that adds the snapshot
+registry, and the chart with the published server image of `v0.1.0-rc.11`,
+in a Google Cloud project that held nothing else. It has not been repeated.
+
+- **The cluster.** `differently cloud apply` took 13 minutes and created,
+  beside what the run above lists, the Artifact Registry repository
+  `differently-snapshots`, the service account that pushes to it and their
+  rights. The install's first run of the job `opensandbox-snapshot-token`
+  finished in 15 seconds and wrote Secret `opensandbox-snapshot-push`; the
+  controller ran with `--snapshot-registry` and `--snapshot-push-secret`.
+- **The pool.** With `opensandbox.features` left empty,
+  `differently capabilities` listed `lifecycle.stop-start`,
+  `persistence.disk`, `snapshots.disk` and `fork`.
+- **Stop and start.** A sandbox wrote a file and was stopped: 26 seconds the
+  first time, 9 the second. OpenSandbox's commit job pushed the disk from a
+  node on Container-Optimized OS, and the pod was gone. Start took 5 to 6
+  seconds, the pod ran the image from Artifact Registry, pulled as the node,
+  and the file was there. A second stop and start kept a second line.
+- **Snapshot and fork.** A disk snapshot was ready in 9 seconds, and a fork
+  of the sandbox, 9 seconds, held the file.
+- **Renewal.** The scheduled job ran at the next quarter hour, in 4
+  seconds, and replaced the Secret; a stop and start around it worked.
+- **What stays.** The repository held the images of every stop and snapshot
+  after the sandboxes were deleted.
+- **Teardown.** `differently cloud destroy gcp` deleted the repository with
+  its images, the accounts, the cluster and the network. This machine's
+  connection dropped twice during it, and running the same command again
+  each time finished the job; the project was checked afterwards and held
+  no cluster, disk, repository, service account or bucket of the run.
+
+Not run: a stop more than an hour after the renewals end (what a stopped
+job would cause), a sandbox larger than a few megabytes of changes,
+a stop while the node is replaced, and the end-to-end suite.
