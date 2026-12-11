@@ -710,7 +710,7 @@ func TestInfraApplyNeedsYes(t *testing.T) {
 		// The tool's plan is shown in plain words, with what apply does first.
 		planned := strings.Contains(out, "  > create GKE cluster differently\n  > create node pool differently\n  > create network differently\n  > create subnet differently\n  > create 2 supporting resources (1 project iam member, 1 service account)\n") &&
 			strings.Contains(out, "+ Create the state bucket differently-sandbox-eu-gcp-demo-project-state") &&
-			strings.Contains(out, "gcloud services enable container.googleapis.com compute.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com --project=demo-project --quiet") &&
+			strings.Contains(out, "gcloud services enable container.googleapis.com compute.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com artifactregistry.googleapis.com iamcredentials.googleapis.com --project=demo-project --quiet") &&
 			strings.Contains(out, "with OpenTofu 1.13.11 (state: gs://differently-sandbox-eu-gcp-demo-project-state/cluster/cluster/default.tfstate)")
 		if deploys != planned || deploys == strings.Contains(out, "gcloud container clusters create") {
 			t.Fatalf("apply %v planned the wrong steps:\n%s", args, out)

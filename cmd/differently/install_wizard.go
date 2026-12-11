@@ -270,7 +270,7 @@ func installCloudHost(ctx context.Context, cloud string, selected installCloudSe
 					" from charts built into this CLI: its CRDs, controller and API server in " + openSandboxSystem + ", sandboxes in namespace " + openSandboxSandboxes +
 					", images from Docker Hub pinned by digest, and a generated API key kept in a Secret. Sandboxes are containers that share the node's kernel. " +
 					"It uses the cluster's existing nodes and creates no load balancer. Takes a few minutes.",
-				Cluster: target.Name, Location: target.Region, Context: target.Context, Commands: openSandboxReview(target.Context)})
+				Cluster: target.Name, Location: target.Region, Context: target.Context, Commands: openSandboxReview(target.Context, nil)})
 		}
 	}
 	return host
