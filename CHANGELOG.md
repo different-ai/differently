@@ -6,6 +6,14 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Changed
+
+- **The first three commands stay in the terminal.** The README, the home
+  page, the quickstart, the agents guide and the skill now give the install
+  command, `differently run -- echo hello` and `differently-server --dev`.
+  The third was `differently console`. The quickstart keeps the console as
+  its own section, for when you want a window.
+
 ## [0.1.0-rc.12] — release candidate
 
 ### Added

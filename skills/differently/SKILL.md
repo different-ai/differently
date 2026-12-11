@@ -40,7 +40,7 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 The first three commands people run are that install command,
-`differently run -- echo hello` and `differently console`.
+`differently run -- echo hello` and `differently-server --dev`.
 
 Before a command you have not run in this session, read its
 `differently COMMAND --help`. The installed CLI is right: if a command or
