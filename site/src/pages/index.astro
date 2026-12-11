@@ -134,8 +134,8 @@ differently admin trust-report`,
 const ways = [
   {
     title: 'Laptop',
-    what: 'In dev mode the CLI starts an in-memory server with a devhost pool that runs commands directly on the host, with no isolation. It is for trying the API.',
-    cmd: 'differently console',
+    what: 'Dev mode is an in-memory server with a devhost pool that runs commands directly on the host, with no isolation. It is for trying the API.',
+    cmd: 'differently-server --dev',
     status: 'Verified',
     kind: 'verified',
     href: `${base}/docs/guides/quickstart/`,
@@ -210,7 +210,7 @@ const site = 'https://different-ai.github.io/differently';
 const installCmd = `curl -fsSL ${site}/install.sh | sh`;
 const tryIt = `${installCmd}
 differently run -- echo hello
-differently console`;
+differently-server --dev`;
 const brewCmd = 'brew install different-ai/tap/differently';
 // One paragraph: the box wraps it, so hard newlines would break lines raggedly.
 const agentPrompt = `Read ${site}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.`;
@@ -685,7 +685,7 @@ const compare = [
         <div class="section-head">
           <p class="eyebrow">Get started</p>
           <h2>Three commands to a first sandbox</h2>
-          <p>They run on macOS or Linux and need no account, no cluster and no database. They install the CLI and the server, run a trusted command in a local sandbox and open the local console, where you explore placement and set up your own pools.</p>
+          <p>They run on macOS or Linux and need no account, no cluster and no database. They install the CLI and the server, run a trusted command in a local sandbox and keep a local server running for the commands that follow. When you want a window on the same installation, run <code>differently console</code>.</p>
         </div>
         <div class="panel">
           <Code code={tryIt} lang="sh" themes={{ light: 'github-light', dark: 'github-dark' }} />
