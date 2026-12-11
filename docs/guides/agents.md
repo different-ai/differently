@@ -1163,7 +1163,7 @@ branch, what to run before pushing, and where each part of the code lives.
 | Thing | Value |
 |---|---|
 | Install | `curl -fsSL https://different-ai.github.io/differently/install.sh \| sh` (macOS, Linux; amd64, arm64), or `brew install different-ai/tap/differently` |
-| First three commands | the install command, `differently run -- echo hello`, `differently console` |
+| First three commands | the install command, `differently run -- echo hello`, `differently-server --dev` |
 | Programs | `differently` (CLI) and `differently-server` |
 | Agent skill | <https://different-ai.github.io/differently/skills/differently/SKILL.md> ([Agent Skills](https://agentskills.io/specification) format) |
 | Local server | Started by `differently run` and `differently console` when no server is configured, or `differently-server --dev`. The API is at `http://localhost:8080` |
