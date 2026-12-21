@@ -120,9 +120,18 @@ For an existing cluster that will run Fast Sandbox, add a node group with a
 `.metal` type, or a nested-capable type with the CPU option in a launch
 template, and the label and taint your OpenSandbox installation expects.
 
-## 2. Database
+## 2. Namespace, and a database only for several replicas
 
-Use Amazon RDS for PostgreSQL or Aurora PostgreSQL in the same VPC:
+```sh
+kubectl create namespace differently
+```
+
+One server needs no database: the chart runs one replica by default and keeps
+its records in SQLite on a volume it creates, which needs a default StorageClass (on EKS, the EBS CSI add-on). Go on to the
+next step, and come back when the API has to stay up through the loss of a
+node.
+
+For several replicas, use Amazon RDS for PostgreSQL or Aurora PostgreSQL in the same VPC:
 
 - Allow TCP 5432 from the EKS node security group
   (`terraform output node_security_group_id`).
@@ -131,7 +140,6 @@ Use Amazon RDS for PostgreSQL or Aurora PostgreSQL in the same VPC:
 - Enable automated backups and point-in-time recovery (see [day-2.md](day-2.md)).
 
 ```sh
-kubectl create namespace differently
 kubectl -n differently create secret generic differently-database \
   --from-literal=database-url='postgres://differently:PASSWORD@<rds-endpoint>:5432/differently?sslmode=require'
 ```
@@ -159,22 +167,11 @@ kubectl -n differently create secret generic opensandbox-api-key --from-literal=
 
 ```yaml
 # values-aws.yaml
-config:
-  store: {driver: postgres}
-postgresql:
-  external:
-    existingSecret: differently-database
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   trust: private
   isolation: container                 # microvm with Fast Sandbox
   existingSecret: opensandbox-api-key
-server:
-  replicas: 3
-networkPolicy:
-  server:
-    egress:
-      databaseCIDRs: ["10.42.0.0/16"]   # VPC CIDR or the RDS subnets
 ingress:
   enabled: true
   className: alb                       # AWS Load Balancer Controller, installed separately
@@ -188,6 +185,27 @@ ingress:
 
 ```sh
 helm install dly deploy/helm/differently -n differently -f values-aws.yaml
+```
+
+This is one server with no database. For several replicas, do the database
+step above and add a second file:
+
+```yaml
+# values-aws-replicas.yaml
+config:
+  store: {driver: postgres}
+postgresql:
+  external: {existingSecret: differently-database}
+server:
+  replicas: 3
+networkPolicy:
+  server:
+    egress:
+      databaseCIDRs: ["10.42.0.0/16"]   # VPC CIDR or the RDS subnets
+```
+
+```sh
+helm install dly deploy/helm/differently -n differently -f values-aws.yaml -f values-aws-replicas.yaml
 ```
 
 With an ALB and an ACM certificate, TLS ends at the load balancer, so leave

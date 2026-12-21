@@ -39,7 +39,7 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 | [One Linux VM on any cloud](deploy/single-vm.md) | The quickest team setup, with k3s, OpenSandbox and Differently on Azure, AWS, Google Cloud or bare metal |
 | [Azure VMs serving OpenWork](deploy/azure-vms.md) | A verified two-VM install with Fast Sandbox microVMs, managed Postgres, a registry and Key Vault, and Freestyle and Daytona as external pools |
 | [Google Cloud VMs](deploy/gcp-vms.md) | The same two-VM layout on Compute Engine with Cloud SQL, Artifact Registry and Secret Manager (documented, not run) |
-| [Prerequisites](deploy/prerequisites.md) | Cluster, Postgres and an OpenSandbox server (or another backend) |
+| [Prerequisites](deploy/prerequisites.md) | For a Kubernetes installation: a cluster, a volume and an OpenSandbox server (or another backend). Postgres only for several replicas |
 | [Kubernetes (existing cluster)](deploy/kubernetes.md) | Helm install to first sandbox |
 | [AWS](deploy/aws.md), [Google Cloud](deploy/gcp.md), [Azure](deploy/azure.md) and [bare metal](deploy/bare-metal.md) | Environment-specific notes |
 | [Air-gapped](deploy/air-gapped.md) | Mirroring artifacts, no-egress operation |

@@ -12,7 +12,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
+.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary first-contact release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -112,7 +112,7 @@ helm-lint:
 	helm lint test/stacks/hello
 	go run ./cmd/differently chart check test/stacks/hello
 
-verify: fmt-check vet vocabulary release-versions test test-stores experimental sdk-test helm-lint compose-lint
+verify: fmt-check vet vocabulary first-contact release-versions test test-stores experimental sdk-test helm-lint compose-lint
 
 # The Terraform files `differently cloud render` writes for the example files
 # (its own networks, and existing ones), and the recipes of the stack charts
@@ -201,6 +201,11 @@ bucket-gateway-check:
 # The docs and the screens use the words in docs/vocabulary.md.
 vocabulary:
 	test/vocabulary/check.sh
+
+# The pages people and agents read first start with sandboxes, and none says
+# one server needs a database.
+first-contact:
+	test/first-contact/check.sh
 
 # The files that name the current release (scripts/release-prep.sh --files)
 # all name the chart's appVersion, and the changelog and the readiness page

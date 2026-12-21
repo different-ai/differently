@@ -283,11 +283,11 @@ ${link('guides/infrastructure-file/', 'the clusters and networks of AWS, Google 
 ## Deploy and operate
 
 ${link('deploy/', 'where it can run and what is tested, documented or unverified', 'Deployment overview')}
-${link('deploy/docker/', 'Postgres, OpenSandbox and Differently on one Docker host from published images: one file, docker compose up')}
+${link('deploy/docker/', 'one server and one OpenSandbox runtime on a Docker host, from one file, with no database to run: the smallest setup that isolates sandboxes')}
 - [Compose file](${ORIGIN}${BASE}/compose.yaml): the file that guide downloads, with both config files inside it
 ${link('deploy/single-vm/', 'k3s, OpenSandbox and Differently on one machine')}
 ${link('deploy/kubernetes/', 'the Helm chart on an existing cluster')}
-${link('deploy/prerequisites/', 'cluster, Postgres and a sandbox runtime')}
+${link('deploy/prerequisites/', 'what a Kubernetes installation needs: a cluster, a volume and a sandbox runtime; Postgres only for several replicas')}
 ${link('deploy/day-2/', 'upgrades, migrations, backups, drains, uninstall')}
 ${link('guides/opensandbox-pools/', 'the default private runtime and its options')}
 ${link('guides/hybrid-overflow/', 'approving Daytona or Freestyle as policy-gated external capacity')}

@@ -152,7 +152,7 @@ host name stays the same and only its DNS record changes, they need nothing.
 A restored database carries the installation ID. Every sandbox Differently
 creates is labelled with it, and the reconciler deletes any instance with
 this installation's label that has no live record
-([backup and restore](#backup-and-restore-postgresql)). Two control planes
+([backup and restore](#backup-and-restore)). Two control planes
 started from copies of the same data, with access to the same backends,
 therefore each delete the sandboxes the other created after the copy was
 taken. External providers are shared by both clouds, so this is the normal
@@ -326,9 +326,9 @@ kubectl -n differently logs -f job/dly-migrate-manual
 kubectl -n differently delete job dly-migrate-manual
 ```
 
-## Backup and restore (PostgreSQL)
+## Backup and restore
 
-PostgreSQL holds everything durable:
+The store holds everything durable, whichever driver it is:
 
 - the installation ID;
 - organizations, projects, API keys (hashes only);
@@ -347,14 +347,17 @@ Back up these alongside it:
 OpenSandbox's own state (sandboxes, snapshots, templates) is backed up, or
 not, by OpenSandbox's tooling.
 
-| Database | Backup |
+| Store | Backup |
 |---|---|
+| SQLite, the chart's default | A snapshot of the volume taken with the server scaled to zero, or SQLite's own `.backup` or `VACUUM INTO` while it runs ([the driver](../adapters/stores.md#the-sqlite-driver)) |
+| Files | A copy of the data directory taken with the server stopped ([the driver](../adapters/stores.md#the-file-driver)) |
 | Managed (RDS, Cloud SQL, Azure Flexible Server) | Automated backups with point-in-time recovery; snapshots before upgrades |
 | CloudNativePG | A `ScheduledBackup` to object storage (in recent CNPG releases through the Barman Cloud plugin), plus on-demand `Backup` before upgrades |
 | Any | Logical dump: `pg_dump --format=custom` |
 | `postgresql.embedded` (evaluation only) | `kubectl -n differently exec sts/dly-differently-postgresql -- pg_dump -U differently -Fc differently > differently.dump` |
 
-To restore:
+To restore a PostgreSQL store (for SQLite or files, put the copy back on the
+volume while the server is scaled to zero):
 
 ```sh
 kubectl -n differently scale deploy/dly-differently-server --replicas=0

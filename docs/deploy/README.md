@@ -67,8 +67,8 @@ Apache-2.0. It does not run sandboxes itself. A deployment has two parts:
 
 - **Control plane, `differently-server`:** a Go service. It serves the HTTP API,
   the built-in dashboard (`/dashboard/`) and Prometheus metrics (`/metrics`) on
-  port 8080. It keeps state in PostgreSQL (or in memory for evaluation),
-  enforces tenancy and quotas, places sandboxes on pools by policy, and keeps
+  port 8080. One server keeps its state in files or SQLite, with no database
+  to run; several replicas share PostgreSQL. It enforces tenancy and quotas, places sandboxes on pools by policy, and keeps
   a tamper-evident audit chain.
 - **A sandbox runtime behind each pool.** The default private runtime is an
   [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) server that
@@ -98,8 +98,8 @@ Pools are where sandboxes run:
                        | HTTPS (ingress) / :8080
                        v
   +-----------------------------------------+      +---------------------+
-  | differently-server (Deployment, N pods) |----->| PostgreSQL          |
-  |   API, dashboard, scheduler, audit      |      | (external / CNPG)   |
+  | differently-server (one pod by default) |----->| SQLite or files     |
+  |   API, dashboard, scheduler, audit      |      | (N pods: Postgres)  |
   +-----------------------------------------+      +---------------------+
         |  :80 (OpenSandbox API key,               policy-gated, disabled by default
         |   by reference)                          +------------------------------+

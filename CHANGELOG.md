@@ -8,6 +8,18 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **The plan for v0.1.0.** [docs/release/stable-plan.md](docs/release/stable-plan.md)
+  sets the direction for the first stable release: lead with sandboxes,
+  design and build for sandboxes and application stacks together, and run
+  every row of its matrix on AWS, Google Cloud and Azure, with OpenWork on
+  Differently, before the tag. `AGENTS.md` names it as the current priority.
+- **The pages say what one server needs: no database.** The deployment
+  overview, the architecture page, the features page, `llms.txt`, the
+  organization guide and the AWS, Google Cloud and Azure guides said or
+  implied that Differently needs PostgreSQL. One server keeps its records in
+  files or SQLite, and PostgreSQL is for several replicas. The three cloud
+  guides now install one server first and give the replicas as a second
+  values file. `make first-contact` keeps it that way.
 - **The first three commands stay in the terminal.** The README, the home
   page, the quickstart, the agents guide and the skill now give the install
   command, `differently run -- echo hello` and `differently-server --dev`.

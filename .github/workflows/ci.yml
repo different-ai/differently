@@ -64,6 +64,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: the docs and the screens use the words in docs/vocabulary.md
         run: make vocabulary
+      - name: first-contact pages start with sandboxes and require no database
+        run: make first-contact
 
   # The files that name the current release name the same one, and the
   # changelog and the readiness page have its sections (make release-versions).
