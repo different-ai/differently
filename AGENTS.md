@@ -209,7 +209,11 @@ that covers it, and say in the PR what did not run.
   [skills/differently/SKILL.md](skills/differently/SKILL.md), the same
   guidance as an [Agent Skill](https://agentskills.io/specification) for
   people's own agents (the skills in `.claude/skills` are for contributors).
-  The site build turns the agents guide into `/agents.txt`, serves each
+  The tasks that deploy an application are in
+  [docs/guides/agents-applications.md](docs/guides/agents-applications.md),
+  so the agents guide stays about sandboxes.
+  The site build turns the agents guide into `/agents.txt` and that page
+  into `/agents-applications.txt`, serves each
   folder of `skills/` at `/skills/<name>/` after checking its frontmatter
   against the specification, lists the docs in `/llms.txt`, serves every docs
   page as Markdown at its address plus `index.md`, and copies `install.sh`

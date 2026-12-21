@@ -4,6 +4,29 @@ These are the questions people ask when they first hear "one API in front
 of many sandbox providers". Each answer says what Differently does about the
 concern and where it stops.
 
+## Do I need all of this?
+
+### Do I need Postgres?
+
+No. One server keeps its records in files, which is the default, or in
+SQLite, which the Helm chart uses. Postgres is for several replicas, which
+share their records so that the API survives the loss of a machine
+([store drivers](adapters/stores.md)).
+
+### Do I need everything Differently does?
+
+No. The smallest setup is one server and one place to run sandboxes: a
+provider account, or OpenSandbox on a machine of yours. Quotas, a second
+provider, snapshots, replicas and application stacks are off, or not
+installed, until you want them. [Pick what you need](guides/pick-what-you-need.md)
+starts from the need and names what each piece takes.
+
+### Do I need my own machines?
+
+No. [One server and a provider account](deploy/one-server.md) runs sandboxes
+at Freestyle or Daytona. Your own machines come in when code or data must
+stay with you.
+
 ## Images, snapshots and moving between providers
 
 ### Do I need my image or snapshot on every provider?
@@ -72,10 +95,11 @@ leaves the pool in use for the others.
 
 ### Why not call the provider's SDK directly?
 
-With one team and one backend, do that. Differently is for the point where
-there are several teams or more than one backend, and someone has to answer
-who may create sandboxes and how many, which data may leave your network,
-and where a given sandbox ran. [Differently explained](explainer.md)
+With one team, one backend and no plan to change either, do that.
+Differently is for when you want to be able to change provider without
+changing your code, or when there are several teams or more than one
+backend, and someone has to answer who may create sandboxes and how many,
+which data may leave your network, and where a given sandbox ran. [Differently explained](explainer.md)
 explains it.
 
 ## Trust and control
@@ -88,36 +112,6 @@ in policy, and data classified `private-only` never leaves private pools
 whatever the policy says. Every sandbox keeps a record of which pools were
 considered and why it was placed where it was. See
 [placement policy](scheduling/placement-policy.md).
-
-### Does an application deployed from its chart get a key to its bucket?
-
-Yes, on every cloud. A bucket an application declares in its chart is
-handed to it over the S3 protocol, as an endpoint, a bucket, a region and
-an access key, under the same names everywhere. On AWS the key is an IAM
-user's for that bucket alone. On Google Cloud it is an HMAC key of the
-stack's own service account, which each of the stack's buckets is granted
-to. The key is made when a person applies the stack and kept only in the
-stack's Kubernetes Secret, never in Terraform state, a plan, a command line
-or a log. When the chart also names the service account its pods run as,
-that service account takes the same identity on the cloud (EKS Pod
-Identity, Workload Identity Federation for GKE), so the application may
-use the cloud's own SDK instead of the key. On Azure the bucket is a
-storage account that takes no key at all. Differently runs Versity Gateway
-beside the stack, signed in to the account as the stack identity, and the
-application is handed the gateway's own access key, kept the same way.
-
-**Where it stops.** The three recipes are tested against fakes and none has
-created a bucket in a real account. The Azure gateway has run against
-Azurite, the Azure Storage emulator, not a real storage account. The
-updater in the cluster never makes a key, and on Google Cloud a lost key
-is replaced by a person with `differently apply`. On Azure a bootstrap's
-runner refuses a managed bucket, since it may not assign the role the bucket
-gives the stack identity. On Container Apps the gateway runs as one more app
-of the stack, with its key in the stack's key vault, and a chart that lists
-`azure-blob` is given the storage account itself, with no gateway, as it
-is on AKS when every pod of the chart carries Microsoft Entra Workload ID's
-label. See
-[a bucket](stacks/deploy.md#a-bucket).
 
 ### Is Differently another vendor in the path?
 
@@ -137,15 +131,30 @@ reports it.
 ### Do I need Kubernetes?
 
 Not to try it. [Three commands](guides/quickstart.md) run it on a laptop.
-For a team, the tested path is one Linux VM, where the
+To isolate sandboxes without it, use [one server and a provider
+account](deploy/one-server.md) or [one Docker host](deploy/docker.md). For a
+team on its own machines, the tested path is one Linux VM, where the
 [guide](deploy/single-vm.md) installs a single-node Kubernetes (k3s) for
 you. It ran on Azure, last on 2026-10-29. The Helm chart also installs on a
 [cluster you already have](deploy/kubernetes.md), which has run on k3s. Of
-the managed clusters, EKS and AKS have not been run. On GKE the chart was
-installed once, on 2026-12-04, and one sandbox started through it. The
-end-to-end suite has not run there. A Docker host can run
-the whole stack without Kubernetes, from one downloaded file and published
-images ([One Docker host](deploy/docker.md)).
+the managed clusters, EKS and AKS have not been run. On GKE
+sandboxes ran on 2026-12-04 and 2026-12-10, and the end-to-end suite has
+not run there.
+
+### Does it slow things down?
+
+Commands and file transfers pass through Differently on their way to the
+backend, which is one more hop. There are almost no measurements yet, and
+[reliability and performance](reliability-and-performance.md) says so and
+lists the ones to take.
+
+### Is it ready for production?
+
+No. It is a pre-release. The [deployment overview](deploy/README.md) says
+what has run on real infrastructure and what has not, and the
+[roadmap](roadmap.md) says what is planned.
+
+## If you deploy applications too
 
 ### Do I need Kubernetes to deploy an application?
 
@@ -191,18 +200,35 @@ managed buckets on AWS and Azure.
 [Verifying stacks on real accounts](stacks/verification.md) is the order to
 prove the rest, with each step's cost.
 
-### Does it slow things down?
+### Does an application deployed from its chart get a key to its bucket?
 
-Commands and file transfers pass through Differently on their way to the
-backend, which is one more hop. There are almost no measurements yet, and
-[reliability and performance](reliability-and-performance.md) says so and
-lists the ones to take.
+Yes, on every cloud. A bucket an application declares in its chart is
+handed to it over the S3 protocol, as an endpoint, a bucket, a region and
+an access key, under the same names everywhere. On AWS the key is an IAM
+user's for that bucket alone. On Google Cloud it is an HMAC key of the
+stack's own service account, which each of the stack's buckets is granted
+to. The key is made when a person applies the stack and kept only in the
+stack's Kubernetes Secret, never in Terraform state, a plan, a command line
+or a log. When the chart also names the service account its pods run as,
+that service account takes the same identity on the cloud (EKS Pod
+Identity, Workload Identity Federation for GKE), so the application may
+use the cloud's own SDK instead of the key. On Azure the bucket is a
+storage account that takes no key at all. Differently runs Versity Gateway
+beside the stack, signed in to the account as the stack identity, and the
+application is handed the gateway's own access key, kept the same way.
 
-### Is it ready for production?
-
-No. It is a pre-release. The [deployment overview](deploy/README.md) says
-what has run on real infrastructure and what has not, and the
-[roadmap](roadmap.md) says what is planned.
+**Where it stops.** The three recipes are tested against fakes and none has
+created a bucket in a real account. The Azure gateway has run against
+Azurite, the Azure Storage emulator, not a real storage account. The
+updater in the cluster never makes a key, and on Google Cloud a lost key
+is replaced by a person with `differently apply`. On Azure a bootstrap's
+runner refuses a managed bucket, since it may not assign the role the bucket
+gives the stack identity. On Container Apps the gateway runs as one more app
+of the stack, with its key in the stack's key vault, and a chart that lists
+`azure-blob` is given the storage account itself, with no gateway, as it
+is on AKS when every pod of the chart carries Microsoft Entra Workload ID's
+label. See
+[a bucket](stacks/deploy.md#a-bucket).
 
 ## Something missing?
 
