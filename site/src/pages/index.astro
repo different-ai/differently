@@ -2,71 +2,20 @@
 import '../styles/landing.css';
 import '../styles/why.css';
 import { Code } from 'astro:components';
-import openworkSetup from '../../../examples/stacks/openwork/install/local/differently.yaml?raw';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-// The simulator's teaser: the same three pools the simulator starts with.
+// The placement figure: the same three pools the simulator starts with.
 const simProviders = [
-  { name: 'OpenSandbox', logo: 'opensandbox.png', sub: 'private, your cluster', external: false, slots: 8, used: 8 },
-  { name: 'Daytona', logo: 'daytona.png', sub: 'external, overflow', external: true, slots: 12, used: 3 },
-  { name: 'Freestyle', logo: 'freestyle.png', sub: 'external, overflow', external: true, slots: 12, used: 7 },
+  { name: 'OpenSandbox', logo: 'opensandbox.png', sub: 'private, your machines', external: false, slots: 8, used: 8 },
+  { name: 'Daytona', logo: 'daytona.png', sub: 'external, if you approve it', external: true, slots: 12, used: 3 },
+  { name: 'Freestyle', logo: 'freestyle.png', sub: 'external, if you approve it', external: true, slots: 12, used: 7 },
 ];
 const repo = 'https://github.com/different-ai/differently';
 const releases = `${repo}/releases`;
 const yc = 'https://www.ycombinator.com/companies/openwork';
+const openwork = 'https://github.com/different-ai/openwork';
 const version = 'v0.1.0-rc.12';
-
-// The hero line: the first part, then the muted turn. Pick one by index.
-const taglines = [
-  ["Run your applications and your agents' sandboxes", 'on infrastructure you control.'],
-  ["Deploy your applications and place your agents' sandboxes", 'from one file you review first.'],
-];
-const [taglineLead, taglineTurn] = taglines[0];
-
-// Where a stack runs. Set built: true when a platform's pull request merges;
-// the card's chip and the status section's "In progress" list follow.
-const platforms = [
-  { name: 'Kubernetes', where: 'EKS, GKE or AKS', built: true },
-  { name: 'ECS on Fargate', where: 'AWS', built: true },
-  { name: 'Cloud Run', where: 'Google Cloud', built: true },
-  { name: 'Container Apps', where: 'Azure', built: true },
-];
-
-// The two jobs, in a few plain lines each.
-const jobs = [
-  {
-    kicker: 'Sandboxes',
-    title: 'Where your agents run code',
-    body: 'With a second team or a second provider, nobody can say who may create a sandbox or where one ran. Your agents call one API to create, run, snapshot and fork a sandbox, whichever provider runs it. Differently places each sandbox where your policy allows and records why.',
-    points: [
-      'A sandbox runs on OpenSandbox on your own hosts by default.',
-      'Daytona and Freestyle get a sandbox only where your policy allows.',
-      'Each organization and each project has a quota.',
-      'Admin actions go into a tamper-evident audit log.',
-    ],
-    state: 'This has run on real OpenSandbox, Daytona and Freestyle.',
-    live: true,
-    href: '/docs/guides/quickstart/',
-    cta: 'Try a sandbox',
-  },
-  {
-    kicker: 'Application stacks',
-    title: 'Your applications, in your own cloud account',
-    body: 'Putting an application into a cloud account means a network, a database, buckets, an identity and certificates, and the work differs on each cloud. Differently does that work from the application\'s Helm chart on AWS, Google Cloud or Azure, then deploys the chart.',
-    points: [
-      'Differently creates a network, or uses one you already have.',
-      'It creates managed Postgres, MySQL and Redis, and the application reaches them over verified TLS.',
-      'The application reaches its buckets over S3 on all three clouds.',
-      'differently diff checks every image by digest and says when a change needs downtime.',
-      'Updates come from a feed the chart\'s author signs, inside a window you set.',
-    ],
-    state: 'Stacks have run in a real cloud account twice, on a Google Cloud cluster on 2026-12-04 and 2026-12-09. Nothing has run on AWS or Azure. The three container services are tested against fakes only.',
-    live: false,
-    href: '/docs/stacks/deploy/',
-    cta: 'Deploy an application',
-  },
-];
 
 const samples = [
   {
@@ -77,11 +26,8 @@ const samples = [
 
 const differently = new Differently({ apiKey: process.env.DIFFERENTLY_API_KEY });
 
-// Request a size and a placement policy, not a backend.
-const sandbox = await differently.sandboxes.create({
-  profile: "small",
-  placement: { strategy: "private-first", external: "never" },
-});
+// Ask for a size, an image or a feature, never a provider.
+const sandbox = await differently.sandboxes.create({ profile: "small" });
 
 const result = await sandbox.exec("node --version");
 console.log(result.exitCode, result.stdout);
@@ -98,10 +44,7 @@ await sandbox.delete();`,
 client = Differently()  # DIFFERENTLY_API_KEY, DIFFERENTLY_URL
 
 # A sandbox is a context manager that deletes itself on exit.
-with client.sandboxes.create(
-    profile="small",
-    placement={"strategy": "private-first", "external": "never"},
-) as sandbox:
+with client.sandboxes.create(profile="small") as sandbox:
     result = sandbox.exec("python3 --version")
     print(result.exit_code, result.stdout)
 
@@ -126,219 +69,91 @@ differently sandbox placement sbx_123
 # Operator view: endpoints, credentials and external placements
 differently admin trust-report`,
   },
-  { id: 'stack', label: 'Application stack', lang: 'yaml', code: openworkSetup.trimEnd() },
 ];
 
-// Ways to run it, friendliest first. Status comes from what has actually run:
-// 'verified' = ran end to end; 'documented' = written steps, not yet among those runs.
-const ways = [
-  {
-    title: 'Laptop',
-    what: 'Dev mode is an in-memory server with a devhost pool that runs commands directly on the host, with no isolation. It is for trying the API.',
-    cmd: 'differently-server --dev',
-    status: 'Verified',
-    kind: 'verified',
-    href: `${base}/docs/guides/quickstart/`,
-    cta: 'Laptop quickstart',
-  },
-  {
-    title: 'Any Docker host',
-    what: 'Differently and OpenSandbox from published images, in one Compose file you download, with no database to run. Sandboxes are containers sharing the host kernel.',
-    cmd: 'docker compose up -d --wait',
-    status: 'Verified in CI',
-    kind: 'verified',
-    href: `${base}/docs/deploy/docker/`,
-    cta: 'Docker host guide',
-  },
-  {
-    title: 'One Linux VM',
-    where: 'AWS, Google Cloud, Azure or bare metal',
-    what: "k3s with OpenSandbox's charts and Differently's chart on a single machine.",
-    detail: 'Tested on Azure. The steps for AWS EC2, Google Compute Engine and bare metal are the same and have not been run yet.',
-    status: 'Verified on Azure',
-    kind: 'verified',
-    href: `${base}/docs/deploy/single-vm/`,
-    cta: 'Single-VM guide',
-  },
-  {
-    title: 'Existing Kubernetes',
-    where: 'EKS, GKE, AKS, k3s or RKE2',
-    what: 'Install the Helm chart on an existing cluster, next to an OpenSandbox server. A new install runs one SQLite-backed pod on a retained volume. Shared Postgres is the choice for several replicas.',
-    detail: 'Tested with Helm on single-node and two-node k3s on Azure. On GKE the chart was installed once, on 2026-12-04, and one sandbox started through it. The end-to-end suite has not run there. EKS and AKS are documented and have not been run yet.',
-    status: 'Verified on k3s',
-    kind: 'verified',
-    href: `${base}/docs/deploy/kubernetes/`,
-    cta: 'Kubernetes guide',
-  },
-  {
-    title: 'Air-gapped',
-    what: 'Mirror the images and chart into a private registry. Differently sends no telemetry.',
-    status: 'Documented',
-    kind: 'documented',
-    href: `${base}/docs/deploy/air-gapped/`,
-    cta: 'Air-gapped guide',
-  },
+// The picker: where the code may run, and what else is needed. The script at
+// the end of the page turns the answers into a setup, and the first answer is
+// also in the markup for readers without scripts. The rows below it, and the guide they link to
+// (docs/guides/pick-what-you-need.md), say the same without the script.
+const places = [
+  { id: 'provider', label: "A provider's cloud is fine" },
+  { id: 'machine', label: 'One machine of ours' },
+  { id: 'servers', label: 'Our own servers, for a team' },
+];
+const needs = [
+  { id: 'untrusted', label: 'It runs code we do not trust, such as code an AI wrote' },
+  { id: 'sessions', label: 'Sessions come back later, or start from a saved disk' },
+  { id: 'second', label: 'We want a second provider, or a way out of the first' },
+  { id: 'teams', label: 'Several teams share it' },
+  { id: 'replicas', label: 'The API must survive the loss of a machine' },
 ];
 
-// Project status. verified: ran against real infrastructure. notVerified: not run yet.
-const verified = [
-  ['End-to-end suite', "CI runs it on OpenSandbox's Docker runtime on every pull request. On the Kubernetes runtime (single-node k3s on Azure, installed with Helm) it passed 14 of 14 on 2026-10-29, every test it then had, and on a Fast Sandbox microVM pool (two-node k3s) 14 of its then 18 tests ran and passed."],
-  ['Kubernetes runtime', 'Stop/start with the disk kept, snapshots and fork through a snapshot registry, signed port URLs including WebSockets, and egress policy.'],
-  ['Idle auto-stop', 'Idle sandboxes stop (Kubernetes) or pause (Docker) and wake on the next call.'],
-  ['Release artifacts', 'The published v0.1.0-rc.1 chart and images ran on Ubuntu arm64 with k3s and OpenSandbox. A two-replica install preserved a running sandbox through upgrade and rollback.'],
-  ['Recorded runtimes', 'Real OpenSandbox responses from the Docker, Kubernetes and Fast Sandbox runtimes are replayed in every go test.'],
-  ['OpenWork', "Workbot computers run through Differently as a sandbox gateway, behind a flag. That covers commands with Python tools, files, pause and resume, and Workbot's desktop on Fast Sandbox microVMs."],
-  ['Application stacks', 'On 2026-12-04 OpenWork 0.18.76 ran on a GKE cluster that Differently created, with Cloud SQL for MySQL and Memorystore for Valkey that it also created, and answered over HTTPS with Let\'s Encrypt certificates. On 2026-12-09, on a second such cluster, it was updated from 0.18.78 to 0.18.79 through its signed update feed, and a fresh install reached both managed services over verified TLS. OpenWork Den also ran on a local kind cluster, where its web service and API connected to MySQL, the migration completed and a local administrator signed in.'],
-  ['Failure isolation', 'An image that cannot be pulled fails that sandbox only. The shared pool stays healthy.'],
-  ['Portable workspaces', 'On 2026-12-01 one workspace moved from Azure to Google Cloud and back on real OpenSandbox pools, and a second build ran round trips through Daytona and Freestyle and refused to place a private-only workspace on them.'],
-  ['One project across clouds', 'On 2026-12-01 one web application ran in Azure and Google Cloud through one project and one Helm control plane, with quotas, egress rules, routing changes and cleanup checked.'],
-  ['agent-sandbox', 'The experimental adapter runs against a Kubernetes cluster (kind, runc).'],
-  ['Daytona and Freestyle', 'The adapters run against live accounts: exec, files, port URLs, stop/start and snapshots on both, and egress policy, pause/resume, memory snapshots and fork on Freestyle.'],
-  ['Fast Sandbox', "On Firecracker microVMs on Azure, 14 of the end-to-end suite's then 18 tests ran on the microVM pool and passed. Workbot's desktop streams over a port URL, pauses and resumes with its memory, idles and wakes on a request. A pause takes minutes."],
+// What to add, by the event that calls for it.
+const ladder = [
+  { when: 'You want a second provider, or a way out of the first', add: 'Another pool', takes: "That provider's key", href: '/docs/guides/keys-and-providers/' },
+  { when: 'Your own machines fill up', add: 'Overflow to a provider you approve', takes: 'One policy setting', href: '/docs/guides/hybrid-overflow/' },
+  { when: 'Several teams share it', add: 'Projects, keys and quotas', takes: 'Nothing to install', href: '/docs/guides/organization-onboarding/' },
+  { when: 'Sessions must come back later', add: 'Stop and start, snapshots', takes: 'A runtime that has them', href: '/docs/guides/sandbox-choices/' },
+  { when: 'A sandbox must answer at a URL', add: 'Port URLs', takes: 'Freestyle or Daytona, or a gateway of yours', href: '/docs/guides/sandbox-choices/' },
+  { when: 'Each sandbox needs its own kernel', add: 'MicroVMs', takes: 'Freestyle, or machines with KVM', href: '/docs/guides/sandbox-choices/' },
+  { when: 'The API must survive the loss of a machine', add: 'Several replicas', takes: 'Kubernetes and Postgres. The first setup that needs a database', href: '/docs/deploy/kubernetes/' },
 ];
-const notVerified = [
-  'Fast Sandbox on v0.1.0-rc.1 (last exercised on 2026-10-29)',
-  'Node drains, and more than one KVM node',
-  'Managed EKS and AKS clusters, GKE beyond the runs of 2026-12-04 and 2026-12-09, and install-wizard deployments to AKS and GKE',
-  'Application stacks on AWS or Azure, and with no cluster on any cloud. On those two clouds, managed buckets and verified TLS to a managed database are tested against fakes of each cloud\'s tools. So are ECS on Fargate, Cloud Run, Container Apps and the Azure browser install',
-  'A live Cloudflare custom domain set up through the install wizard',
-  'The other 12 provider adapters against live accounts. Each is tested against a fake of its published API, is experimental and is left out of the published build',
-];
-const inProgress = platforms.filter((p) => !p.built).map((p) => `Stacks without a cluster on ${p.where}: ${p.name}`);
 
 const site = 'https://different-ai.github.io/differently';
-const installCmd = `curl -fsSL ${site}/install.sh | sh`;
-const tryIt = `${installCmd}
+const tryIt = `curl -fsSL ${site}/install.sh | sh
 differently run -- echo hello
 differently-server --dev`;
 const brewCmd = 'brew install different-ai/tap/differently';
 // One paragraph: the box wraps it, so hard newlines would break lines raggedly.
-const agentPrompt = `Read ${site}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.`;
+const agentPrompt = `Read ${site}/agents.txt. Ask me what I need sandboxes for, recommend the smallest Differently setup that fits, and help me run my first sandbox.`;
 
 // Concerns people raise first, answered with where Differently stops. The
 // full list is docs/faq.md; keep these in step with it.
 const questions = [
   {
-    q: 'Do I need my snapshot on every provider?',
-    a: 'Yes. Each backend boots its own images, and nothing copies one across. You build the baseline once per provider and give them one name. Your code asks for the name, requests go only to pools that have it, and each backend gets its own image.',
-    href: '/docs/guides/baselines/',
-    cta: 'One baseline on every provider',
+    q: 'Do I need Postgres?',
+    a: 'No. One server keeps its records in files or SQLite. Postgres is for several replicas, which share their records so that the API survives the loss of a machine.',
+    href: '/docs/adapters/stores/',
+    cta: 'Where a server keeps its records',
   },
   {
-    q: 'Can a sandbox or a snapshot move between providers?',
-    a: 'A sandbox and its snapshots stay on the pool chosen when it was created, and Differently sends every restore and fork there. What can move is a portable workspace: its directory is checkpointed to your object storage and opened on another compatible pool under the same workspace ID. Memory and live processes stay behind.',
-    href: '/docs/faq/#are-snapshots-portable-between-providers',
-    cta: 'What stays where',
-    href2: '/docs/guides/workspaces/',
-    cta2: 'Portable workspaces',
+    q: 'Do I need all of this?',
+    a: 'No. The smallest setup is one server and one place to run sandboxes. Everything else is off, or not installed, until you want it.',
+    href: '/docs/guides/pick-what-you-need/',
+    cta: 'Pick what you need',
   },
   {
-    q: 'Do all providers do the same things?',
-    a: 'No. One takes memory snapshots, another cannot fork. `differently capabilities` puts them side by side, and a request that needs a feature is placed only where it exists, or refused with the feature named.',
-    href: '/docs/providers/',
-    cta: 'Provider catalog',
-  },
-  {
-    q: 'Does my code change when we switch provider?',
-    a: 'No. Code asks for a size, a template, a feature or a data classification, never a backend. Operators add, drain or switch pools, and new sandboxes follow.',
-    href: '/docs/faq/#does-my-code-change-when-we-add-or-switch-a-provider',
-    cta: 'How switching works',
+    q: 'Why not call the provider directly?',
+    a: 'With one team, one provider and no plan to change either, do that. Differently is for when you want to be free to change provider, have a second team or a second backend, or must say where each sandbox ran.',
+    href: '/docs/explainer/',
+    cta: 'Differently explained',
   },
   {
     q: 'Could my code end up on a provider I did not choose?',
-    a: 'Not unless an operator allows it. The default is private pools only. An external provider gets work only after an operator approves it in policy, and every sandbox records why it was placed where it was.',
+    a: 'Not unless an operator allows it. The default is private pools only, and every sandbox records why it was placed where it was.',
     href: '/docs/scheduling/placement-policy/',
     cta: 'Placement policy',
   },
   {
+    q: 'Can a sandbox or a snapshot move between providers?',
+    a: 'No. Both stay with the provider that made them, and new sandboxes go where you send them. Files in a portable workspace can move. Each provider boots its own image, and you give those images one name.',
+    href: '/docs/faq/#are-snapshots-portable-between-providers',
+    cta: 'What stays where',
+  },
+  {
     q: 'What happens when a provider is down?',
-    a: 'New sandboxes go to another pool that policy permits, or wait until one is ready. Sandboxes already on the unreachable pool are not moved. Calls to them fail until the pool is back.',
-    href: '/docs/faq/#what-happens-when-a-provider-is-down',
+    a: 'New sandboxes go to another pool your policy permits, or wait until one is ready. Sandboxes already on that provider are not moved, and calls to them fail until it is back.',
+    href: '/docs/faq/',
     cta: 'All questions',
   },
 ];
 
-const features = [
-  {
-    title: 'Provider adapters',
-    body: 'Every build has adapters for OpenSandbox, Daytona and Freestyle and a plugin protocol for any other backend. You can compile in 14 experimental adapters, among them E2B, Vercel and the AWS, Azure and Google Cloud sandbox services. Operators change where work goes, and applications keep the same API.',
-    href: '/docs/providers/',
-    cta: 'Provider catalog',
-  },
-  {
-    title: 'Quotas and policy-gated overflow',
-    body: 'Registering a managed provider does not authorize its use. Work goes to an external pool only when global, organization and project policy, the data classification and the request all allow it. Quotas are derived from state and enforced at admission, and ambiguous cases are denied.',
-    href: '/docs/guides/hybrid-overflow/',
-    cta: 'Hybrid overflow guide',
-  },
-  {
-    title: 'Placement explanations',
-    body: 'Each placement records the pools considered, the ones excluded and why, and how the rest were ranked. One API call returns the explanation for any sandbox.',
-    href: '/docs/scheduling/placement-policy/',
-    cta: 'Placement policy',
-  },
-  {
-    title: 'Trust report',
-    body: 'One report lists external endpoints, credentials by reference, external placements, admin actions, the status of the audit chain and the properties Differently cannot verify itself.',
-    href: '/docs/security/trust-model/',
-    cta: 'Security and trust model',
-  },
-  {
-    title: 'Capacity that follows use',
-    body: 'A paused sandbox on a pool that checkpoints, such as Fast Sandbox microVMs or Freestyle, gives its slot back, and its resume waits in a queue when the pool is full. Preemption and run or pause limits keep pools from filling with forgotten sandboxes.',
-    href: '/docs/scheduling/capacity/',
-    cta: 'Capacity',
-  },
-  {
-    title: 'Admin console',
-    body: 'One small app shows sandboxes, keys, providers, policies, usage, audit and the trust report. Host it as static files anywhere, even only on your laptop, or run it on Node with sign-in next to a Differently you keep private.',
-    href: '/docs/guides/console/',
-    cta: 'Admin console guide',
-  },
-  {
-    title: 'Portable workspaces',
-    body: 'Pin starter files to a stable workspace ID, checkpoint the directory with verified hashes, and move it to another compatible pool or recover it after a pool is lost. Bytes go to S3-compatible storage, Azure Blob Storage or Google Cloud Storage that you configure.',
-    href: '/docs/guides/workspaces/',
-    cta: 'Portable workspaces',
-  },
-  {
-    title: 'Guided install and launch',
-    body: 'The local console reads your Azure or Google Cloud CLI, reviews the destination and exports the same pinned Helm plan the CLI applies. It can put a Cloudflare API Worker in front, and its launch wizard previews where sandboxes would land before creating them.',
-    href: '/docs/guides/install-wizard/',
-    cta: 'Install wizard',
-  },
-  {
-    title: 'Application stacks',
-    body: 'Check an application\'s Helm chart, choose a cloud account and configure its database, cache or object storage. It runs on a cluster or, with no cluster, on ECS on Fargate, Cloud Run or Container Apps. Review from the CLI or local console, then apply the changes.',
-    href: '/docs/stacks/deploy/',
-    cta: 'Deploy an application',
-  },
-];
-
-const fromRuntime = [
-  ['Sandbox runtimes', 'Docker, Kubernetes, and Fast Sandbox (Firecracker microVMs on a per-node agent).'],
-  ['Lifecycle', 'Create and delete; pause and resume on Docker and Fast Sandbox; stop and start on Kubernetes; a provider-side timeout as a TTL backstop.'],
-  ['Exec and files', 'Commands with env, cwd, timeouts and streamed output; upload, download and list files.'],
-  ['Snapshots', 'Disk snapshots and fork on Docker, Kubernetes and Fast Sandbox; memory-preserving pause on Docker and Fast Sandbox (a Fast Sandbox pause takes minutes).'],
-  ['Open source', 'Apache-2.0, self-hostable, with SDKs in several languages.'],
-];
-const added = [
-  ['Multi-tenancy', 'Organizations, projects and scoped API keys. OpenSandbox has one server-wide key.'],
-  ['Quotas and fair queueing', 'Usage derived from state, enforced at admission, queued fairly across tenants.'],
-  ['Policy-gated placement', 'Global, org and project policy plus data classification decide which pool may run each sandbox. External pools fail closed.'],
-  ['Many backends, one API', 'OpenSandbox, Daytona, Freestyle and plugins behind one contract and one SDK, with 14 more experimental adapters.'],
-  ['Portable workspaces', 'A directory checkpointed to your object storage and reopened on another compatible pool.'],
-  ['Placement explanations', 'Every decision records the pools considered, the ones rejected and why.'],
-  ['Audit and trust report', 'A tamper-evident audit chain and one report of endpoints, credentials by reference, external placements and limits.'],
-  ['Capacity that follows use', 'A paused microVM gives its pool slot back. Resumes queue on a full pool, and preemption makes room for waiting work.'],
-];
-const compare = [
-  ['Where sandboxes can run', 'One runtime or one vendor', 'Every registered pool, chosen per request'],
-  ['When a pool is full or down', 'Wait, fail, or change application code', 'Queue, or overflow to a pool policy allows'],
-  ['Switching providers', 'Change SDKs and application code', 'Change placement policy, and code stays the same'],
-  ['Who may use external capacity', 'Whoever holds the key', 'Only tenants, classifications and requests policy allows'],
-  ['Tenancy and quotas', 'Per vendor account, or none', 'Orgs, projects, scoped keys and quotas across all pools'],
-  ['Knowing where work ran', 'Each provider\'s own logs', 'One placement record, audit chain and trust report'],
+// The rest, for people who need it.
+const rest = [
+  { title: 'Portable workspaces', body: 'Keep a directory in your own object storage and open it in a sandbox on another provider.', href: '/docs/guides/workspaces/', cta: 'Workspaces' },
+  { title: 'A setup file', body: 'Keep pools, policies and quotas in git. See what a change does before you apply it.', href: '/docs/guides/setup-file/', cta: 'The setup file' },
+  { title: 'A console', body: 'See sandboxes, usage and placements in a window. The CLI does everything without it.', href: '/docs/guides/local-console/', cta: 'The local console' },
+  { title: 'Application stacks', body: "Deploy the application around your sandboxes from its Helm chart, into your own cloud account, with the database and buckets it needs.", href: '/docs/stacks/deploy/', cta: 'Deploy an application' },
 ];
 ---
 
@@ -347,8 +162,8 @@ const compare = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Differently: applications and agent sandboxes on infrastructure you control</title>
-    <meta name="description" content="Differently places your agents' sandboxes where your policy allows and deploys your applications from their Helm chart into your own AWS, Google Cloud or Azure account. It is open source and self-hosted, and you review every change in one file before it is made." />
+    <title>Differently: run your agents' sandboxes on infrastructure you control</title>
+    <meta name="description" content="One API for your agents' sandboxes, on your own machines or on a provider you approve. Start with one server and one place to run sandboxes, with no database, and add a piece only when you need it. Open source and self-hosted." />
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="alternate" type="text/plain" title="llms.txt" href={`${base}/llms.txt`} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -363,8 +178,8 @@ const compare = [
   </head>
   <body>
     <div class="status" role="note">
-      <strong>Pre-release.</strong> {version} is a release candidate for staging verification.
-      <a href="#status">Project status</a>
+      <strong>Pre-release.</strong> {version} is a release candidate.
+      <a href="#status">What has run where</a>
     </div>
 
     <header class="nav wrap">
@@ -374,12 +189,11 @@ const compare = [
       </a>
       <nav>
         <a class="desk-only" href="#start">Get started</a>
-        <a class="wide-only" href="#features">Features</a>
+        <a class="wide-only" href="#pick">Pick what you need</a>
         <a href={`${base}/why-open/`}>Why open</a>
         <a class="wide-only" href={`${base}/compare/`}>Compare</a>
         <a class="wide-only" href={`${base}/simulator/`}>Simulator</a>
         <a href={`${base}/docs/`}>Docs</a>
-        <a href={`${base}/docs/reference/api/`}>API</a>
         <a href={repo}>GitHub</a>
         <button class="theme" type="button" aria-label="Toggle color theme">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
@@ -389,86 +203,103 @@ const compare = [
 
     <main>
       <section class="hero wrap">
-        <div class="hero-badges">
-          <a class="pill" href={releases}>{version} pre-release<span class="sr-only">, release notes on GitHub</span></a>
-        </div>
         <p class="eyebrow">Open source, Apache-2.0, self-hosted</p>
-        <h1>{taglineLead}<br /><em>{taglineTurn}</em></h1>
+        <h1>Run your agents' sandboxes{' '}<br /><em>on infrastructure you control.</em></h1>
         <p class="yc-under"><a class="yc" href={yc}><span class="yc-mark" aria-hidden="true">Y</span>Backed by Y Combinator</a></p>
         <p class="lede">
-          Some code has to stay on infrastructure you control, your own or a customer's. Then you write rules
-          for where each agent's sandbox may run, and you rebuild each application's deployment for every cloud.
-          Differently puts both in one file, and you review every change before it is made. It places each
-          sandbox where your policy allows, and it deploys each application from its Helm chart into your own
-          AWS, Google Cloud or Azure account.
+          Start with one server and one place to run sandboxes. Add a piece only when you need it.
+          Your code calls one API, so changing provider does not change your code.
         </p>
         <div class="ctas">
-          <button class="btn primary" type="button" id="copy-start-prompt">Copy prompt to get started</button>
+          <button class="btn primary" type="button" id="copy-start-prompt">Copy prompt for your agent</button>
           <a class="btn" href="#start">Run it yourself</a>
-          <a class="btn" href={`${base}/docs/deploy/`}>Deploy it</a>
         </div>
         <div class="start-prompt">
           <pre id="start-prompt">{agentPrompt}</pre>
-          <p class="install-note">Paste into your coding agent. It reads the <a href={`${base}/agents.txt`}>agent instructions</a> and the <a href={`${base}/llms.txt`}>docs for LLMs</a>.</p>
+          <p class="install-note">Paste it into your coding agent. It reads the <a href={`${base}/agents.txt`}>agent instructions</a> and the <a href={`${base}/llms.txt`}>docs for LLMs</a>.</p>
           <p id="copy-prompt-status" role="status" class="sr-only"></p>
         </div>
-        <div class="install">
-          <span>$</span><code>{brewCmd}</code>
-        </div>
-        <p class="install-note">Installs the CLI and server. <a href="#start">Shell installer and local quickstart</a></p>
-        <ul class="pillars">
-          <li><b>You run all of it.</b> There is nothing to sign up for, and Differently sends no telemetry. Your keys stay on your infrastructure.</li>
-          <li><b>Review, then apply.</b> <code>differently diff</code> shows what a change will do, downtime included. <code>differently apply</code> then makes it.</li>
-          <li><b>Every decision is recorded.</b> Each sandbox records why Differently placed it where it did, and admin actions go into the audit log.</li>
-        </ul>
       </section>
 
-      <section class="jobs wrap" id="what">
+      <section class="start wrap" id="start">
         <div class="section-head">
-          <p class="eyebrow">What it does</p>
-          <h2>Two jobs, one setup file.</h2>
-          <p>Pools, policies and stacks are in <code>differently.yaml</code>. Review a change in the terminal or the local console, then apply it.</p>
+          <h2>Your first sandbox, in three commands</h2>
+          <p>On macOS or Linux, with no account, no cluster and no database.</p>
         </div>
-        <div class="halves">
-          {jobs.map((j) => (
-            <article>
-              <p class="k">{j.kicker}</p>
-              <h3>{j.title}</h3>
-              <p>{j.body}</p>
-              <ul>{j.points.map((p) => <li>{p}</li>)}</ul>
-              <p class={`state ${j.live ? 'live' : ''}`}>{j.state}</p>
-              <a href={`${base}${j.href}`}>{j.cta}</a>
-            </article>
+        <div class="panel">
+          <Code code={tryIt} lang="sh" themes={{ light: 'github-light', dark: 'github-dark' }} />
+        </div>
+        <p class="note">Or install with <code>{brewCmd}</code>. This is dev mode: commands run on your machine with <b>no isolation</b>, so use it for code you trust. The <a href={`${base}/docs/guides/quickstart/`}>quickstart</a> goes further.</p>
+
+        <h3 class="code-title" id="code">Then call it from your code</h3>
+        <div class="tabs" role="tablist">
+          {samples.map((s, i) => (
+            <button role="tab" type="button" aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`panel-${s.id}`} id={`tab-${s.id}`}>{s.label}</button>
           ))}
         </div>
-        <div class="runs-on">
-          <h3>Where a stack runs</h3>
-          <ul>
-            {platforms.map((p) => (
-              <li class={p.built ? 'built' : 'soon'}>
-                <b>{p.name}</b>
-                <span class="where">{p.where}</span>
-                <span class={`chip ${p.built ? 'built' : 'soon'}`}>{p.built ? 'Built' : 'In progress'}</span>
-              </li>
-            ))}
-          </ul>
-          <p class="note">One chart is the input for all four, so a team that will not run Kubernetes uses its cloud's container service. <code>differently chart check</code> says which of the four can run your chart. Read <a href={`${base}/docs/stacks/platforms/`}>where a stack runs</a> and <a href={`${base}/docs/stacks/without-a-cluster/`}>how to deploy with no cluster</a>.</p>
-        </div>
+        {samples.map((s, i) => (
+          <div class="panel" role="tabpanel" id={`panel-${s.id}`} aria-labelledby={`tab-${s.id}`} hidden={i !== 0}>
+            <Code code={s.code} lang={s.lang as any} themes={{ light: 'github-light', dark: 'github-dark' }} />
+          </div>
+        ))}
       </section>
 
-      <section class="simtease wrap" id="simulator">
+      <section class="pick wrap" id="pick">
+        <div class="section-head">
+          <h2>Pick what you need</h2>
+          <p>Say what you need, and see the smallest setup that does it. Leave the rest out.</p>
+        </div>
+        <div class="picker">
+          <form id="picker" autocomplete="off">
+            <fieldset>
+              <legend>Where may the code run?</legend>
+              {places.map((p, i) => (
+                <label><input type="radio" name="place" value={p.id} checked={i === 0} /><span>{p.label}</span></label>
+              ))}
+            </fieldset>
+            <fieldset>
+              <legend>What else do you need?</legend>
+              {needs.map((n) => (
+                <label><input type="checkbox" name="need" value={n.id} /><span>{n.label}</span></label>
+              ))}
+            </fieldset>
+          </form>
+          <div class="setup" aria-live="polite">
+            <p class="k">Your setup</p>
+            <h3 id="setup-title">One server and a provider account</h3>
+            <p id="setup-why">Sandboxes run at Freestyle or Daytona. You run one process.</p>
+            <h4>What it takes</h4>
+            <ul class="takes" id="setup-takes">
+              <li>One differently-server process</li>
+              <li>A Freestyle or Daytona key</li>
+            </ul>
+            <h4>What you can leave out</h4>
+            <ul class="skips" id="setup-skips">
+              <li>Postgres</li><li>Kubernetes</li><li>A runtime of your own</li><li>Quotas</li><li>Application stacks</li>
+            </ul>
+            <a class="btn primary" id="setup-link" href={`${base}/docs/deploy/one-server/`}>Follow the guide</a>
+          </div>
+        </div>
+
+        <h3 class="ladder-title">Add a piece when something calls for it</h3>
+        <div class="compare ladder">
+          <table>
+            <thead><tr><th>When</th><th>Add</th><th>It takes</th></tr></thead>
+            <tbody>{ladder.map((r) => (<tr><th scope="row">{r.when}</th><td><a href={`${base}${r.href}`}>{r.add}</a></td><td>{r.takes}</td></tr>))}</tbody>
+          </table>
+        </div>
+        <p class="note"><a href={`${base}/docs/guides/pick-what-you-need/`}>The whole list</a>, with three worked examples and when you do not need Differently yet.</p>
+      </section>
+
+      <section class="simtease wrap" id="how">
         <div class="simtease-head">
           <div class="section-head">
-            <p class="eyebrow">The simulator runs in your browser</p>
-            <h2>Put load on it and watch it route.</h2>
-            <p>
-              This is the control plane itself, compiled to WebAssembly. It places simulated work across providers in your tab.
-              Turn providers on and off, split work between them by percentage, change the policy while it runs, and read why each sandbox went where it did.
-            </p>
+            <h2>Your code asks. Your policy decides where.</h2>
+            <p>Your code asks for a size, an image or a feature, and never names a provider. Differently rules out every pool your policy forbids, picks one of the rest and records why.</p>
           </div>
-          <a class="btn primary" href={`${base}/simulator/`}>Open the simulator</a>
+          <a class="btn" href={`${base}/simulator/`}>Try it in the simulator</a>
         </div>
-        <a class="simtease-fig" href={`${base}/simulator/`} aria-label="Open the simulator">
+        <a class="simtease-fig" href={`${base}/simulator/`} aria-label="Open the simulator, which runs the control plane in your browser">
           <svg viewBox="0 0 960 372" role="img" aria-labelledby="simtitle">
             <title id="simtitle">Your apps send work to Differently, which places each sandbox on OpenSandbox in your cluster, on Daytona or on Freestyle.</title>
             <path class="wire" id="sw-app" d="M190 186 C245 186 245 186 300 186" />
@@ -506,235 +337,77 @@ const compare = [
             </g>
           </svg>
         </a>
-      </section>
-
-
-      <section class="case wrap" id="why-open">
-        <div class="section-head">
-          <p class="eyebrow">Why an open control plane</p>
-          <h2>The software that decides where your code runs should be yours to read and to run.</h2>
-          <p>Differently picks the machine, the provider and the country for each sandbox, and it holds every provider key and every audit record. In Europe, the questions it answers are now in law. So Differently is Apache-2.0, you run it yourself, and what it creates is in your own account. The <a href="#status">project status</a> says, with dates, what has run in a real cloud account and what is tested against fakes only.</p>
-        </div>
-        <ul class="eu-strip" aria-label="European laws the case covers">
-          <li><b>GDPR</b> residency and transfers</li>
-          <li><b>EU AI Act</b> logs kept six months</li>
-          <li><b>DORA</b> exit strategies</li>
-          <li><b>NIS2</b> supply chain</li>
-          <li><b>Data Act</b> switching</li>
-          <li><b>CRA</b> SBOMs</li>
-        </ul>
-        <div class="case-grid">
-          <div><h3>Read every decision</h3><p>The placement code is Apache-2.0, and each sandbox records the pools considered, the ones excluded and why.</p></div>
-          <div><h3>Run it in your jurisdiction</h3><p>Run Differently in your EU cloud account, on your own cluster or on an air-gapped network. A policy can limit work to a region or to private pools, and Differently sends no telemetry.</p></div>
-          <div><h3>Leave a provider without changing code</h3><p>Every provider is behind one API. You can drain a pool, add another or move a workspace, and your application's code stays the same.</p></div>
-        </div>
-        <a class="btn primary" href={`${base}/why-open/`}>Read the case</a>
-      </section>
-
-      <section class="how wrap" id="how">
-        <div class="section-head">
-          <p class="eyebrow">How it works</p>
-          <h2>Policy-based placement</h2>
-          <p>Requests are admitted against quota and queued. One elected scheduler checks every registered pool against global, organization and project policy, ranks the eligible pools and records the decision. Adapters then create the sandbox on a self-hosted OpenSandbox server or, where policy allows, on an external provider.</p>
-        </div>
-        <figure class="diagram">
-          <svg viewBox="0 0 960 360" role="img" aria-labelledby="dtitle">
-            <title id="dtitle">Applications call differently-server, which keeps state in SQLite, files or Postgres and places sandboxes on self-hosted OpenSandbox servers, or on external providers only when policy allows.</title>
-            <defs>
-              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah" /></marker>
-            </defs>
-            <rect class="zone" x="190" y="16" width="560" height="328" rx="18" />
-            <text class="zone-label" x="210" y="44">SELF-HOSTED, OPERATOR-HELD KEYS</text>
-
-            <g class="node"><rect x="16" y="140" width="140" height="80" rx="12" /><text x="86" y="174">App, SDK</text><text x="86" y="196" class="sub">CLI, dashboard</text></g>
-            <g class="node strong"><rect x="230" y="120" width="190" height="120" rx="12" /><text x="325" y="160">differently-server</text><text x="325" y="184" class="sub">API, auth, quotas</text><text x="325" y="204" class="sub">audit, scheduler leader</text></g>
-            <g class="node"><rect x="240" y="270" width="170" height="60" rx="12" /><text x="325" y="296">SQLite or Postgres</text><text x="325" y="316" class="sub">your store, your audit</text></g>
-            <g class="node"><rect x="490" y="64" width="230" height="84" rx="12" /><text x="605" y="98">OpenSandbox</text><text x="605" y="122" class="sub">Docker or Kubernetes runtime</text></g>
-            <g class="node"><rect x="490" y="176" width="230" height="84" rx="12" /><text x="605" y="210">OpenSandbox</text><text x="605" y="234" class="sub">Fast Sandbox microVMs</text></g>
-            <g class="node ext"><rect x="790" y="140" width="154" height="80" rx="12" /><text x="867" y="174">Providers</text><text x="867" y="196" class="sub">Daytona, Freestyle</text></g>
-
-            <path class="edge" d="M156 180H226" marker-end="url(#arr)" />
-            <text class="elabel" x="191" y="166">one API</text>
-            <path class="edge" d="M325 240V266" marker-end="url(#arr)" />
-            <path class="edge" d="M420 160C455 160 455 106 486 106" marker-end="url(#arr)" />
-            <path class="edge" d="M420 200C455 200 455 218 486 218" marker-end="url(#arr)" />
-            <path class="edge ext" d="M420 228C600 300 760 270 786 200" marker-end="url(#arr)" />
-                        <text class="elabel ext" x="640" y="316">only if every policy allows</text>
-          </svg>
-        </figure>
         <ol class="steps">
-          <li><b>Request.</b> A client asks for a profile, capabilities and a placement policy.</li>
-          <li><b>Filter and rank.</b> Pools that fail a rule are excluded with a reason; the rest are ranked.</li>
-          <li><b>Run and record.</b> The sandbox is created; the decision, usage and audit events are stored.</li>
+          <li><b>Private by default.</b> A provider receives work only after you approve it.</li>
+          <li><b>Switch with one command.</b> New sandboxes go to the pool you name, and your code stays the same.</li>
+          <li><b>Every placement has a reason.</b> Ask where any sandbox ran, and which pools were ruled out.</li>
         </ol>
       </section>
 
-      <section class="deploy wrap" id="deploy">
+      <section class="case wrap" id="why">
         <div class="section-head">
-          <p class="eyebrow">Deployment</p>
-          <h2>Deployment options</h2>
-          <p><b>Verified</b> options have run end to end. <b>Documented</b> options have written steps that have not run end to end yet.</p>
+          <h2>Built for our own agents first</h2>
+          <p>
+            We built Differently for <a href={openwork}>OpenWork</a>, the open-source alternative to Claude Cowork, backed by
+            Y Combinator. Its agents needed computers on different providers and inside customers' own infrastructure,
+            without rewriting code for each one.
+          </p>
+          <p>A company adopting agents meets the same problem: it wants to choose where its code runs, and to be able to change its mind.</p>
         </div>
-        <div class="ways">
-          {ways.map((w) => (
-            <article>
-              <div class="way-head">
-                <h3>{w.title}</h3>
-                <span class={`chip ${w.kind}`}>{w.status}</span>
-              </div>
-              {w.where && <p class="where">{w.where}</p>}
-              <p>{w.what}</p>
-              {w.cmd && <p><code>{w.cmd}</code></p>}
-              {w.detail && <p class="detail">{w.detail}</p>}
-              <a href={w.href}>{w.cta}</a>
-            </article>
-          ))}
-          <article class="aside">
-            <h3>Requirements</h3>
-            <p>Control-plane requirements, the OpenSandbox server, network ports, and KVM hosts for Fast Sandbox microVMs.</p>
-            <a href={`${base}/docs/deploy/prerequisites/`}>Prerequisites</a>
-          </article>
+        <div class="case-grid">
+          <div><h3>Leave a provider without rewriting</h3><p>Every provider is behind one API. Existing sandboxes and snapshots stay where they are, and new work goes where you send it.</p></div>
+          <div><h3>Keep code on your own network</h3><p>Run it in your cloud account, on your own cluster or with no internet access. It sends no telemetry.</p></div>
+          <div><h3>Read what decides</h3><p>The software that chooses the machine and holds the provider keys is Apache-2.0, and you run it yourself.</p></div>
         </div>
-      </section>
-
-      <section class="stack wrap" id="stack">
-        <div class="section-head">
-          <p class="eyebrow">Features</p>
-          <h2>Built on OpenSandbox</h2>
-          <p>Differently does not include a sandbox runtime. Its default private runtime is <a href="https://github.com/opensandbox-group/OpenSandbox">OpenSandbox</a>, run by the operator. Differently adds multi-tenancy, quotas, placement policy and audit across every connected pool.</p>
-        </div>
-        <div class="split">
-          <div>
-            <h3>From OpenSandbox</h3>
-            <dl>{fromRuntime.map(([t, d]) => (<><dt>{t}</dt><dd>{d}</dd></>))}</dl>
-          </div>
-          <div>
-            <h3>Added by Differently</h3>
-            <dl>{added.map(([t, d]) => (<><dt>{t}</dt><dd>{d}</dd></>))}</dl>
-          </div>
-        </div>
-        <h3 class="compare-title">Compared with a single provider</h3>
-        <div class="compare">
-          <table>
-            <thead><tr><th></th><th>Single provider</th><th>Differently</th></tr></thead>
-            <tbody>{compare.map(([q, a, b]) => (<tr><th scope="row">{q}</th><td>{a}</td><td>{b}</td></tr>))}</tbody>
-          </table>
-        </div>
-        <p class="note">Support per backend: the <a href={`${base}/docs/providers/`}>provider catalog</a>, <a href={`${base}/docs/features/`}>Features</a> and <a href={`${base}/docs/feature-parity/`}>feature parity</a>.</p>
-      </section>
-
-      <section class="code wrap" id="code">
-        <div class="section-head">
-          <h2>Call the sandbox API</h2>
-          <p>Create a sandbox, run a command, and read or write files from your application or terminal.</p>
-        </div>
-        <div class="tabs" role="tablist">
-          {samples.map((s, i) => (
-            <button role="tab" type="button" aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`panel-${s.id}`} id={`tab-${s.id}`}>{s.label}</button>
-          ))}
-        </div>
-        {samples.map((s, i) => (
-          <div class="panel" role="tabpanel" id={`panel-${s.id}`} aria-labelledby={`tab-${s.id}`} hidden={i !== 0}>
-            <Code code={s.code} lang={s.lang as any} themes={{ light: 'github-light', dark: 'github-dark' }} />
-          </div>
-        ))}
-        <p class="note">The Application stack tab shows the setup file from the <a href={`${base}/docs/guides/openwork/#deploy-den-with-the-product-cli`}>OpenWork Den walkthrough</a>, which installs the web service and API, runs the MySQL migration and verifies first sign-in on local Kubernetes.</p>
-      </section>
-
-      <section class="features wrap" id="features">
-        <div class="section-head">
-          <p class="eyebrow">Capabilities</p>
-          <h2>Control plane capabilities</h2>
-        </div>
-        <div class="grid">
-          {features.map((f) => (
-            <article>
-              <h3>{f.title}</h3>
-              <p>{f.body}</p>
-              <a href={`${base}${f.href}`}>{f.cta}</a>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section class="honest wrap" id="status">
-        <div>
-          <p class="eyebrow">Project status, {version}</p>
-          <h2>Tested on real infrastructure</h2>
-        </div>
-        <div class="cols">
-          <div>
-            <h3>Verified</h3>
-            <ul>{verified.map(([t, d]) => <li><b>{t}.</b> {d}</li>)}</ul>
-          </div>
-          <div>
-            <h3>Not yet verified</h3>
-            <ul>{notVerified.map((v) => <li>{v}</li>)}</ul>
-          </div>
-          {inProgress.length > 0 && (
-            <div>
-              <h3>In progress, not merged</h3>
-              <ul>{inProgress.map((v) => <li>{v}</li>)}</ul>
-            </div>
-          )}
-        </div>
-        <p class="note">Details: the <a href={`${base}/docs/deploy/`}>support matrix</a>, <a href={`${base}/docs/providers/`}>provider catalog</a>, <a href={`${base}/docs/security/hardening-checklist/`}>hardening checklist</a>, <a href={`${base}/docs/proof-of-concepts/`}>proofs of concept</a> and the <a href={`${base}/docs/feature-parity/`}>feature parity</a> table.</p>
-      </section>
-
-      <section class="start wrap" id="start">
-        <div class="section-head">
-          <p class="eyebrow">Get started</p>
-          <h2>Three commands to a first sandbox</h2>
-          <p>They run on macOS or Linux and need no account, no cluster and no database. They install the CLI and the server, run a trusted command in a local sandbox and keep a local server running for the commands that follow. When you want a window on the same installation, run <code>differently console</code>.</p>
-        </div>
-        <div class="panel">
-          <Code code={tryIt} lang="sh" themes={{ light: 'github-light', dark: 'github-dark' }} />
-        </div>
-        <p class="warn"><strong>Dev mode has no isolation.</strong> State is kept in memory and the devhost pool runs commands directly on the host as the current user. Use it to try the API, not for untrusted code.</p>
-
-        <div class="next">
-          <a href={`${base}/docs/explainer/`}>
-            <b>Differently explained</b>
-            <span>What it is in plain words, and what you can ignore until later.</span>
-          </a>
-          <a href={`${base}/docs/guides/quickstart/`}>
-            <b>Quickstart</b>
-            <span>The longer tour covers files, forks, placement and calling it from your code.</span>
-          </a>
-          <a href={`${base}/docs/stacks/deploy/`}>
-            <b>Configure an application stack</b>
-            <span>Choose a chart and target, connect its database and review the changes.</span>
-          </a>
-          <a href={`${base}/docs/deploy/kubernetes/`}>
-            <b>Install with Helm</b>
-            <span>On an existing EKS, GKE, AKS, k3s or RKE2 cluster.</span>
-          </a>
-        </div>
+        <a class="btn" href={`${base}/why-open/`}>Why it is open, and what EU law asks</a>
       </section>
 
       <section class="questions wrap" id="questions">
         <div class="section-head">
-          <p class="eyebrow">Questions</p>
           <h2>What people ask first</h2>
-          <p>Each answer says where Differently stops. The rest are on the <a href={`${base}/docs/faq/`}>questions page</a>.</p>
         </div>
         <div class="grid">
           {questions.map((x) => (
             <article>
               <h3>{x.q}</h3>
-              <p>{x.a.split('`').map((part, i) => (i % 2 ? <code>{part}</code> : part))}</p>
+              <p>{x.a}</p>
               <a href={`${base}${x.href}`}>{x.cta}</a>
-              {x.href2 && <a href={`${base}${x.href2}`}>{x.cta2}</a>}
             </article>
           ))}
         </div>
       </section>
 
+      <section class="rest wrap" id="more">
+        <div class="section-head">
+          <h2>And the rest, when you need it</h2>
+          <p>None of this is in your way until you ask for it.</p>
+        </div>
+        <div class="next">
+          {rest.map((r) => (
+            <a href={`${base}${r.href}`}>
+              <b>{r.title}</b>
+              <span>{r.body}</span>
+            </a>
+          ))}
+        </div>
+        <div class="where-ran" id="status">
+          <h3>What has run where</h3>
+          <p>
+            Differently is a pre-release. Sandboxes have run on OpenSandbox with Docker, Kubernetes and Firecracker microVMs, and on live
+            Daytona and Freestyle accounts. CI runs the end-to-end suite on every pull request that changes code. EKS and AKS have not been run.
+          </p>
+          <p class="note">
+            With dates: <a href={`${base}/docs/deploy/`}>each place to run it</a>, <a href={`${base}/docs/providers/`}>each provider</a>,
+            <a href={`${base}/docs/stacks/verification/`}>application stacks</a> and <a href={`${base}/docs/release/v0.1.0-readiness/`}>what is left before v0.1.0</a>.
+          </p>
+        </div>
+      </section>
+
       <section class="cta wrap">
-        <h2>Own what you run.</h2>
-        <p>Differently is Apache-2.0, developed in the open by the OpenWork team and backed by Y Combinator. Issues and pull requests are welcome.</p>
+        <h2>Start with one server.</h2>
+        <p>Issues and pull requests are welcome.</p>
         <div class="ctas">
-          <a class="btn primary" href={`${base}/docs/`}>Browse the docs</a>
+          <a class="btn primary" href="#start">Get started</a>
           <a class="btn" href={repo}>Star on GitHub</a>
         </div>
       </section>
@@ -781,6 +454,70 @@ const compare = [
         root.dataset.theme = next;
         try { localStorage.setItem('starlight-theme', next); } catch {}
       });
+
+      // The picker. Each answer adds to what the setup takes or removes from
+      // what can be left out; docs/guides/pick-what-you-need.md says the same.
+      const picker = document.querySelector<HTMLFormElement>('#picker')!;
+      const byId = (id: string) => document.getElementById(id)!;
+      const docs = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/docs/`;
+      function pick(place: string, need: Set<string>) {
+        const own = place !== 'provider';
+        const microvms = own && need.has('untrusted');
+        const replicas = need.has('replicas');
+        const cluster = replicas || place === 'servers' || microvms;
+        const takes: string[] = [];
+        const skips: string[] = [];
+        let title = 'One server and a provider account';
+        let why = need.has('untrusted')
+          ? 'Sandboxes run at Freestyle, each in a microVM with its own kernel. You run one process.'
+          : 'Sandboxes run at Freestyle or Daytona. You run one process.';
+        let guide = 'deploy/one-server/';
+        if (replicas) {
+          title = own ? 'Several replicas on your cluster' : 'Several replicas and a provider account';
+          why = 'Replicas protect the API. A sandbox on a machine that dies is lost, so keep work that matters in a workspace.';
+          guide = 'deploy/kubernetes/';
+        } else if (microvms) {
+          title = 'One server with microVMs on your own machines';
+          why = 'Each sandbox gets its own kernel. Containers share the kernel, so they are not enough for code you do not trust.';
+          guide = 'guides/opensandbox-pools/#fast-sandbox-runtime-microvms-pause-with-memory-native-idle';
+        } else if (place === 'servers') {
+          title = 'One Linux VM, or a cluster you have';
+          why = 'OpenSandbox and Differently run side by side. Sandboxes are containers, for code you trust.';
+          guide = 'deploy/single-vm/';
+        } else if (place === 'machine') {
+          title = 'One Docker host';
+          why = 'One Compose file starts everything. Sandboxes are containers, for code you trust.';
+          guide = 'deploy/docker/';
+        }
+        takes.push(replicas ? 'Three differently-server replicas' : 'One differently-server process');
+        if (cluster) takes.push(replicas ? 'A Kubernetes cluster' : 'Kubernetes: the VM guide installs k3s for you');
+        else if (own) takes.push('One Linux machine with Docker');
+        if (replicas) takes.push('Postgres');
+        else skips.push('Postgres');
+        if (own) takes.push(microvms ? 'OpenSandbox with Fast Sandbox, on machines with KVM' : 'OpenSandbox');
+        else takes.push(need.has('untrusted') ? 'A Freestyle key' : 'A Freestyle or Daytona key');
+        if (need.has('sessions') && cluster && own && !microvms) takes.push('A snapshot registry');
+        if (need.has('second')) takes.push(own ? 'A provider key, and a policy that allows it' : "The second provider's key");
+        if (!cluster) skips.push('Kubernetes');
+        if (!own) skips.push('A runtime of your own');
+        else if (!need.has('second')) skips.push('A provider account');
+        if (need.has('teams')) takes.push('A project, a key and a quota for each team: already in the server');
+        else skips.push('Quotas');
+        skips.push('Application stacks');
+        return { title, why, takes, skips, guide };
+      }
+      function showSetup() {
+        const answers = new FormData(picker);
+        const setup = pick(String(answers.get('place')), new Set(answers.getAll('need').map(String)));
+        byId('setup-title').textContent = setup.title;
+        byId('setup-why').textContent = setup.why;
+        for (const [id, items] of [['setup-takes', setup.takes], ['setup-skips', setup.skips]] as const) {
+          byId(id).replaceChildren(...items.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+        }
+        byId('setup-link').setAttribute('href', docs + setup.guide);
+      }
+      picker.addEventListener('change', showSetup);
+      showSetup();
     </script>
   </body>
 </html>
