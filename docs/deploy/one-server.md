@@ -1,0 +1,134 @@
+# One server and a provider account
+
+The smallest setup that isolates sandboxes: one `differently-server` process
+and an account at Freestyle or Daytona. There is no database, no Kubernetes,
+no Docker and no sandbox runtime of your own to run.
+
+Choose it when you already use one of these providers and want to be free to
+change, or when you want sandboxes today and may bring them onto your own
+infrastructure later. Your code calls Differently from the first day, so the
+later move is a change of pool, not a change of code.
+
+Know what you are getting:
+
+- **The sandboxes run in the provider's cloud**, not on your infrastructure.
+  When code or data must stay with you, start with
+  [one Docker host](docker.md) or a [private pool](../guides/opensandbox-pools.md)
+  instead.
+- **Freestyle gives each sandbox a microVM. Daytona's default gives a
+  container.** For code you do not trust, use Freestyle, or a microVM pool of
+  your own ([what each choice gives](../guides/sandbox-choices.md)).
+- **One server is one server.** While it is down, nothing can create or reach
+  a sandbox through it. The sandboxes keep running at the provider.
+
+> **What has run.** The steps below ran on macOS on December 21, 2026, up to
+> a sandbox that was created, used and deleted, with a stand-in for
+> Freestyle's API. The Freestyle and Daytona adapters ran against live
+> accounts on October 29, 2026 ([Freestyle](../providers/freestyle.md),
+> [Daytona](../providers/daytona.md)).
+
+## 1. Install
+
+On the machine that will run the server, macOS or Linux:
+
+```bash
+curl -fsSL https://different-ai.github.io/differently/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+mkdir differently && cd differently
+```
+
+## 2. Write the config
+
+Save this as `config.yaml`. It holds no secret: the provider's key is read
+from an environment variable.
+
+```yaml
+listen: "127.0.0.1:8080"
+dataDir: ./data              # the server's records, in files
+pools:
+  - name: freestyle
+    adapter: freestyle
+    trust: external          # someone else runs it
+    maxConcurrency: 10       # at most this many sandboxes at once
+    config:
+      egress: none           # or public, when sandboxes need the internet
+    credentials:
+      env: FREESTYLE_API_KEY
+policy:
+  external: allowed          # an external provider is off until you say so
+  externalPools: [freestyle] # and only the ones named here
+```
+
+For Daytona, use this pool instead, and name `daytona` in `externalPools`:
+
+```yaml
+  - name: daytona
+    adapter: daytona
+    trust: external
+    region: us
+    maxConcurrency: 10
+    config:
+      target: us
+      class: container
+    credentials:
+      env: DAYTONA_API_KEY
+```
+
+## 3. Start the server
+
+Create your operator key once and keep it in a file only you can read. Set
+the provider's key in the same shell, then start:
+
+```bash
+[ -e operator-key ] || (umask 077 && differently-server token > operator-key)
+export DIFFERENTLY_BOOTSTRAP_TOKEN="$(cat operator-key)"
+export FREESTYLE_API_KEY=...        # yours, from the provider's dashboard
+differently-server preflight --config config.yaml
+differently-server --config config.yaml
+```
+
+`preflight` checks the config, the keys it names and that the data directory
+can be written. The server runs until you stop it with Ctrl-C. Under systemd
+or another supervisor, give it the same two variables.
+
+## 4. Run a first sandbox
+
+In a second terminal, in the same folder:
+
+```bash
+export DIFFERENTLY_URL=http://127.0.0.1:8080
+export DIFFERENTLY_API_KEY="$(cat operator-key)"
+differently doctor
+differently admin org create my-team
+differently run -- echo hello
+```
+
+`org create` makes an organization and its first project and saves the
+project for the commands that follow. `run` creates a sandbox at the
+provider, runs the command in it and deletes it. The provider bills it to
+your account.
+
+From your code, use the same address and a key limited to one project
+([organization onboarding](../guides/organization-onboarding.md)) with an
+[SDK](../../sdk/typescript/README.md) or plain HTTP.
+
+## When you need more
+
+| When | Add |
+|---|---|
+| Some code must stay on your infrastructure | A private pool: an [OpenSandbox server](../guides/opensandbox-pools.md), beside this one |
+| You want a second provider, or to change provider | Another entry under `pools`, named in `externalPools`. Then `differently admin pool use NAME` sends new sandboxes there ([switching](../guides/keys-and-providers.md#switch-new-sandboxes-between-providers)) |
+| Callers are on other machines | A TLS proxy in front of the server, as in [One Linux VM](single-vm.md#5-optional-https-for-your-team) |
+| The API must survive the loss of a machine | Several replicas and Postgres, on [Kubernetes](kubernetes.md) |
+
+[Pick what you need](../guides/pick-what-you-need.md) has the whole list.
+
+What stays behind when you change provider: a running sandbox and its
+snapshots stay with the provider that made them, and each provider needs its
+own copy of your base image under
+[one template name](../guides/baselines.md). New sandboxes go to the new
+pool, and a [portable workspace](../guides/workspaces.md) carries a
+directory's files across.
+
+To back the server up, stop it and copy `data`, `config.yaml` and
+`operator-key`.

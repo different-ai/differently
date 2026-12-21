@@ -2,13 +2,19 @@
 
 ## Choose where to run
 
+Start with the first row that meets your need. [Pick what you need](../guides/pick-what-you-need.md)
+says what to add later, and when.
+
 | You have | Start with | Time to a first sandbox | Status |
 |---|---|---|---|
 | A laptop | [Quickstart](../guides/quickstart.md) (`differently-server --dev`, no isolation) | 2 minutes | tested |
+| An account at Freestyle or Daytona | [One server and a provider account](one-server.md): one process and one config file, no database and no runtime of your own. Sandboxes run in the provider's cloud | 5 minutes | steps run with a stand-in for Freestyle, 2026-12-21; both adapters ran against live accounts, 2026-10-29 |
 | Any Docker host | [One Docker host](docker.md): one Compose file with OpenSandbox and Differently from published images, and no database | 5 minutes | tested in CI |
 | One Linux VM: Azure, AWS, Google Cloud or bare metal | [One Linux VM on any cloud](single-vm.md): k3s, OpenSandbox's charts, Differently's chart | 30 minutes | tested on Azure, last on 2026-10-29 |
-| A Kubernetes cluster (EKS, GKE, AKS, k3s, RKE2) | [Kubernetes with Helm](kubernetes.md), then the notes for [AWS](aws.md), [Google Cloud](gcp.md), [Azure](azure.md) or [bare metal](bare-metal.md) | about an hour | Helm install tested on k3s, last on 2026-10-29; managed clusters documented. On GKE the chart was installed once, on 2026-12-04, and one sandbox started through it; the end-to-end suite has not run there. Not run on EKS or AKS |
+| A Kubernetes cluster (EKS, GKE, AKS, k3s, RKE2) | [Kubernetes with Helm](kubernetes.md), then the notes for [AWS](aws.md), [Google Cloud](gcp.md), [Azure](azure.md) or [bare metal](bare-metal.md) | about an hour | Helm install tested on k3s, last on 2026-10-29; managed clusters documented. On GKE sandboxes ran on 2026-12-04 and 2026-12-10; the end-to-end suite has not run there. Not run on EKS or AKS |
 | No internet access | [Air-gapped](air-gapped.md) | | documented |
+
+Only an installation with several replicas needs a database.
 
 Not sure which row is yours? `differently discover` looks at the cloud tools
 already signed in on your machine (`gcloud`, `kubectl`, `helm`, `docker`,

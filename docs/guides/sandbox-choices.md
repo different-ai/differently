@@ -5,6 +5,9 @@ and microVMs. Which of them a sandbox gets depends on the pool it runs on,
 and a pool has only what its backend was installed with. This page says what
 each choice gives, what turns the rest on, and where each cloud stops.
 
+To choose the setup around the sandboxes first, read
+[pick what you need](pick-what-you-need.md).
+
 The full table of features, with how each was checked, is
 [feature parity](../feature-parity.md). This page is the short form for
 choosing.

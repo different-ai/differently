@@ -100,9 +100,12 @@ To do it yourself, decide:
 - **Location.** The chart's default `apiURL` assumes a Service
   `opensandbox-server` in namespace `opensandbox-system` on port 80, which is
   where OpenSandbox's own chart puts it. Note the real URL if yours differs.
-- **Sandbox egress.** Differently does not configure OpenSandbox's network
-  policy. Restrict sandbox egress in OpenSandbox or with NetworkPolicy in its
-  namespace, and block cloud metadata endpoints.
+- **Sandbox egress.** Set `opensandbox.egress` to `none` or `allowlist` and
+  Differently sends that rule with every sandbox and checks it was applied
+  ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)).
+  Left empty, sandboxes are not restricted. Differently does not set
+  OpenSandbox's own defaults or the cluster's NetworkPolicy, so block cloud
+  metadata endpoints there too.
 
 ## 3. Create the namespace
 
