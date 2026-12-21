@@ -19,6 +19,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **The README and `differently --help` start with sandboxes.** The README
+  goes from the first command to the smallest setup for each need, and its
+  test history moved to the
+  [readiness record](docs/release/v0.1.0-readiness.md). `differently --help`
+  lists the sandbox commands and keys first.
 - **Agents recommend the smallest setup.** The agents guide (`/agents.txt`),
   the skill and `/llms.txt` start with what the person needs, name the
   smallest setup that fits and what they do not need, and say when

@@ -281,17 +281,20 @@ func raw(method, path string, body any) error {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "differently",
-		Short: "Deploy applications and place agents' sandboxes on infrastructure you control",
-		Long: `Differently deploys your applications and places your agents' sandboxes on
-infrastructure you control. One setup file, differently.yaml, names the pools
-sandboxes run on, the policy that places them and the applications to deploy.
-differently diff shows what would change, and differently apply changes it.
+		Short: "Run your agents' sandboxes on infrastructure you control",
+		Long: `Differently runs your agents' sandboxes on infrastructure you control. Your
+code calls one API, and each sandbox goes where your policy allows: to your own
+machines, or to a provider you approve. Start with one server and one place to
+run sandboxes, and add a piece only when you need it.
 
 Start here:
   differently run -- echo hello  Run one command in a new sandbox, then delete the sandbox
   differently sandbox launch     Choose a pool and see where the sandbox is placed
-  differently discover           List what your signed-in cloud tools can reach
-  differently diff               Show what apply would change, and change nothing
+  differently capabilities       Show what each pool can do, side by side
+  differently doctor             Check the server, your key and the pools
+
+The smallest setup for each need, and what to add later:
+https://different-ai.github.io/differently/docs/guides/pick-what-you-need/
 
 End-to-end instructions for you or your agent:
 https://different-ai.github.io/differently/agents.txt`,
@@ -313,17 +316,17 @@ https://different-ai.github.io/differently/agents.txt`,
 }
 
 // commandGroups is how differently --help lists the commands: by what a
-// person came to do, so the commands that deploy an application are found
-// without reading every line. A command named in no group is listed under
+// person came to do, sandboxes first, so nobody reads every line to find
+// theirs. A command named in no group is listed under
 // cobra's "Additional Commands".
 var commandGroups = []struct {
 	id, title string
 	commands  []string
 }{
 	{"sandboxes", "Use sandboxes:", []string{"run", "sandbox", "templates", "capabilities", "workspace", "storage", "demos", "gateway"}},
-	{"stacks", "Deploy applications from the setup file:", []string{"diff", "apply", "update", "status", "wait", "remove", "render", "chart", "feed"}},
-	{"installation", "Set up an installation and its clouds:", []string{"console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor", "version"}},
 	{"access", "Keys, projects and operators:", []string{"login", "whoami", "key", "project", "usage", "admin"}},
+	{"installation", "Set up an installation and its clouds:", []string{"console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor", "version"}},
+	{"stacks", "Review and apply the setup file, and the applications in it:", []string{"diff", "apply", "update", "status", "wait", "remove", "render", "chart", "feed"}},
 }
 
 func groupCommands(root *cobra.Command) {
