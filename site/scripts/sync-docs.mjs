@@ -409,7 +409,7 @@ function apiPage(spec) {
 
 // subcommandsOf reads the commands a help text lists. Cobra prints them after
 // "Usage:", under "Available Commands:" or under a group's title such as
-// "Deploy applications from the setup file:"; examples in the description
+// "Keys, projects and operators:"; examples in the description
 // above "Usage:" are not commands.
 function subcommandsOf(text) {
   const after = text.split(/^Usage:\n/m)[1] ?? '';
