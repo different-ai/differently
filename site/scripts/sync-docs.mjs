@@ -10,6 +10,7 @@
 //   docs/**/index.md         every docs page as Markdown, at the page's address plus index.md
 //   llms.txt                 an index of those pages (llmstxt.org)
 //   agents.txt               docs/guides/agents.md as plain text
+//   agents-applications.txt  docs/guides/agents-applications.md as plain text
 //   skills/<name>/           ../skills/<name>/, the Agent Skills people add to their agents
 //   install.sh               ../install.sh
 //   compose.yaml             ../deploy/compose/compose.yaml
@@ -37,10 +38,14 @@ const BRANCH = 'pre-release';
 // command in them is checked against the CLI's help.
 const AGENT_PAGES = [
   'docs/guides/agents.md',
+  'docs/guides/agents-applications.md',
+  'docs/guides/pick-what-you-need.md',
+  'docs/deploy/one-server.md',
   'docs/guides/quickstart.md',
   'docs/explainer.md',
   'README.md',
   'skills/differently/SKILL.md',
+  'skills/differently/references/applications.md',
 ];
 
 // Repository files that have their own page on the site.
@@ -164,6 +169,7 @@ copySkills();
 const twins = markdownTwins();
 fs.writeFileSync(path.join(pub, 'llms.txt'), llmsTxt(twins));
 fs.writeFileSync(path.join(pub, 'agents.txt'), twins.get('guides/agents/').text);
+fs.writeFileSync(path.join(pub, 'agents-applications.txt'), twins.get('guides/agents-applications/').text);
 fs.copyFileSync(path.join(repo, 'install.sh'), path.join(pub, 'install.sh'));
 fs.copyFileSync(path.join(repo, 'deploy/compose/compose.yaml'), path.join(pub, 'compose.yaml'));
 
@@ -215,7 +221,7 @@ function checkSiteLinks(pages) {
   const exists = (p) =>
     p.startsWith('docs/') && /(^|\/)(index\.md)?$/.test(p)
       ? pages.has(p.slice(5).replace(/index\.md$/, ''))
-      : custom.includes(p) || ['llms.txt', 'agents.txt', 'install.sh', 'compose.yaml'].includes(p) || fs.existsSync(path.join(pub, p));
+      : custom.includes(p) || ['llms.txt', 'agents.txt', 'agents-applications.txt', 'install.sh', 'compose.yaml'].includes(p) || fs.existsSync(path.join(pub, p));
   const broken = [];
   for (const [route, page] of pages)
     for (const [url] of page.text.matchAll(new RegExp(`${SITE_RE}/[^\\s)>"'\`|]*`, 'g'))) {
@@ -235,64 +241,73 @@ function llmsTxt(pages) {
   };
   return `# Differently
 
-> Differently is open-source infrastructure you control. Applications and agents use one API for sandboxes. Operators choose where sandboxes run across their own infrastructure and approved hosted providers, with shared quotas, placement policy and audit. It also deploys applications from their Helm chart into the operator's own AWS, Google Cloud or Azure account. Apache-2.0, self-hosted, pre-release.
+> Differently runs agents' sandboxes on infrastructure you control. Your code calls one API, and each sandbox is placed where your policy allows: on your own machines through OpenSandbox, or on a provider such as Freestyle or Daytona. Changing provider does not change your code. Open source (Apache-2.0), self-hosted, no telemetry, pre-release.
 
-Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`. For a first sandbox, \`differently run -- echo hello\` uses a local dev server when no server is configured. \`differently-server --dev\` keeps one running for the commands that follow. Dev mode runs trusted commands on this machine without isolation.
+It is modular. The smallest setup is one server and one place to run sandboxes. One server needs no database and no Kubernetes: it keeps its records in files or SQLite. Add a piece only when a need calls for it.
 
-Copy into a coding agent:
+| The need | The smallest setup |
+|---|---|
+| Try it, with code you trust | The CLI: \`differently run -- echo hello\` (no isolation) |
+| Isolated sandboxes, a provider's cloud is fine | One server and a Freestyle or Daytona account |
+| Sandboxes on one machine of yours, code you trust | One Docker host, one Compose file |
+| Sandboxes on your own servers, for a team | One Linux VM or your cluster, with OpenSandbox |
+| A second provider, or a way out of the first | Another pool on the same server |
+| An API that survives the loss of a machine | Several replicas on Kubernetes, with Postgres: the only setup that needs a database |
 
-> Read ${ORIGIN}${BASE}/agents.txt. Install Differently, open the local console, and help me try my first sandbox. Then show me what else I can do with it.
+With one team, one provider and no wish to change either, call the provider directly. Differently is for when you want to be free to change provider, have a second team or a second backend, must keep code on your own infrastructure, or have to say where each sandbox ran.
 
-For agents: the CLI covers everything, so do setup and management in the terminal, with \`-o json\` and \`differently wait\`. The local console is for the person, and much of Differently's care went into making their clouds and deployments plain to read there. \`differently console\` opens it in a window of its own on their machine; \`differently console show SCREEN [PROJECT] [--highlight WORDS]\` brings that window to the screen that answers their question (what is connected, what is deployed, where to change a setting). Never open the console in a browser of your own.
+Built by the team behind OpenWork, the open-source alternative to Claude Cowork, backed by Y Combinator, whose agents needed computers on several providers and inside customers' own infrastructure.
+
+If you are an agent: read ${ORIGIN}${BASE}/agents.txt, ask what the person needs sandboxes for, recommend the smallest setup that fits, and say what they do not need. Work in the terminal, with \`-o json\` and \`differently wait\`.
+
+Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`.
 
 Every page below is Markdown. Add \`index.md\` to a docs page address to read its Markdown version.
 
 ## Start here
 
+${link('guides/pick-what-you-need/', 'the smallest setup for each need, what to add when a new one appears, what each piece takes, and what you can do without')}
+- [Instructions for agents](${ORIGIN}${BASE}/agents.txt): how to recommend a setup, then tasks with checks: run a first sandbox, call it from code, set up a server, manage one
+${link('deploy/one-server/', 'the smallest setup that isolates sandboxes: one process and a Freestyle or Daytona account, no database')}
+${link('deploy/docker/', 'sandboxes as containers on one machine of yours, from one Compose file, no database')}
+${link('guides/quickstart/', 'install the CLI and run a first sandbox on your own machine')}
 ${link('explainer/', 'what a sandbox is, where it runs and how placement works')}
-${link('vocabulary/', 'one word for each thing: what every term means, the familiar word it matches and the words that are retired')}
-${link('guides/quickstart/', 'install the CLI, run a first sandbox and open the local console')}
-${link('guides/local-console/', 'how differently console opens its own window, how an agent shows a screen with differently console show, the session link, and the address of every screen')}
-- [Instructions for agents](${ORIGIN}${BASE}/agents.txt): which option fits a person, then step-by-step tasks with checks: install, call it from code, run sandboxes for a team, deploy an application from its chart with or without a cluster, automatic updates, DNS for a stack's domain and GitHub Actions
-- [Agent skill](${ORIGIN}${BASE}/skills/differently/SKILL.md): the same as an Agent Skill (agentskills.io) to add to Claude Code or any agent that reads skills, so it knows Differently without being pointed at this page
+${link('guides/sandbox-choices/', 'what each runtime and provider gives, what it does not, and what has run where')}
+${link('faq/', 'short answers on databases, snapshots across providers, switching, outages and trust')}
+- [Agent skill](${ORIGIN}${BASE}/skills/differently/SKILL.md): the same guidance as an Agent Skill (agentskills.io) for Claude Code or any agent that reads skills
 - [Install script](${ORIGIN}${BASE}/install.sh): installs the CLI and the server from the newest GitHub release, with a checksum check
-${link('faq/', 'short answers on snapshots across providers, switching, outages, trust and readiness')}
-${link('features/', 'what the control plane does, feature by feature')}
 
-## Use it
+## Call it from code
 
 ${link('reference/api/', 'every HTTP route, parameter and schema, generated from the OpenAPI contract')}
 - [OpenAPI contract](https://raw.githubusercontent.com/different-ai/differently/${BRANCH}/api/openapi.yaml): the machine-readable API description; a running server serves it at /openapi.yaml
-${link('reference/cli/', 'every differently command and flag, generated from its help output')}
 ${link('sdks/typescript/', 'install, quickstart, streaming, errors')}
 ${link('sdks/python/', 'install, quickstart, streaming, errors')}
 ${link('sdks/go/', 'the Go client the CLI is built on')}
-${link('guides/workspaces/', 'checkpoint sandbox files and reopen the workspace on a compatible pool')}
-${link('stacks/deploy/', 'configure an application from its Helm chart and review the changes before applying')}
-${link('stacks/without-a-cluster/', 'deploy an application from its Helm chart with no Kubernetes cluster, on ECS on Fargate, Cloud Run or Azure Container Apps')}
-${link('stacks/updates/', 'keep a deployed application on the newest version a range allows, from its author\'s signed update feed, inside a window')}
-${link('stacks/ci/', 'a diff on each pull request and an apply on each merge, signing in to the cloud with no stored key')}
-${link('guides/openwork/', 'follow the OpenWork Den installation verified through first sign-in on local Kubernetes')}
-${link('guides/baselines/', 'one template name for each provider\'s own image or snapshot, and what stays on its pool')}
-${link('guides/organization-onboarding/', 'organizations, projects, quotas, scoped keys and policies')}
-${link('guides/keys-and-providers/', 'storing provider keys, switching providers, rotating keys')}
-${link('guides/installation/', 'one version-controlled differently.yaml as the source for clusters and setup, with differently init, open and installation')}
-${link('guides/setup-file/', 'pools, policies, templates, organizations and quotas in a file, with differently diff and apply')}
-${link('guides/infrastructure-file/', 'the clusters and networks of AWS, Google Cloud and Azure targets in differently.yaml, with differently cloud diff and apply')}
+${link('reference/cli/', 'every differently command and flag, generated from its help output')}
 
-## Deploy and operate
+## Add a piece when you need it
+
+${link('guides/keys-and-providers/', 'a second provider, switching providers, storing and rotating keys')}
+${link('guides/hybrid-overflow/', 'overflow from your own machines to an approved provider')}
+${link('guides/organization-onboarding/', 'several teams: organizations, projects, quotas, scoped keys and policies')}
+${link('guides/baselines/', 'one name for each provider\'s own image or snapshot, and what stays on its pool')}
+${link('guides/workspaces/', 'files that outlive a sandbox or move to another provider')}
+${link('guides/opensandbox-pools/', 'your own runtime: containers, or microVMs on machines with KVM')}
+${link('providers/', 'every provider, with its tested status, capabilities and configuration', 'Provider catalog')}
+${link('guides/setup-file/', 'pools, policies, templates, organizations and quotas in a file reviewed in git')}
+${link('guides/local-console/', 'a window on the same installation, for a person')}
+
+## Run it on your own servers
 
 ${link('deploy/', 'where it can run and what is tested, documented or unverified', 'Deployment overview')}
-${link('deploy/docker/', 'one server and one OpenSandbox runtime on a Docker host, from one file, with no database to run: the smallest setup that isolates sandboxes')}
-- [Compose file](${ORIGIN}${BASE}/compose.yaml): the file that guide downloads, with both config files inside it
-${link('deploy/single-vm/', 'k3s, OpenSandbox and Differently on one machine')}
-${link('deploy/kubernetes/', 'the Helm chart on an existing cluster')}
+${link('deploy/single-vm/', 'one Linux machine with k3s, OpenSandbox and Differently')}
+${link('deploy/kubernetes/', 'the Helm chart on a cluster you have: one replica on SQLite, or several with Postgres')}
+${link('guides/infrastructure-file/', 'a cluster on AWS, Google Cloud or Azure, created from a file')}
 ${link('deploy/prerequisites/', 'what a Kubernetes installation needs: a cluster, a volume and a sandbox runtime; Postgres only for several replicas')}
-${link('deploy/day-2/', 'upgrades, migrations, backups, drains, uninstall')}
-${link('guides/opensandbox-pools/', 'the default private runtime and its options')}
-${link('guides/hybrid-overflow/', 'approving Daytona or Freestyle as policy-gated external capacity')}
-${link('providers/', 'every backend, with its tested status, capabilities and configuration', 'Provider catalog')}
+${link('deploy/day-2/', 'upgrades, backups, drains, uninstall')}
 ${link('security/hardening-checklist/', 'what to do before production')}
+- [Compose file](${ORIGIN}${BASE}/compose.yaml): the file the Docker host guide downloads
 
 ## How it works
 
@@ -301,10 +316,20 @@ ${link('scheduling/placement-policy/', 'how policies merge and how a pool is cho
 ${link('scheduling/capacity/', 'pool slots, the resume queue, preemption and lifecycle limits')}
 ${link('security/trust-model/', 'threats, boundaries, enforced controls, residual risks')}
 ${link('storage-and-lifecycle/', 'persistence, snapshots, fork, portability limits')}
+${link('adapters/stores/', 'where a server keeps its records: files, SQLite or Postgres')}
 ${link('adapters/specification/', 'the backend contract and the HTTP plugin protocol')}
 
 ## Optional
 
+- [Deploy applications, for agents](${ORIGIN}${BASE}/agents-applications.txt): only when a person asks to deploy a whole application, not sandboxes: from its Helm chart into their own cloud account
+${link('stacks/deploy/', 'an application from its Helm chart, reviewed before it is applied')}
+${link('stacks/without-a-cluster/', 'the same with no Kubernetes cluster, on ECS on Fargate, Cloud Run or Azure Container Apps')}
+${link('stacks/updates/', 'keep a deployed application current from its author\'s signed feed')}
+${link('stacks/ci/', 'deploy applications from GitHub Actions')}
+${link('guides/installation/', 'one version-controlled differently.yaml as the source of an installation')}
+${link('guides/openwork/', 'how OpenWork\'s sandbox contract maps onto Differently')}
+${link('features/', 'what the control plane does, feature by feature')}
+${link('vocabulary/', 'one word for each thing')}
 ${link('feature-parity/', 'Differently next to other sandbox products, and the backend capability matrix')}
 ${link('competitive-landscape/', 'ownership models and where Differently fits')}
 ${link('roadmap/', 'phases and current status')}

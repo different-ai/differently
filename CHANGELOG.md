@@ -19,6 +19,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **Agents recommend the smallest setup.** The agents guide (`/agents.txt`),
+  the skill and `/llms.txt` start with what the person needs, name the
+  smallest setup that fits and what they do not need, and say when
+  Differently is not needed yet. Deploying applications has its own guide,
+  [served as `/agents-applications.txt`](docs/guides/agents-applications.md).
 - **The plan for v0.1.0.** [docs/release/stable-plan.md](docs/release/stable-plan.md)
   sets the direction for the first stable release: lead with sandboxes,
   design and build for sandboxes and application stacks together, and run

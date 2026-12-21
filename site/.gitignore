@@ -12,6 +12,7 @@ public/sim/wasm_exec.js
 public/docs/
 public/llms.txt
 public/agents.txt
+public/agents-applications.txt
 public/skills/
 public/install.sh
 public/compose.yaml

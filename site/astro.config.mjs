@@ -62,6 +62,7 @@ export default defineConfig({
         { label: 'Applications', items: [
           { label: 'The end state and the case for it', link: '/docs/stacks/overview/' },
           { label: 'Deploy an application', link: '/docs/stacks/deploy/' },
+          { label: 'With a coding agent', link: '/docs/guides/agents-applications/' },
           { label: 'Deploy with no cluster', link: '/docs/stacks/without-a-cluster/' },
           { label: 'Where a stack runs', link: '/docs/stacks/platforms/' },
           { label: 'Render and apply a folder', link: '/docs/stacks/render/' },

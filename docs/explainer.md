@@ -1,12 +1,23 @@
 # Differently explained
 
-Differently is open-source software for a team whose code must stay on
-infrastructure it controls, its own or a customer's. It does two jobs. It
-gives your applications and agents one API for sandboxes and places each
-sandbox where your policy allows. It deploys your applications from their
-Helm chart into your own AWS, Google Cloud or Azure account. Both are set up
-in one file that you review before anything changes. To try Differently on
-your own machine, start with the [quickstart](guides/quickstart.md).
+Differently runs agents' sandboxes on infrastructure you control. Your
+applications and agents call one API, and each sandbox goes where your policy
+allows: to your own machines, or to a provider you approve. Changing
+provider does not change your code.
+
+It is modular. The smallest setup is one server and one place to run
+sandboxes, and you add a piece when you need it. To try it on your own
+machine, start with the [quickstart](guides/quickstart.md). To choose a
+setup, start with [pick what you need](guides/pick-what-you-need.md).
+
+## Why we built it
+
+We built Differently for [OpenWork](https://github.com/different-ai/openwork),
+the open-source alternative to Claude Cowork, backed by Y Combinator. Its
+agents needed computers on different providers and inside customers' own
+infrastructure, without rewriting code for each one. A company adopting
+agents meets the same problem: it wants to choose where code runs, and to be
+able to change its mind.
 
 ## The problem
 
@@ -21,8 +32,9 @@ Docker hosts, Kubernetes clusters or microVM nodes. Others are services, such
 as Daytona or Freestyle. Each has its own API, its own keys and its own
 limits.
 
-One team with one backend can call it directly. The questions start with the
-second team or the second backend:
+One team with one backend can call it directly. The questions start when you
+want to be free to leave that backend, or with the second team or the second
+backend:
 
 - Who may create sandboxes, and how many?
 - Which code and data may leave our network, and which must not?
@@ -79,39 +91,6 @@ so do its snapshots. Nothing moves between providers afterwards. What you
 can share across providers is the starting point, by giving each provider's
 own image [one name](guides/baselines.md).
 
-## Run an application alongside your sandboxes
-
-Take OpenWork Den. Its web service and API need MySQL, and a migration must
-run before the new version starts serving requests. The author ships a Helm
-chart and describes those requirements in `stack.yaml`. The operator picks
-the chart version, the target (a cloud account and location) and the
-database in `differently.yaml`.
-
-The CLI and the local console show the proposed changes. When the operator
-applies them, Differently connects or provisions the database, writes the
-secrets the chart expects, runs the migration and then starts the new
-version. Where the application runs is the operator's choice, from the same
-chart:
-
-- on a Kubernetes cluster, where Differently installs or upgrades it with
-  Helm;
-- with no cluster, on the cloud's own container service: Amazon ECS on AWS
-  Fargate, Google Cloud Run or Azure Container Apps
-  ([deploy an application with no cluster](stacks/without-a-cluster.md)).
-
-After the first deploy, a stack can take its author's signed releases by
-itself inside a window ([automatic updates](stacks/updates.md)), or change
-only when a pull request merges, through a GitHub Actions workflow
-Differently writes ([deploy from GitHub Actions](stacks/ci.md)). A DNS
-entry points the stack's domain at it after you review the records
-([point a domain at an application](guides/dns.md)).
-
-The Terraform for a target can be previewed locally. The [OpenWork
-walkthrough](guides/openwork.md#deploy-den-with-the-product-cli) follows a
-real installation on a cluster through its first administrator sign-in.
-The container services are tested against fakes of each cloud's tools and
-have not run in a real cloud account.
-
 ## What you need
 
 To **try it**, you need one command to install it and nothing else: no
@@ -119,26 +98,30 @@ account, no cluster, no database. See the [quickstart](guides/quickstart.md).
 This is *dev mode*. Commands run directly on your machine with no isolation,
 so it is for learning the API, not for running code you do not trust.
 
-To **run a team sandbox service**, you need:
+To **isolate sandboxes**, you need two things: one server, and one place to
+run sandboxes. That place is a provider account, such as Freestyle or
+Daytona, or a runtime on your own machines, by default OpenSandbox. The
+server keeps its records in files or SQLite. It needs no database.
 
-- a Linux machine or a Kubernetes cluster for Differently;
-- a sandbox runtime for it to place work on, by default an OpenSandbox
-  server;
-- a persistent store for server state, such as SQLite or Postgres.
+To **survive the loss of a machine**, run several replicas on Kubernetes.
+Replicas share their records in Postgres, and this is the first setup that
+needs it.
 
-To see all three working first, [One Docker host](deploy/docker.md) starts
-them from one downloaded file, with sandboxes as containers.
-[One Linux VM on any cloud](deploy/single-vm.md) sets up all three on a
-single machine for a team. The [deployment overview](deploy/README.md) lists
-the other ways and says which have been tested.
+[Pick what you need](guides/pick-what-you-need.md) has each step from the
+smallest to the largest, what it takes and what it does not give.
 
-To **deploy an application** into your cloud account, you need its Helm
-chart, the cloud's CLI signed in (`aws`, `gcloud` or `az`), `helm`, and
-`tofu` or `terraform`. With no cluster, nothing else: no Differently server
-and no database of Differently's own.
-
-Everything else can wait until you need it: external providers, policies
+Everything else can wait until you need it: a second provider, policies
 beyond the default, quotas, the admin console and the experimental adapters.
+
+## When you need more than sandboxes
+
+The same installation can deploy the application around the sandboxes. Bring
+its Helm chart, and Differently deploys it into your own AWS, Google Cloud or
+Azure account with the database and buckets it needs, on a Kubernetes cluster
+or on the cloud's container service. You review each change before it is
+applied. Nothing about sandboxes needs this, and this needs no sandboxes.
+Start at [deploy an application](stacks/deploy.md), and see
+[what has run where](stacks/verification.md).
 
 ## What it is not
 
@@ -156,12 +139,12 @@ beyond the default, quotas, the admin console and the experimental adapters.
 | You want to | Go to |
 |---|---|
 | Run it now | [Quickstart](guides/quickstart.md) |
+| Choose the smallest setup for your need | [Pick what you need](guides/pick-what-you-need.md) |
 | Have a coding agent set it up, or give it the skill | [Use Differently with an agent](guides/agents.md) |
 | Put it on a server for a team | [Deployment overview](deploy/README.md) |
-| Deploy your application into your cloud account | [With no cluster](stacks/without-a-cluster.md), or [on a cluster](stacks/deploy.md) |
-| Keep it current, at your domain, from pull requests | [Automatic updates](stacks/updates.md), [DNS](guides/dns.md), [GitHub Actions](stacks/ci.md) |
 | See it route load in a browser | [Load simulator](https://different-ai.github.io/differently/simulator/) |
 | Use the same image on every provider | [One baseline on every provider](guides/baselines.md) |
 | Check a concern before you commit | [Questions people ask](faq.md) |
 | Compare it with other products | [Feature parity](feature-parity.md) |
 | Understand how it is built | [Architecture](architecture/README.md) |
+| Deploy an application, not only sandboxes | [Deploy an application](stacks/deploy.md) |

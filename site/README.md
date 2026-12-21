@@ -26,6 +26,7 @@ The same script writes what programs read, into `public/` (git-ignored):
 | Every generated docs page | The page's address plus `index.md`, as Markdown with absolute links |
 | The list in `llmsTxt()` | `/llms.txt`, an index of those pages. A listed page that no longer exists fails the build |
 | `docs/guides/agents.md` | `/agents.txt`, the instructions for agents |
+| `docs/guides/agents-applications.md` | `/agents-applications.txt`, the tasks that deploy an application |
 | `install.sh` | `/install.sh`, the script the quickstart pipes into `sh` |
 | `deploy/compose/compose.yaml` | `/compose.yaml`, the file the [Docker host guide](../docs/deploy/docker.md) downloads |
 
