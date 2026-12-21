@@ -9,6 +9,7 @@ cd "$(dirname "$0")/../.."
 
 pages="README.md docs/README.md docs/explainer.md docs/faq.md
 docs/guides/agents.md docs/guides/quickstart.md
+docs/guides/pick-what-you-need.md docs/deploy/one-server.md
 docs/guides/organization-onboarding.md docs/deploy/README.md
 docs/deploy/docker.md docs/deploy/prerequisites.md
 docs/architecture/README.md skills/differently/SKILL.md

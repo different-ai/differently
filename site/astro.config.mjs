@@ -39,6 +39,7 @@ export default defineConfig({
           { label: 'Differently explained', link: '/docs/explainer/' },
           { label: 'Vocabulary', link: '/docs/vocabulary/' },
           { label: 'Quickstart', link: '/docs/guides/quickstart/' },
+          { label: 'Pick what you need', link: '/docs/guides/pick-what-you-need/' },
           { label: 'With a coding agent', link: '/docs/guides/agents/' },
           { label: 'Questions people ask', link: '/docs/faq/' },
           { label: 'Features', link: '/docs/features/' },

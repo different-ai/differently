@@ -6,6 +6,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **Pick what you need.** [One page](docs/guides/pick-what-you-need.md) says
+  what the smallest setup is for each need, what to add when a new need
+  appears, what each piece requires and what you can do without, with three
+  examples and the questions an agent should ask.
+- **One server and a provider account.** [A guide](docs/deploy/one-server.md)
+  for the smallest setup that isolates sandboxes: one `differently-server`
+  process and a Freestyle or Daytona account, with no database, no
+  Kubernetes and no runtime of your own.
+
 ### Changed
 
 - **The plan for v0.1.0.** [docs/release/stable-plan.md](docs/release/stable-plan.md)

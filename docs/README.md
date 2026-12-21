@@ -11,6 +11,7 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 |---|---|
 | [Differently explained](explainer.md) | What it is, the five words to know, what you need to start and what can wait |
 | [Vocabulary](vocabulary.md) | One word for each thing: what every term means, the familiar word it matches, and the words Differently does not use |
+| [Pick what you need](guides/pick-what-you-need.md) | The smallest setup for your need, and what to add when a new one appears |
 | [Quickstart](guides/quickstart.md) | Install, a local server, the first sandbox, SDK snippets, the step up to a real backend |
 | [One baseline on every provider](guides/baselines.md) | One template name for each provider's own image or snapshot, what stays on its pool (sandboxes and snapshots) and how to see what each provider has and can do |
 | [Questions people ask](faq.md) | Short answers on snapshots, switching providers, outages, trust and readiness |
@@ -35,6 +36,7 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 | Guide | For |
 |---|---|
 | [Deployment overview and support matrix](deploy/README.md) | Where to run it, and what is tested, documented or unverified |
+| [One server and a provider account](deploy/one-server.md) | The smallest setup that isolates sandboxes: one process and a Freestyle or Daytona account, with no database |
 | [One Docker host](deploy/docker.md) | The real stack from published images, with one downloaded Compose file and a first sandbox in a container |
 | [One Linux VM on any cloud](deploy/single-vm.md) | The quickest team setup, with k3s, OpenSandbox and Differently on Azure, AWS, Google Cloud or bare metal |
 | [Azure VMs serving OpenWork](deploy/azure-vms.md) | A verified two-VM install with Fast Sandbox microVMs, managed Postgres, a registry and Key Vault, and Freestyle and Daytona as external pools |
