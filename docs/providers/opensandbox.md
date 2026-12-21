@@ -102,8 +102,9 @@ default `https` with signed ports, else `http`) and `portURLSeconds`
   then had), on the Docker runtime (Colima, arm64) and the Kubernetes
   runtime (single-node k3s on an Azure Standard_D8s_v6, both charts
   installed with Helm), 2026-10-29, including stop/start, snapshots, fork,
-  signed port URLs, stdin and idle auto-stop with wake. CI has run it on the
-  Docker runtime on every pull request since 2026-11-10; the Kubernetes run
+  signed port URLs, stdin and idle auto-stop with wake. CI ran it on the
+  Docker runtime on every pull request from 2026-11-10 to 2026-12-10 and
+  runs it each night on `pre-release` since; the Kubernetes run
   has not been repeated.
 - The Fast Sandbox runtime, live on single-node k3s (Azure
   Standard_D8s_v6, nested KVM), 2026-10-29: the adapter scenario and

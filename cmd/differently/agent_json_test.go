@@ -292,7 +292,8 @@ func TestDoctorJSON(t *testing.T) {
 	if a.OK || a.Exit != 1 || a.Server.Reachable || len(a.Reasons) == 0 || a.Reasons[len(a.Reasons)-1].Code != "server-unreachable" {
 		t.Errorf("doctor -o json without a server = %+v", a)
 	}
-	if len(a.Next) == 0 || a.Next[len(a.Next)-1] != "differently console --start" {
+	// The step that gets a server opens no window.
+	if len(a.Next) == 0 || a.Next[len(a.Next)-1] != "differently-server --dev" {
 		t.Errorf("next = %v", a.Next)
 	}
 	checkNextCommands(t, a.Next)

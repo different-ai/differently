@@ -240,10 +240,29 @@ func TestExecRequestUsesTheShellOnlyForShellSyntax(t *testing.T) {
 	}
 }
 
+// A person who typed a command works in the terminal: the commands the help
+// starts with open no window. The console is still listed with the others.
+func TestHelpStartsWithCommandsThatStayInTheTerminal(t *testing.T) {
+	long := newRoot().Long
+	_, rest, found := strings.Cut(long, "Start here:\n")
+	if !found {
+		t.Fatalf("no \"Start here\" list in:\n%s", long)
+	}
+	first, _, _ := strings.Cut(rest, "\n\n")
+	if !strings.Contains(first, "differently run -- echo hello") || strings.Contains(first, "console") {
+		t.Errorf("Start here:\n%s", first)
+	}
+	out := mustCLI(t, "--help")
+	if !strings.Contains(out, "\n  console ") {
+		t.Errorf("the console is missing from the command list:\n%s", out)
+	}
+}
+
 // The hint appears only when nothing answers on this machine.
 func TestStartHint(t *testing.T) {
 	refused := fmt.Errorf("post: %w", syscall.ECONNREFUSED)
-	if h := startHint(refused, "http://localhost:8080"); !strings.Contains(h, "differently-server --dev") {
+	// It names the server's own command and no window.
+	if h := startHint(refused, "http://localhost:8080"); !strings.Contains(h, "differently-server --dev") || strings.Contains(h, "console") {
 		t.Errorf("hint %q", h)
 	}
 	if h := startHint(refused, "https://differently.example.com"); h != "" {

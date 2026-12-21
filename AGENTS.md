@@ -19,6 +19,11 @@ checklist. Read it before choosing or shaping work. In short:
   says Differently solves the person's sandbox need and how to get one
   running. Running sandboxes for a team comes next, then the applications
   around them, then the reference. Put each sentence at its step.
+- Differently is modular: start with the least that meets the need, and add
+  a piece when a need appears. Show each addition as the need, what to add
+  and what it requires, and recommend the smallest setup that fits. One
+  server needs no database and no Kubernetes; `make first-contact` fails a
+  first-contact page that says it does.
 - Make product choices and write first-contact pages for the product
   `v0.1.0` will be. Something that has not run on a cloud yet is a row to
   run on that page. It is not a reason to cut it, hide it, call it a
@@ -50,11 +55,20 @@ checklist. Read it before choosing or shaping work. In short:
   `approve when CI passes` job approves same-repository PRs once every job
   is green; that approval is what `main`'s ruleset needs for release and
   sync PRs ([releasing](docs/maintaining.md#releasing)).
-- CI on a PR into `pre-release` runs only the jobs its changed paths need
-  (`.github/scripts/changes.sh`): a console, docs, site or SDK change waits
-  for a minute or two, not for the clusters, Postgres and images. Skipped
-  jobs count as passed; the push to `pre-release` after the merge runs
-  everything ([what CI runs](docs/maintaining.md#what-ci-runs)).
+- CI (`ci.yml`) is the quick run, a few minutes: format, vet, the Go tests
+  without the race detector, the chart and Compose lints, the stack people
+  install started once, the console and the SDKs. A PR into `pre-release`
+  runs only the jobs its changed paths need (`.github/scripts/changes.sh`),
+  and skipped jobs count as passed
+  ([what CI runs](docs/maintaining.md#what-ci-runs)).
+- The slow checks are `deep.yml`, and no merge or release waits for them:
+  the race detector, Postgres, the end-to-end suite, the kind clusters, the
+  published image, the image builds. They run each night on `pre-release`
+  and after a push to `main`. When your change could break one of them
+  (scheduler, store, server start-up, the deploy path of stacks, anything a
+  cluster runs), start them on your branch with `make deep REF=<branch>`
+  before you merge, and say in the PR that they ran
+  ([the deep checks](docs/maintaining.md#the-deep-checks)).
 - One focused outcome per PR, Conventional Commit title, `git commit -s`.
 
 ## Before you push
@@ -63,7 +77,8 @@ checklist. Read it before choosing or shaping work. In short:
 make verify
 ```
 
-It runs gofmt, go vet, Go tests with `-race`, the same build and vet with
+It is CI's quick run with the race detector on: gofmt, go vet, Go tests
+with `-race` (`make test-fast` runs them without), the same build and vet with
 `-tags experimental_adapters` and the tests of the packages that tag changes
 (`make experimental`), the SDK tests, the
 Helm lint and the Compose file's static checks (`make compose-lint`),
@@ -203,7 +218,10 @@ that covers it, and say in the PR what did not run.
   (`AGENT_PAGES`). A new command or option people choose gets a task in the
   agents guide and a line in the skill. Keep the three commands the same in
   the README, the quickstart, the agents guide, the skill and the landing
-  page.
+  page. What the CLI prints after a command stays in the terminal: a hint,
+  a next step and the help's first commands name `differently-server --dev`
+  or another command, never `differently console`. The console is a window
+  that a person or an agent opens on purpose.
 - Concerns people raise: [docs/faq.md](docs/faq.md) and, for images and
   snapshots across providers, [docs/guides/baselines.md](docs/guides/baselines.md)
   (`templates[].images`, `differently templates`, `differently capabilities`).
@@ -224,7 +242,7 @@ that covers it, and say in the PR what did not run.
   the snapshot before an update) and reads the cluster's network from the
   cloud; its tests replace `toolRunner` with a fake tool and cloud. No secret value may reach a detail line,
   a chart value or an error. `make stacks-check` (`test/stacks/check.sh`,
-  CI's `a stack on a kind cluster`) runs the same on a real cluster with the
+  the deep checks' `a stack on a kind cluster`) runs the same on a real cluster with the
   chart in `test/stacks/hello`; run it after a change to the deploy path,
   because the fake answers what the code asks and real Helm may not
   ([guide](docs/stacks/deploy.md)).

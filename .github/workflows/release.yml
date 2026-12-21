@@ -4,6 +4,10 @@ name: release
 # main publish releases. Artifacts are reproducible-flagged Go builds with
 # checksums, SPDX SBOMs, keyless cosign signatures and multi-arch images with
 # provenance attestations.
+#
+# A release waits for the quick checks and the builds, side by side, then
+# for the signing and the images: about eight minutes, where one job after
+# another took twenty.
 on:
   push:
     tags: ["v*"]
@@ -15,46 +19,93 @@ permissions:
   attestations: write
 
 jobs:
-  # Nothing is published from a tag whose code does not pass the checks CI
-  # runs: a tag can be pushed on any commit, checked or not.
+  # Nothing is published from a tag whose code does not pass the quick run
+  # (ci.yml): a tag can be pushed on any commit, checked or not. The same
+  # parts as there, on runners side by side. The slow checks are deep.yml's,
+  # which a release does not wait for: run it on the commit before tagging
+  # when the release needs them (docs/maintaining.md, "Releasing").
   verify:
+    name: verify (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {name: format and vet, cache: vet, run: "make fmt-check vet release-versions && go vet -tags 'experimental_adapters e2e live' ./..."}
+          - {name: helm chart and compose file, cache: vet, run: make helm-lint compose-lint}
+          - {name: tests of the packages, cache: test, run: .github/scripts/go-test.sh packages}
+          - {name: tests of the cli 1 of 4, cache: test-cli, run: .github/scripts/go-test.sh cli 1 4}
+          - {name: tests of the cli 2 of 4, cache: test-cli, run: .github/scripts/go-test.sh cli 2 4}
+          - {name: tests of the cli 3 of 4, cache: test-cli, run: .github/scripts/go-test.sh cli 3 4}
+          - {name: tests of the cli 4 of 4, cache: test-cli, run: .github/scripts/go-test.sh cli 4 4}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+        with:
+          kind: ${{ matrix.cache }}
+      - uses: azure/setup-helm@v5
+      - run: ${{ matrix.run }}
+        env:
+          DIFFERENTLY_TEST_HELM_REQUIRED: "1"
+
+  # The archives, one platform on each runner. They start with the checks
+  # and publish nothing: `binaries` signs and releases them once `verify`
+  # has passed.
+  build:
+    name: build (${{ matrix.os }} ${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, darwin]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+      # No cache: a tag can read only main's, which holds none of these
+      # objects, and one saved here could be read by no other run.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: gofmt, vet and tests (default and experimental builds)
-        run: make fmt-check vet test experimental
-      - uses: azure/setup-helm@v5
-      - name: helm lint
-        run: make helm-lint
+          cache: false
+      - name: build
+        env:
+          VERSION: ${{ github.ref_name }}
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          out="dist/differently_${VERSION}_${GOOS}_${GOARCH}"; mkdir -p "$out"
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X github.com/different-ai/differently/internal/version.Version=${VERSION} -X github.com/different-ai/differently/internal/version.Commit=${GITHUB_SHA::7}" \
+            -o "$out/" ./cmd/differently-server ./cmd/differently
+          cp LICENSE NOTICE README.md "$out/"
+          tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
 
   binaries:
-    needs: verify
+    needs: [verify, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: actions/download-artifact@v8
         with:
-          go-version-file: go.mod
-      - name: build
-        env:
-          VERSION: ${{ github.ref_name }}
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      # The four archives, unpacked beside themselves as the build left them,
+      # so the SBOM below reads the same tree it always has.
+      - name: checksums
         run: |
-          mkdir -p dist
-          for os in linux darwin; do for arch in amd64 arm64; do
-            out="dist/differently_${VERSION}_${os}_${arch}"; mkdir -p "$out"
-            bins="./cmd/differently-server ./cmd/differently"
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X github.com/different-ai/differently/internal/version.Version=${VERSION} -X github.com/different-ai/differently/internal/version.Commit=${GITHUB_SHA::7}" \
-              -o "$out/" $bins
-            cp LICENSE NOTICE README.md "$out/"
-            tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
-          done; done
-          cd dist && sha256sum *.tar.gz > checksums.txt
+          cd dist
+          set -- differently_*.tar.gz
+          [ "$#" -eq 4 ] || { echo "::error::expected four archives, found: $*"; exit 1; }
+          for archive in "$@"; do tar -xzf "$archive"; done
+          sha256sum "$@" > checksums.txt
+          cat checksums.txt
       - uses: anchore/sbom-action@v0
         with:
           path: .

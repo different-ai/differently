@@ -46,6 +46,7 @@ export default defineConfig({
           { label: 'Deploy anywhere', link: '/docs/deploy/' },
           { label: 'The local console', link: '/docs/guides/local-console/' },
           { label: 'Admin console', link: '/docs/guides/console/' },
+          { label: 'Choose where sandboxes run', link: '/docs/guides/sandbox-choices/' },
           { label: 'OpenSandbox pools', link: '/docs/guides/opensandbox-pools/' },
           { label: 'Organization onboarding', link: '/docs/guides/organization-onboarding/' },
           { label: 'Hybrid overflow', link: '/docs/guides/hybrid-overflow/' },

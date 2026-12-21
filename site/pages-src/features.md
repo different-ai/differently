@@ -48,7 +48,7 @@ OpenSandbox is a single-trust-domain runtime: one server-wide API key, no organi
 | Trust report | Endpoints, credentials by reference, external placements, admin actions, audit chain status and what Differently cannot prove |
 | Reconciliation | The control plane reconciles its state against every backend |
 | Admin interfaces | A built-in dashboard, and a separate [admin console](/differently/docs/guides/console/) you can host as static files anywhere or run on Node with sign-in |
-| Self-hosted end to end | No hosted service, license server or telemetry; Postgres is the only production dependency |
+| Self-hosted end to end | No hosted service, license server or telemetry. One server keeps its records in files or SQLite, with no database to run; several replicas share Postgres |
 
 ## Compared to a single provider
 

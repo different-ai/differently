@@ -38,8 +38,9 @@ the trust report.
 
 ## Run
 
-CI runs this suite on every pull request (the `end-to-end (docker runtime)`
-job in `.github/workflows/ci.yml`), with the stack below on a GitHub-hosted
+CI runs this suite each night on `pre-release`, after a release reaches
+`main` and when someone starts it with `make deep` (the `end-to-end (docker
+runtime)` job in `.github/workflows/deep.yml`), with the stack below on a GitHub-hosted
 Linux runner. To run it yourself:
 
 ```bash

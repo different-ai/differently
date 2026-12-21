@@ -68,7 +68,7 @@ func setupCmd() *cobra.Command {
   differently setup ci github            Deploy stacks from GitHub Actions
 
 Use "differently diff -f FILE" to review placement changes before applying.
-Open "differently console" to review the installation in your local browser.`,
+"differently console" shows the installation in a window, when you want one.`,
 	}
 	root.AddCommand(setupCICmd(), installWizardCmd(), helmValuesCmd(), providerConnectCmd(), workspaceStorageCmd(cloudadmin.NewWorkspaceStorage()), &cobra.Command{Use: "export", Short: "Print pools, templates and global placement policy as setup YAML", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		b, err := exportPlacement(cmd.Context(), cli())

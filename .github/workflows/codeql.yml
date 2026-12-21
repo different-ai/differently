@@ -46,7 +46,7 @@ jobs:
           LANGUAGE: ${{ matrix.language }}
         run: |
           if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = pre-release ]; then
-            files=$(git diff --name-only HEAD^1 HEAD)
+            files=$(.github/scripts/changed-paths.sh)
             printf '%s\n' "$files" | .github/scripts/changes.sh > changes
           else
             .github/scripts/changes.sh --all > changes

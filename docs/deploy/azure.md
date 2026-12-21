@@ -95,13 +95,21 @@ az aks nodepool add \
 - Security type (Trusted Launch versus Standard) may affect nested
   virtualization on some sizes (**unverified**).
 
-## 2. Database
-
-Use Azure Database for PostgreSQL Flexible Server with private access (VNet
-integration) and TLS:
+## 2. Namespace, and a database only for several replicas
 
 ```sh
 kubectl create namespace differently
+```
+
+One server needs no database: the chart runs one replica by default and keeps
+its records in SQLite on a volume it creates. Go on to the
+next step, and come back when the API has to stay up through the loss of a
+node.
+
+For several replicas, use Azure Database for PostgreSQL Flexible Server with private access (VNet
+integration) and TLS:
+
+```sh
 kubectl -n differently create secret generic differently-database \
   --from-literal=database-url='postgres://differently:PASSWORD@<server>.postgres.database.azure.com:5432/differently?sslmode=require'
 ```
@@ -120,22 +128,11 @@ kubectl -n differently create secret generic opensandbox-api-key --from-literal=
 
 ```yaml
 # values-aks.yaml
-config:
-  store: {driver: postgres}
-postgresql:
-  external: {existingSecret: differently-database}
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   trust: private
   isolation: container                 # microvm with Fast Sandbox
   existingSecret: opensandbox-api-key
-server:
-  replicas: 3
-networkPolicy:
-  server:
-    egress:
-      databaseCIDRs: ["<delegated-subnet-cidr>"]
-      # runtimeProviders: true            # Daytona or Freestyle added from the dashboard or API
 ingress:
   enabled: true
   className: <your-ingress-class>       # e.g. the application routing add-on or AGIC
@@ -148,6 +145,30 @@ ingress:
 ```sh
 helm install dly deploy/helm/differently -n differently -f values-aks.yaml
 ```
+
+This is one server with no database. For several replicas, do the database
+step above and add a second file:
+
+```yaml
+# values-aks-replicas.yaml
+config:
+  store: {driver: postgres}
+postgresql:
+  external: {existingSecret: differently-database}
+server:
+  replicas: 3
+networkPolicy:
+  server:
+    egress:
+      databaseCIDRs: ["<delegated-subnet-cidr>"]
+```
+
+```sh
+helm install dly deploy/helm/differently -n differently -f values-aks.yaml -f values-aks-replicas.yaml
+```
+
+To let the server reach Daytona or Freestyle pools added from the dashboard or
+the API, set `networkPolicy.server.egress.runtimeProviders: true`.
 
 The chart's NetworkPolicy needs enforcement turned on: Azure Network Policy
 Manager, Calico, or Azure CNI powered by Cilium. Then continue with steps 6

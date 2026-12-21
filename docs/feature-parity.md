@@ -178,7 +178,8 @@ advertise it; an operation a backend lacks returns `unsupported_operation`
 and the [live adapter check](../test/opensandbox/README.md) pass against a
 real OpenSandbox 1.2.0 server on its Docker runtime and on its Kubernetes
 runtime (single-node k3s): 14/14 on both on 2026-10-29, every test the suite
-then had. CI now runs the suite on the Docker runtime on every pull request;
+then had. CI ran the suite on the Docker runtime on every pull request until
+2026-12-10 and runs it each night on `pre-release` since;
 the Kubernetes run has not been repeated. Its Fast Sandbox runtime ran live
 on Azure (the recorded adapter scenario, Workbot's desktop, and 14 of the
 suite's then 18 tests on a two-node cluster, all passing). "Live" for `daytona` and `freestyle` means

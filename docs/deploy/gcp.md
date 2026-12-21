@@ -7,9 +7,11 @@
 > you run a managed Kubernetes cluster.
 
 Status: **unverified**. No step here has been run as written. On a GKE
-cluster that `differently cloud apply` created, the Differently chart from
-`v0.1.0-rc.4` was installed once, on 2026-12-04, and one sandbox started
-through it ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026)); the end-to-end suite has
+cluster that `differently cloud apply` created, the Differently chart and
+published image of `v0.1.0-rc.11` ran on 2026-12-10: sandboxes started
+through it with exact output, a pool with `egress: none` reached neither the
+internet nor the metadata address, and a pod with a project key started one
+([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)). The end-to-end suite has
 not run on GKE.
 
 Differently's control plane runs on any GKE node pool. Sandboxes run on an
@@ -105,13 +107,21 @@ gcloud container node-pools create kvm \
   version, cgroup v2, an XFS image volume with reflink, `/dev/shm` size):
   [prerequisites.md](prerequisites.md#kvm-hosts-fast-sandbox-only).
 
-## 3. Database
-
-Use Cloud SQL for PostgreSQL (or AlloyDB) with a private IP in the cluster's
-VPC, and require TLS:
+## 3. Namespace, and a database only for several replicas
 
 ```sh
 kubectl create namespace differently
+```
+
+One server needs no database: the chart runs one replica by default and keeps
+its records in SQLite on a volume it creates. Go on to the
+next step, and come back when the API has to stay up through the loss of a
+node.
+
+For several replicas, use Cloud SQL for PostgreSQL (or AlloyDB) with a private IP in the cluster's
+VPC, and require TLS:
+
+```sh
 kubectl -n differently create secret generic differently-database \
   --from-literal=database-url='postgres://differently:PASSWORD@10.x.y.z:5432/differently?sslmode=require'
 ```
@@ -123,7 +133,7 @@ allow the instance's range in `networkPolicy.server.egress.databaseCIDRs`.
 
 For the Kubernetes runtime (containers), `differently cloud apply` installs
 OpenSandbox on a cluster it created when the file has `runtime.opensandbox`
-(run once on GKE, on 2026-12-04), and
+(run on GKE on 2026-12-04 and 2026-12-10), and
 `differently cloud opensandbox --context CONTEXT --key-namespace differently --yes`
 does the same on any cluster and stores the API key for Differently
 ([kubernetes.md, step 2](kubernetes.md#2-install-opensandbox-and-choose-its-runtime)).
@@ -139,21 +149,11 @@ kubectl -n differently create secret generic opensandbox-api-key --from-literal=
 
 ```yaml
 # values-gke.yaml
-config:
-  store: {driver: postgres}
-postgresql:
-  external: {existingSecret: differently-database}
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   trust: private
   isolation: container                 # microvm with Fast Sandbox
   existingSecret: opensandbox-api-key
-server:
-  replicas: 3
-networkPolicy:
-  server:
-    egress:
-      databaseCIDRs: ["10.x.y.0/24"]
 ingress:
   enabled: true
   className: gce                       # or your controller
@@ -165,6 +165,27 @@ ingress:
 
 ```sh
 helm install dly deploy/helm/differently -n differently -f values-gke.yaml
+```
+
+This is one server with no database. For several replicas, do the database
+step above and add a second file:
+
+```yaml
+# values-gke-replicas.yaml
+config:
+  store: {driver: postgres}
+postgresql:
+  external: {existingSecret: differently-database}
+server:
+  replicas: 3
+networkPolicy:
+  server:
+    egress:
+      databaseCIDRs: ["10.x.y.0/24"]
+```
+
+```sh
+helm install dly deploy/helm/differently -n differently -f values-gke.yaml -f values-gke-replicas.yaml
 ```
 
 NetworkPolicy is enforced with GKE Dataplane V2, or with network policy

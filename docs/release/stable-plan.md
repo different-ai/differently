@@ -82,11 +82,25 @@ one scroll further on, and says what else the same installation does.
 | **3. And the rest** | When the person asks what else, or their agents need something around the sandboxes | The same setup file deploys the applications around the sandboxes from their Helm chart, with the database, cache and buckets they need, on a cluster or with no cluster, kept up to date from a signed feed. |
 | **4. The whole reference** | In the docs | Every platform, need, command and field. |
 
-Step 1 is the whole of the first screen. The headline is about deploying
-sandboxes and nothing else, for example: *Deploy your agents' sandboxes on
-infrastructure you control.* The line under it opens the next step without
-explaining it, for example: *Start with sandboxes. When you need the rest,
-the same file deploys the applications around them.*
+Step 1 is the whole of the first screen. The headline is about sandboxes
+and nothing else: *Run your agents' sandboxes on infrastructure you
+control.* The line under it says how little it takes: *Start with one server
+and one place to run sandboxes. Add a piece only when you need it.*
+
+### Start with the least, add what a need asks for
+
+People who saw Differently in December 2026 said "this seems like it does
+too much", "why does it require a Postgres database" and "I don't need all
+of this". One server has needed no database since `v0.1.0-alpha.8`; our own
+pages still said it did. So every first-contact page tells the same story:
+
+- **Differently is modular.** The smallest setup is one server and one
+  runtime. Everything else is off, or not installed, until someone wants it.
+- **Each piece is introduced by the need for it**: the need, what to add and
+  what that requires. A page never lists pieces without the need.
+- **A page says what a person does not need**, and what would change that.
+- **Postgres appears at the step that needs it**, several replicas, and not
+  before.
 
 Two things hold at every step:
 
@@ -114,6 +128,9 @@ reads that page whole. The steps order the story. They do not hide a page.
 An agent is often the first reader, so the agents guide says how to tell
 the same story.
 
+- **Asked what to set up:** ask what the sandboxes need, recommend the
+  smallest setup that meets it, say what the person does not need, and name
+  the need that would call for the next piece.
 - **Asked to try or set up Differently:** get a sandbox running first. Once
   it has run, say in one sentence that the same installation can deploy the
   applications around the sandboxes, and offer to show it.
@@ -142,8 +159,8 @@ where the code under them changed.
 | Row | AWS | Google Cloud | Azure |
 |---|---|---|---|
 | **S1** One Linux VM with k3s and OpenSandbox | EC2 | Compute Engine | Ran 2026-10-29, end-to-end suite 14 of 14 |
-| **S2** A managed cluster from `differently cloud apply`, OpenSandbox's Kubernetes runtime, the whole end-to-end suite | EKS, two replicas with managed Postgres | GKE, one pod with SQLite. One sandbox ran 2026-12-04 | AKS, two replicas with managed Postgres |
-| **S3** On that cluster: signed port URLs, snapshots and fork, egress policy, the node's metadata endpoint closed to a sandbox, idle stop and wake | EKS | GKE | AKS |
+| **S2** A managed cluster from `differently cloud apply`, OpenSandbox's Kubernetes runtime, the whole end-to-end suite | EKS, two replicas with managed Postgres | GKE, one pod with SQLite. Sandboxes ran 2026-12-04 and, with rc.11, 2026-12-10 ([the run](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026)); the end-to-end suite to run | AKS, two replicas with managed Postgres |
+| **S3** On that cluster: signed port URLs, snapshots and fork, egress policy, the node's metadata endpoint closed to a sandbox, idle stop and wake | EKS | GKE. Stop and start, snapshots, fork and `egress: none` ran 2026-12-10 ([the run](../../test/opensandbox/README.md#stop-start-snapshots-and-fork-on-gke-december-10-2026)); port URLs and the rest to run | AKS |
 | **S4** An existing cluster, with `differently cloud opensandbox --context` | EKS | GKE | AKS |
 | **S5** The install wizard, from nothing to a first sandbox | EKS | GKE | AKS |
 | **S6** A Fast Sandbox microVM pool, with a node drain and more than one KVM node | one of AWS or Google Cloud | | Ran 2026-10-29 on one node, 14 of the then 18 tests |
@@ -185,7 +202,7 @@ remove`, `differently cloud destroy`, and the account checked empty.
 - [ ] **M2** `differently --help`, the quickstart, the explainer, the FAQ and the local console's tour follow the steps.
 - [ ] **M3** The agents guide and the agent skill follow the steps, and say [what an agent tells a person](#what-an-agent-tells-a-person).
 - [ ] **M4** The matrix is one table on the website, one link away at every step.
-- [ ] **B1** The runtime `differently cloud opensandbox` and `cloud apply` install gives signed port URLs and snapshots with fork, so row S3 needs no step by hand.
+- [ ] **B1** The runtime `differently cloud opensandbox` and `cloud apply` install gives signed port URLs and snapshots with fork, so row S3 needs no step by hand. Done for snapshots and fork on Google Cloud (rc.12); left: port URLs everywhere, snapshots on AWS and Azure.
 - [ ] **B2** The install wizard serves AWS as it serves Google Cloud and Azure.
 - [ ] **B3** One reviewed flow goes from a target to a first sandbox on each cloud: the cluster, the runtime, the server and the pool.
 - [ ] **B4** `scripts/e2e` has a sandbox script for each cloud beside the stack scripts. Each prints `differently cloud estimate` first, runs the end-to-end suite against the installation and ends with `differently cloud destroy`.

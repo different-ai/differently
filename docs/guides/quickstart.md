@@ -1,7 +1,8 @@
 # Quickstart
 
-Run your first sandbox and see where Differently placed it. The CLI and local console
-work on a fresh machine without a cloud account, cluster or database. From
+Run your first sandbox and see where Differently placed it. The CLI works on
+a fresh machine without a cloud account, cluster or database. The local
+console shows the same installation in a window, when you want one. From
 there, explore browser demos, execution pools and portable workspaces.
 
 To open the setup interface with a coding agent, paste this prompt.
@@ -59,14 +60,30 @@ nothing is started.
 > directories on your machine and commands run as you. Use it to learn the
 > API, never to run code you do not trust.
 
-## 3. Open the console
+## 3. Keep a server running
+
+```bash
+differently-server --dev
+```
+
+The server stays up until you stop it with Ctrl-C, so run the commands that
+follow in a second terminal. The CLI finds the server and its token by
+itself, and `differently run` uses it instead of starting one. Other
+terminals, the SDKs and `differently run --keep` need a server that stays
+up. Set `DIFFERENTLY_NO_LOCAL_SERVER=1` to stop the CLI from starting
+servers at all. The server also serves the installation summary at
+<http://localhost:8080/dashboard/> after sign-in.
+
+## See it in a window
 
 ```bash
 differently console
 ```
 
-The local console opens in a window of its own, with a local server running
-until you stop the command with Ctrl-C. It uses the app mode of Chrome, Edge,
+Nothing above needs the console. It shows the same installation in a window
+of its own, and it is how an agent shows you a screen. It uses the server
+you started. With no server configured and none running, it starts one until
+you stop the command with Ctrl-C. It uses the app mode of Chrome, Edge,
 Brave or Chromium when one is installed, and a tab in your default browser
 otherwise. `--window browser` asks for the tab, and `--no-open` prints the
 link instead. See [how it opens, and its addresses](local-console.md). Dev
@@ -84,18 +101,6 @@ Under **Infrastructure**, choose **Set up providers** to review and export Helm
 configuration. Open a project and choose **Configuration** to configure its application, such as [OpenWork Den](openwork.md#deploy-den-with-the-product-cli). Under **Settings**,
 choose **Installation** to open a setup file and preview cluster Terraform.
 **This machine**, under **Infrastructure**, discovers targets through your existing CLI sign-ins.
-
-To keep a server running on its own, for other terminals, the SDKs or
-`differently run --keep`, start it yourself and leave it running:
-
-```bash
-differently-server --dev
-```
-
-The CLI and the console then use that server instead of starting one. Set
-`DIFFERENTLY_NO_LOCAL_SERVER=1` to stop the CLI from starting servers at all.
-The server also serves the installation summary at
-<http://localhost:8080/dashboard/> after sign-in.
 
 ## Practice the setup without a cloud
 

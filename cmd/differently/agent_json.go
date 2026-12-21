@@ -404,7 +404,9 @@ func runDoctor(c context.Context, s settings, tools toolReport, signIns []signIn
 		a.Server.Problem, a.serverErr = err.Error(), err
 		reasons = append(reasons, agentReason{Code: "server-unreachable", Text: fmt.Sprintf("cannot reach %s: %v", s.URL, err)})
 		if isLoopbackURL(s.URL) {
-			next = append(next, commandLine("console", "--start"))
+			// The server's own command, which stays running: it opens no
+			// window, as the console would.
+			next = append(next, localServerCommand)
 		}
 		a.agentOutcome = outcome(true, reasons, next)
 		return a

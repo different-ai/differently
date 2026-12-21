@@ -11,11 +11,12 @@ It is the step after the [quickstart](../guides/quickstart.md)'s dev mode,
 which has no isolation, and before a server for a team
 ([one Linux VM](single-vm.md) or [Kubernetes](kubernetes.md)).
 
-> **What has run.** CI starts this file on every pull request (the
-> `docker host stack` jobs in `.github/workflows/ci.yml`) on a GitHub-hosted
-> Ubuntu runner, follows the steps below and creates, uses and deletes one
-> sandbox: once with the server image built from the pull request and once
-> with the published image this file names. First run 2026-11-18, x86_64,
+> **What has run.** CI starts this file on a GitHub-hosted Ubuntu runner,
+> follows the steps below and creates, uses and deletes one sandbox: with
+> the server image built from the pull request, on every pull request that
+> changes code (`docker host stack (built image)` in
+> `.github/workflows/ci.yml`), and with the published image this file names,
+> each night and on request (`.github/workflows/deep.yml`). First run 2026-11-18, x86_64,
 > Docker Engine 29.4.2 and Compose 5.1.3: the start took 17 s including the
 > pulls, and creating the first sandbox, running `echo hello` in it and
 > deleting it took 9 s. Those times are from the stack as it was through
@@ -69,7 +70,7 @@ run the image:
 
 <!-- test/compose/check.sh runs the next block -->
 ```bash
-img=ghcr.io/different-ai/differently-server:0.1.0-rc.11
+img=ghcr.io/different-ai/differently-server:0.1.0-rc.12
 if [ -e .env ]; then
   echo "Keeping the .env that is already here: it holds the only copy of this stack's secrets."
 elif docker run --rm $img version >/dev/null; then
@@ -201,7 +202,7 @@ Add these to `.env`, then run `docker compose up -d --force-recreate`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DIFFERENTLY_VERSION` | `0.1.0-rc.11` | Image tag of the control plane: a [release](https://github.com/different-ai/differently/releases)'s version without its leading `v` |
+| `DIFFERENTLY_VERSION` | `0.1.0-rc.12` | Image tag of the control plane: a [release](https://github.com/different-ai/differently/releases)'s version without its leading `v` |
 | `DIFFERENTLY_IMAGE` | `ghcr.io/different-ai/differently-server` | Image repository, for a mirror or your own build |
 | `DIFFERENTLY_BIND` | `127.0.0.1` | Host address the API is published on |
 | `DIFFERENTLY_PORT` | `8080` | Host port of the API |
@@ -256,7 +257,7 @@ new installation, and retain the old volume for recovery.
 The published alpha.9 image still supports the following choices.
 
 - **Keep the records.** Keep the `compose.yaml` you have and change only the
-  version: `DIFFERENTLY_VERSION=0.1.0-rc.11` in `.env`, then
+  version: `DIFFERENTLY_VERSION=0.1.0-rc.12` in `.env`, then
   `docker compose pull && docker compose up -d`. Postgres remains a store
   the server supports.
 - **Start again without Postgres.** Delete your sandboxes, run

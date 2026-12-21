@@ -118,21 +118,25 @@ func TestInstallsBothBinariesFromACheckedArchive(t *testing.T) {
 	}
 }
 
-// A release whose CLI starts its own local server needs no second terminal,
-// so the script does not send people to start one.
+// A release whose CLI starts its own local server needs no server for the
+// first command, so that command comes first and is not sent to another
+// terminal. The step after it keeps a server running from the terminal: the
+// script names no window.
 func TestNextStepNeedsNoServerWhenTheCLIStartsOne(t *testing.T) {
 	name, archive := release(t, startsLocal)
 	out, err := run(t, serve(t, name, archive, sum(archive)), t.TempDir(), "DIFFERENTLY_VERSION="+version)
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "differently-server --dev") || strings.Contains(out, "another terminal") {
-		t.Errorf("the next steps still start a server by hand:\n%s", out)
+	first, server := strings.Index(out, "differently run -- echo hello"), strings.Index(out, "differently-server --dev")
+	if first < 0 || server < first || strings.Contains(out, "another terminal") {
+		t.Errorf("the first step must be the command that needs no server:\n%s", out)
 	}
-	for _, want := range []string{"differently run -- echo hello", "differently console", "no isolation"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %q:\n%s", want, out)
-		}
+	if strings.Contains(out, "differently console") {
+		t.Errorf("the next steps send a person at a terminal to a window:\n%s", out)
+	}
+	if !strings.Contains(out, "no isolation") {
+		t.Errorf("output does not say dev mode has no isolation:\n%s", out)
 	}
 }
 

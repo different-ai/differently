@@ -41,6 +41,10 @@ func commandWords(line string) []string {
 func checkNextCommands(t *testing.T, lines []string) {
 	t.Helper()
 	for _, line := range lines {
+		// The one step that is the server's command, not the CLI's.
+		if line == localServerCommand {
+			continue
+		}
 		words := commandWords(line)
 		if len(words) < 2 || words[0] != "differently" {
 			t.Errorf("next step %q is not a differently command", line)

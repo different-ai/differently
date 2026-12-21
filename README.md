@@ -75,7 +75,7 @@ Differently is Apache-2.0 and self-hosted, and it sends no telemetry. The
   <br><sub><a href="https://different-ai.github.io/differently/media/differently-intro.mp4">Watch the 36-second intro</a></sub>
 </p>
 
-> **Pre-release ([`v0.1.0-rc.11`](https://github.com/different-ai/differently/releases)).**
+> **Pre-release ([`v0.1.0-rc.12`](https://github.com/different-ai/differently/releases)).**
 > A [portable workspace](docs/guides/workspaces.md) moved from Azure to Google Cloud
 > and back. You can also deploy an application from its Helm chart. The [OpenWork Den walkthrough](docs/guides/openwork.md#deploy-den-with-the-product-cli)
 > verified the web service, API, MySQL migration and first sign-in on a local
@@ -111,20 +111,25 @@ ran. Differently does that part.
 ## Get started
 
 Three commands start it on macOS or Linux. You need no account, no cluster
-and no database, and you start nothing by hand.
+and no database.
 
 ```bash
 curl -fsSL https://different-ai.github.io/differently/install.sh | sh   # the CLI and the server, into ~/.local/bin
 differently run -- echo hello                                           # a sandbox, on a local server started for the command
-differently console                                                     # the local console in its own window
+differently-server --dev                                                # a local server that stays up for the commands that follow
 ```
 
-With no server configured, `run` and `console` start a local dev server for
-as long as they run. `run` creates a sandbox, runs the command in it and
-deletes it. `console` keeps the server up until you stop it with Ctrl-C.
-Dev mode keeps state in memory and runs commands **on your machine with no
+`run` needs no server. With none configured, it starts a local dev server
+for as long as it runs. It creates a sandbox, runs the command in it and
+deletes it. `differently-server --dev` keeps a server up until you stop it
+with Ctrl-C, so run the commands that follow in a second terminal. Dev mode
+keeps state in memory and runs commands **on your machine with no
 isolation**. It is for learning the API, CLI and SDKs, not for code you do
-not trust. To keep a server up on its own, run `differently-server --dev`.
+not trust.
+
+All of this works in the terminal. `differently console` opens the same
+installation in a window of its own, when you want to look at it or when
+your agent shows you a screen.
 
 Run `differently sandbox launch` for a guided launch in the terminal, or
 choose **Create sandbox** under **Sandboxes** in `differently console`. Both
@@ -194,8 +199,8 @@ sandbox is placed once and stays on its pool, and so do its snapshots. See
 
 | Where | How | Status |
 |---|---|---|
-| Laptop | `differently console` | Verified. It has no isolation and is for trying Differently |
-| Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request, which starts the file alone in an empty directory and runs one sandbox. CI also runs the [end-to-end suite](test/e2e/README.md) on the same services |
+| Laptop | `differently-server --dev` | Verified. It has no isolation and is for trying Differently |
+| Any Docker host | [One Compose file](docs/deploy/docker.md), published images | Verified in CI on every pull request that changes code, which starts the file alone in an empty directory with the server image built from it and runs one sandbox. Each night CI does the same with the published image and runs the [end-to-end suite](test/e2e/README.md) on the same services |
 | One Linux VM on Azure, AWS, Google Cloud or bare metal | [k3s and Helm](docs/deploy/single-vm.md) | Verified on Azure. The same steps apply elsewhere and have not run there |
 | An existing EKS, GKE, AKS, k3s or RKE2 cluster | [Helm chart](docs/deploy/kubernetes.md) | The Helm install is verified on k3s, and managed clusters are documented. On GKE the chart was installed once, on 2026-12-04, and one sandbox started. The end-to-end suite has not run there. Nothing has run on EKS or AKS |
 | Cloud notes | [AWS](docs/deploy/aws.md), [Google Cloud](docs/deploy/gcp.md), [Azure](docs/deploy/azure.md) and [bare metal](docs/deploy/bare-metal.md) | Documented |

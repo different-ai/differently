@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +40,89 @@ const (
 	openSandboxSandboxes  = "opensandbox"
 	openSandboxKeySecret  = "opensandbox-api-key"
 	openSandboxDefaultURL = "http://opensandbox-server.opensandbox-system.svc/v1"
+	// openSandboxSnapshotJob names the job that keeps the push sign-in
+	// fresh and its Kubernetes service account; openSandboxPushSecret is
+	// the Secret it writes beside the sandboxes.
+	openSandboxSnapshotJob = "opensandbox-snapshot-token"
+	openSandboxPushSecret  = "opensandbox-snapshot-push"
+	// openSandboxTokenImage runs the job: curl and a shell, nothing else.
+	openSandboxTokenImage = "docker.io/curlimages/curl:8.11.1"
 )
+
+// openSandboxSnapshots is the registry OpenSandbox commits a stopped
+// sandbox's disk and its snapshots to. Host is the registry's host, Registry
+// the prefix images are stored under, and Account the Google service account
+// whose tokens push there.
+type openSandboxSnapshots struct {
+	Host, Registry, Account string
+}
+
+// openSandboxTokenScript writes a registry sign-in that lasts an hour into
+// the push Secret. The job's Kubernetes service account is the Google
+// account through Workload Identity; it asks for a new token of that account
+// on every run, so the Secret never holds one about to expire. Nothing here
+// prints a token.
+const openSandboxTokenScript = `set -eu
+json() { sed -n 's/.*"'"$1"'" *: *"\([^"]*\)".*/\1/p' | head -n 1; }
+meta=$(curl -fsS -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token | tr -d '\n' | json access_token)
+[ -n "$meta" ] || { echo "no token from the metadata server: is the service account bound to $ACCOUNT?" >&2; exit 1; }
+token=$(curl -fsS -X POST -H "Authorization: Bearer $meta" -H 'Content-Type: application/json' \
+  -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"3600s"}' \
+  "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$ACCOUNT:generateAccessToken" | tr -d '\n' | json accessToken)
+[ -n "$token" ] || { echo "no token for $ACCOUNT" >&2; exit 1; }
+auth=$(printf 'oauth2accesstoken:%s' "$token" | base64 | tr -d '\n')
+config=$(printf '{"auths":{"%s":{"auth":"%s"}}}' "$HOST" "$auth" | base64 | tr -d '\n')
+body=$(printf '{"apiVersion":"v1","kind":"Secret","type":"kubernetes.io/dockerconfigjson","metadata":{"name":"%s","namespace":"%s"},"data":{".dockerconfigjson":"%s"}}' "$SECRET" "$NAMESPACE" "$config")
+api=https://kubernetes.default.svc/api/v1/namespaces/$NAMESPACE/secrets
+sa=/var/run/secrets/kubernetes.io/serviceaccount
+call() { curl -sS -o /dev/null -w '%{http_code}' --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" -H 'Content-Type: application/json' "$@"; }
+code=$(printf '%s' "$body" | call -X PUT --data-binary @- "$api/$SECRET")
+[ "$code" = 404 ] && code=$(printf '%s' "$body" | call -X POST --data-binary @- "$api")
+case "$code" in 200|201) echo "wrote Secret $SECRET" ;; *) echo "the Kubernetes API answered $code" >&2; exit 1 ;; esac
+`
+
+// openSandboxSnapshotObjects is what keeps the push Secret fresh: a service
+// account that is the Google account, the right to write that one Secret,
+// and a job every 15 minutes.
+func openSandboxSnapshotObjects(s openSandboxSnapshots) []byte {
+	meta := func(name, namespace string) map[string]any {
+		return map[string]any{"name": name, "namespace": namespace}
+	}
+	account := meta(openSandboxSnapshotJob, openSandboxSystem)
+	account["annotations"] = map[string]string{"iam.gke.io/gcp-service-account": s.Account}
+	env := func(name, value string) map[string]string { return map[string]string{"name": name, "value": value} }
+	pod := map[string]any{
+		"serviceAccountName": openSandboxSnapshotJob,
+		"restartPolicy":      "OnFailure",
+		"securityContext":    map[string]any{"runAsNonRoot": true, "runAsUser": 100, "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
+		"containers": []map[string]any{{
+			"name": "token", "image": openSandboxTokenImage, "command": []string{"sh", "-c", openSandboxTokenScript},
+			"env":             []map[string]string{env("ACCOUNT", s.Account), env("HOST", s.Host), env("SECRET", openSandboxPushSecret), env("NAMESPACE", openSandboxSandboxes)},
+			"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
+			"resources":       map[string]any{"requests": map[string]string{"cpu": "10m", "memory": "16Mi"}, "limits": map[string]string{"memory": "64Mi"}},
+		}},
+	}
+	objects := []map[string]any{
+		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": account},
+		// create cannot be limited to one name, so the role holds it for
+		// Secrets in the sandbox namespace and update for this one only.
+		{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": meta(openSandboxSnapshotJob, openSandboxSandboxes),
+			"rules": []map[string]any{
+				{"apiGroups": []string{""}, "resources": []string{"secrets"}, "verbs": []string{"create"}},
+				{"apiGroups": []string{""}, "resources": []string{"secrets"}, "resourceNames": []string{openSandboxPushSecret}, "verbs": []string{"update"}},
+			}},
+		{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": meta(openSandboxSnapshotJob, openSandboxSandboxes),
+			"roleRef":  map[string]string{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": openSandboxSnapshotJob},
+			"subjects": []map[string]string{{"kind": "ServiceAccount", "name": openSandboxSnapshotJob, "namespace": openSandboxSystem}}},
+		{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": meta(openSandboxSnapshotJob, openSandboxSystem),
+			"spec": map[string]any{
+				"schedule": "*/15 * * * *", "concurrencyPolicy": "Replace", "successfulJobsHistoryLimit": 1, "failedJobsHistoryLimit": 2,
+				"jobTemplate": map[string]any{"spec": map[string]any{"backoffLimit": 4, "activeDeadlineSeconds": 300, "template": map[string]any{"spec": pod}}},
+			}},
+	}
+	raw, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": objects})
+	return raw
+}
 
 // installStep is one command of a setup step. Input goes to its standard
 // input and is never shown; Show replaces the arguments in what the person
@@ -54,11 +137,16 @@ type installStep struct {
 	Unless []string
 }
 
-func openSandboxControllerValues() map[string]any {
+func openSandboxControllerValues(s *openSandboxSnapshots) map[string]any {
+	snapshot := map[string]any{"imageCommitterImage": openSandboxRelease.ImageCommitter}
+	if s != nil {
+		// Nodes pull as themselves, so a started sandbox needs no pull Secret.
+		snapshot["registry"], snapshot["snapshotPushSecret"] = s.Registry, openSandboxPushSecret
+	}
 	return map[string]any{"controller": map[string]any{
 		"image":     map[string]any{"repository": "docker.io/opensandbox/controller", "tag": openSandboxRelease.Controller},
 		"resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi"}, "limits": map[string]string{"memory": "512Mi"}},
-		"snapshot":  map[string]any{"imageCommitterImage": openSandboxRelease.ImageCommitter},
+		"snapshot":  snapshot,
 	}}
 }
 
@@ -89,7 +177,7 @@ func openSandboxServerValues() map[string]any {
 // Kubernetes context. charts is the directory holding the extracted charts
 // and the two values files; key is the server API key to store if the
 // cluster has none yet.
-func openSandboxSteps(kubeContext, charts, key string) []installStep {
+func openSandboxSteps(kubeContext, charts, key string, snapshots *openSandboxSnapshots) []installStep {
 	namespace, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]string{"name": openSandboxSandboxes}})
 	secret, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
 		"metadata": map[string]string{"name": openSandboxKeySecret, "namespace": openSandboxSystem},
@@ -103,7 +191,7 @@ func openSandboxSteps(kubeContext, charts, key string) []installStep {
 		}
 		return args
 	}
-	return []installStep{
+	steps := []installStep{
 		{Args: kubectl("apply", "-f", "-"), Input: namespace, Label: "Creating namespace " + openSandboxSandboxes + " for sandboxes",
 			Show: strings.Join(kubectl("apply", "-f", "-"), " ") + "   # namespace " + openSandboxSandboxes + " for sandboxes"},
 		// base installs the CRDs and creates opensandbox-system itself; it
@@ -116,12 +204,26 @@ func openSandboxSteps(kubeContext, charts, key string) []installStep {
 		{Args: release("opensandbox-server", "server", openSandboxSystem, "server-values.yaml"), Label: "Installing the OpenSandbox server"},
 		{Args: kubectl("-n", openSandboxSystem, "rollout", "status", "deployment/opensandbox-server", "--timeout=180s"), Label: "Waiting for the OpenSandbox server"},
 	}
+	if snapshots == nil {
+		return steps
+	}
+	// The job goes in after the CRDs' chart has made the namespace, and
+	// runs once now so the first stop finds a sign-in.
+	first := openSandboxSnapshotJob + "-first"
+	job := []installStep{
+		{Args: kubectl("apply", "-f", "-"), Input: openSandboxSnapshotObjects(*snapshots), Label: "Setting up the sign-in that pushes snapshots to " + snapshots.Registry,
+			Show: strings.Join(kubectl("apply", "-f", "-"), " ") + "   # service account, role and CronJob " + openSandboxSnapshotJob + ": a one-hour sign-in to " + snapshots.Host + " as " + snapshots.Account + ", renewed every 15 minutes in Secret " + openSandboxPushSecret},
+		{Args: kubectl("-n", openSandboxSystem, "create", "job", first, "--from=cronjob/"+openSandboxSnapshotJob), Label: "Writing the first sign-in",
+			Unless: kubectl("-n", openSandboxSystem, "get", "job", first, "--ignore-not-found", "-o", "name")},
+		{Args: kubectl("-n", openSandboxSystem, "wait", "--for=condition=complete", "job/"+first, "--timeout=300s"), Label: "Waiting for the first sign-in"},
+	}
+	return slices.Concat(steps[:2], job, steps[2:])
 }
 
 // openSandboxReview is what the person sees before running the step.
-func openSandboxReview(kubeContext string) [][]string {
+func openSandboxReview(kubeContext string, snapshots *openSandboxSnapshots) [][]string {
 	var review [][]string
-	for _, step := range openSandboxSteps(kubeContext, "<embedded OpenSandbox "+openSandboxRelease.Version+" charts>", "") {
+	for _, step := range openSandboxSteps(kubeContext, "<embedded OpenSandbox "+openSandboxRelease.Version+" charts>", "", snapshots) {
 		if step.Show != "" {
 			review = append(review, []string{step.Show})
 			continue
@@ -133,7 +235,7 @@ func openSandboxReview(kubeContext string) [][]string {
 
 // extractOpenSandboxCharts writes the embedded charts and the values files
 // to a new private directory.
-func extractOpenSandboxCharts() (string, error) {
+func extractOpenSandboxCharts(snapshots *openSandboxSnapshots) (string, error) {
 	dir, err := os.MkdirTemp("", "differently-opensandbox-")
 	if err != nil {
 		return "", err
@@ -152,7 +254,7 @@ func extractOpenSandboxCharts() (string, error) {
 		}
 		return os.WriteFile(target, raw, 0o600)
 	})
-	for file, values := range map[string]map[string]any{"controller-values.yaml": openSandboxControllerValues(), "server-values.yaml": openSandboxServerValues()} {
+	for file, values := range map[string]map[string]any{"controller-values.yaml": openSandboxControllerValues(snapshots), "server-values.yaml": openSandboxServerValues()} {
 		if err != nil {
 			break
 		}
@@ -169,14 +271,14 @@ func extractOpenSandboxCharts() (string, error) {
 }
 
 // installOpenSandbox runs the Install OpenSandbox step against one context.
-func installOpenSandbox(ctx context.Context, kubeContext string, progress func(string)) error {
-	charts, err := extractOpenSandboxCharts()
+func installOpenSandbox(ctx context.Context, kubeContext string, snapshots *openSandboxSnapshots, progress func(string)) error {
+	charts, err := extractOpenSandboxCharts(snapshots)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(charts)
 	key := id.Secret(40)
-	for _, step := range openSandboxSteps(kubeContext, charts, key) {
+	for _, step := range openSandboxSteps(kubeContext, charts, key, snapshots) {
 		tool, ok := installFixTools[step.Args[0]]
 		if !ok {
 			return fmt.Errorf("setup steps cannot run %s", step.Args[0])
@@ -187,7 +289,9 @@ func installOpenSandbox(ctx context.Context, kubeContext string, progress func(s
 				return err
 			}
 			if len(bytes.TrimSpace(found)) > 0 {
-				progress("Reusing the existing " + openSandboxKeySecret + " Secret")
+				if slices.Contains(step.Unless, "secret") {
+					progress("Reusing the existing " + openSandboxKeySecret + " Secret")
+				}
 				continue
 			}
 		}
@@ -310,7 +414,7 @@ already there is left as it is.`,
 			run, cancel := context.WithTimeout(cmd.Context(), 20*time.Minute)
 			defer cancel()
 			if !present {
-				action := infraOpenSandboxAction(kubeContext)
+				action := infraOpenSandboxAction(kubeContext, nil)
 				fmt.Fprintf(out, "+ %s\n", action.Description)
 				for _, c := range action.Commands {
 					fmt.Fprintf(out, "    %s\n", strings.Join(c, " "))
@@ -323,7 +427,7 @@ already there is left as it is.`,
 					// take for done.
 					return notApplied(errors.New("nothing was installed: review the steps above, then run again with --yes"))
 				}
-				if err := installOpenSandbox(run, kubeContext, progress); err != nil {
+				if err := installOpenSandbox(run, kubeContext, nil, progress); err != nil {
 					return err
 				}
 			}

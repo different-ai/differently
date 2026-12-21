@@ -102,7 +102,98 @@ func renderToolVariable(w *hclWriter) {
 // infraGKEAPIs are the APIs the configuration needs, turned on with gcloud
 // before the first apply: a resource created right after its API is enabled
 // in the same run often fails while that spreads.
-var infraGKEAPIs = []string{"container.googleapis.com", "compute.googleapis.com", "iam.googleapis.com", "cloudresourcemanager.googleapis.com"}
+var infraGKEAPIs = []string{"container.googleapis.com", "compute.googleapis.com", "iam.googleapis.com", "cloudresourcemanager.googleapis.com", "artifactregistry.googleapis.com", "iamcredentials.googleapis.com"}
+
+// infraGKESnapshots is where OpenSandbox on a Google Cloud target keeps the
+// disks of stopped sandboxes and its snapshots: an Artifact Registry
+// repository, and the service account whose short-lived tokens push to it.
+// The names follow from the file, so the install needs no output of the
+// rendered configuration.
+func infraGKESnapshots(f infraFile, t infraTarget) *openSandboxSnapshots {
+	if t.Cloud != "gcp" || !f.Runtime.OpenSandbox || f.addOnly {
+		return nil
+	}
+	host := infraZone.ReplaceAllString(t.Location, "") + "-docker.pkg.dev"
+	repository := f.Cluster.Name + "-snapshots"
+	return &openSandboxSnapshots{
+		Host:     host,
+		Registry: host + "/" + t.Account + "/" + repository,
+		Account:  infraGKESnapshotAccount(f.Cluster.Name) + "@" + t.Account + ".iam.gserviceaccount.com",
+	}
+}
+
+// infraGKESnapshotAccount is the pushing service account's ID, at most 30
+// characters.
+func infraGKESnapshotAccount(cluster string) string {
+	if len(cluster) > 20 {
+		cluster = strings.TrimRight(cluster[:20], "-")
+	}
+	return cluster + "-snapshots"
+}
+
+// renderGKESnapshots writes the snapshot repository and who may use it:
+// nodes pull from it as themselves, and one Kubernetes service account in
+// the cluster becomes the pushing account through Workload Identity.
+func renderGKESnapshots(w *hclWriter, f infraFile, t infraTarget, region string) {
+	w.comment("Where OpenSandbox keeps the disk of a stopped sandbox and its snapshots.")
+	w.open(`resource "google_artifact_registry_repository" "snapshots"`)
+	w.attrs(
+		hkv("location", hclString(region)),
+		hkv("repository_id", hclString(f.Cluster.Name+"-snapshots")),
+		hkv("format", hclString("DOCKER")),
+		hkv("description", hclString("Sandbox disks and snapshots of GKE cluster "+f.Cluster.Name)),
+	)
+	w.mapAttr("labels", f.labels())
+	w.close()
+	w.blank()
+	w.comment("Nodes pull a stopped sandbox's disk as themselves when it starts again.")
+	w.open(`resource "google_artifact_registry_repository_iam_member" "snapshots_pull"`)
+	w.attrs(
+		hkv("location", "google_artifact_registry_repository.snapshots.location"),
+		hkv("repository", "google_artifact_registry_repository.snapshots.name"),
+		hkv("role", hclString("roles/artifactregistry.reader")),
+		hkv("member", "google_service_account.nodes.member"),
+	)
+	w.close()
+	w.blank()
+	w.comment("OpenSandbox pushes with a registry sign-in from a Secret, so a job in the")
+	w.comment("cluster keeps a one-hour token of this account there. It may write to")
+	w.comment("this one repository and nothing else, and only the job's Kubernetes")
+	w.comment("service account may act as it.")
+	w.open(`resource "google_service_account" "snapshots"`)
+	w.attrs(hkv("account_id", hclString(infraGKESnapshotAccount(f.Cluster.Name))), hkv("display_name", hclString("Pushes sandbox snapshots of GKE cluster "+f.Cluster.Name)))
+	w.close()
+	w.blank()
+	w.open(`resource "google_artifact_registry_repository_iam_member" "snapshots_push"`)
+	w.attrs(
+		hkv("location", "google_artifact_registry_repository.snapshots.location"),
+		hkv("repository", "google_artifact_registry_repository.snapshots.name"),
+		hkv("role", hclString("roles/artifactregistry.writer")),
+		hkv("member", "google_service_account.snapshots.member"),
+	)
+	w.close()
+	w.blank()
+	w.open(`resource "google_service_account_iam_member" "snapshots_identity"`)
+	w.attrs(
+		hkv("service_account_id", "google_service_account.snapshots.name"),
+		hkv("role", hclString("roles/iam.workloadIdentityUser")),
+		hkv("member", hclString("serviceAccount:"+t.Account+".svc.id.goog["+openSandboxSystem+"/"+openSandboxSnapshotJob+"]")),
+	)
+	w.blank()
+	w.comment("The workload identity pool exists once the project has a cluster with it.")
+	w.attrs(hkv("depends_on", "[google_container_cluster.cluster]"))
+	w.close()
+	w.blank()
+	w.comment("The job asks for a fresh token of its own account each time it runs.")
+	w.open(`resource "google_service_account_iam_member" "snapshots_token"`)
+	w.attrs(
+		hkv("service_account_id", "google_service_account.snapshots.name"),
+		hkv("role", hclString("roles/iam.serviceAccountTokenCreator")),
+		hkv("member", "google_service_account.snapshots.member"),
+	)
+	w.close()
+	w.blank()
+}
 
 // renderGKE writes a Google Cloud target: the cluster's own network (or the
 // paths of an existing one), a service account for its nodes, the cluster
@@ -204,6 +295,10 @@ func renderGKE(f infraFile, t infraTarget) string {
 	w.attrs(hkv("depends_on", "[google_project_iam_member.nodes]"))
 	w.close()
 	w.blank()
+
+	if infraGKESnapshots(f, t) != nil {
+		renderGKESnapshots(w, f, t, region)
+	}
 
 	renderOutputs(w, cluster+".id", t, f.Cluster.Name)
 	w.blank()

@@ -22,6 +22,9 @@ func TestDevWelcomeNamesACommandThatWorks(t *testing.T) {
 	if !strings.Contains(plain, "  Try        differently run -- echo hello\n") {
 		t.Errorf("default address and directory need no settings:\n%s", plain)
 	}
+	if try, console := strings.Index(plain, "  Try "), strings.Index(plain, "  Console "); try < 0 || console < try {
+		t.Errorf("the command to try must come before the console:\n%s", plain)
+	}
 	if !strings.Contains(plain, "http://localhost:8080/dashboard/") || !strings.Contains(plain, filepath.Join(def, "token")) {
 		t.Errorf("the dashboard or the token path is missing:\n%s", plain)
 	}

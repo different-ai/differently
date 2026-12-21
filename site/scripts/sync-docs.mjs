@@ -237,7 +237,7 @@ function llmsTxt(pages) {
 
 > Differently is open-source infrastructure you control. Applications and agents use one API for sandboxes. Operators choose where sandboxes run across their own infrastructure and approved hosted providers, with shared quotas, placement policy and audit. It also deploys applications from their Helm chart into the operator's own AWS, Google Cloud or Azure account. Apache-2.0, self-hosted, pre-release.
 
-Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`. Run \`differently console\` to open the local interface. For a quick sandbox trial, \`differently run -- echo hello\` uses a local dev server when no server is configured. Dev mode runs trusted commands on this machine without isolation.
+Install with \`brew install different-ai/tap/differently\` or \`curl -fsSL ${ORIGIN}${BASE}/install.sh | sh\`. For a first sandbox, \`differently run -- echo hello\` uses a local dev server when no server is configured. \`differently-server --dev\` keeps one running for the commands that follow. Dev mode runs trusted commands on this machine without isolation.
 
 Copy into a coding agent:
 
@@ -283,11 +283,11 @@ ${link('guides/infrastructure-file/', 'the clusters and networks of AWS, Google 
 ## Deploy and operate
 
 ${link('deploy/', 'where it can run and what is tested, documented or unverified', 'Deployment overview')}
-${link('deploy/docker/', 'Postgres, OpenSandbox and Differently on one Docker host from published images: one file, docker compose up')}
+${link('deploy/docker/', 'one server and one OpenSandbox runtime on a Docker host, from one file, with no database to run: the smallest setup that isolates sandboxes')}
 - [Compose file](${ORIGIN}${BASE}/compose.yaml): the file that guide downloads, with both config files inside it
 ${link('deploy/single-vm/', 'k3s, OpenSandbox and Differently on one machine')}
 ${link('deploy/kubernetes/', 'the Helm chart on an existing cluster')}
-${link('deploy/prerequisites/', 'cluster, Postgres and a sandbox runtime')}
+${link('deploy/prerequisites/', 'what a Kubernetes installation needs: a cluster, a volume and a sandbox runtime; Postgres only for several replicas')}
 ${link('deploy/day-2/', 'upgrades, migrations, backups, drains, uninstall')}
 ${link('guides/opensandbox-pools/', 'the default private runtime and its options')}
 ${link('guides/hybrid-overflow/', 'approving Daytona or Freestyle as policy-gated external capacity')}

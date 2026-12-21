@@ -61,6 +61,10 @@ func TestDiscoverWithNoToolsPointsAtDevMode(t *testing.T) {
 	if got := whats(d); got != "Try Differently on this machine in dev mode" {
 		t.Errorf("possible = %q", got)
 	}
+	// What to type next is a command that stays in the terminal.
+	if next := d.Possible[0].Next; !strings.HasPrefix(next, "differently run -- echo hello") || strings.Contains(next, "console") {
+		t.Errorf("next = %q", next)
+	}
 }
 
 func TestDiscoverFindsGKEClusterAndWhatRunsOnIt(t *testing.T) {

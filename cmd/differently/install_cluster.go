@@ -281,7 +281,7 @@ var installFixTools = map[string]string{"gcloud": "gcloud", "az": "az", "helm": 
 // runInstallFix runs a resolved fix's commands in order, reporting each.
 func runInstallFix(ctx context.Context, fix installFix, commands [][]string, progress func(string)) error {
 	if fix.ID == fixOpenSandbox {
-		if err := installOpenSandbox(ctx, fix.Context, progress); err != nil {
+		if err := installOpenSandbox(ctx, fix.Context, nil, progress); err != nil {
 			return err
 		}
 		progress(fix.Label + ": done")

@@ -43,9 +43,9 @@ proven in production".
 | Area | Evidence today | Not yet done |
 |---|---|---|
 | API, auth, quotas, policy, scheduler, reconciler | In-process integration tests against the real server and scheduler with fake pools (`internal/server/server_test.go`), on the memory store and, in the `postgres conformance and acceptance` CI job, on Postgres 17; audit fail-closed and metrics-listener tests (`internal/server/hardening_test.go`) | Multi-replica run against Postgres |
-| Postgres store | Shared conformance suite `internal/store/storetest`; the `postgres conformance and acceptance` CI job runs it, and the server acceptance scenarios, against Postgres 17 on every pull request | Locally both run only when `DIFFERENTLY_TEST_POSTGRES_URL` is set (`make test-postgres`) |
+| Postgres store | Shared conformance suite `internal/store/storetest`; the `postgres conformance and acceptance` CI job runs it, and the server acceptance scenarios, against Postgres 17 each night on `pre-release` and on every pull request that changes `internal/store` | Locally both run only when `DIFFERENTLY_TEST_POSTGRES_URL` is set (`make test-postgres`) |
 | `opensandbox` adapter | Fake-server tests that cover the differences found between OpenSandbox's spec and its images (`internal/adapters/opensandbox/opensandbox_test.go`). Real Docker, Kubernetes and Fast Sandbox responses recorded in `testdata/recordings` and replayed in every `go test`. `TestLiveOpenSandbox` (build tag `live`) passes against OpenSandbox release 1.2.0 on the Docker runtime (Colima, arm64), the Kubernetes runtime (k3s on Azure) and Fast Sandbox (Azure, nested KVM) | No isolation probes have run inside a Fast Sandbox microVM, so microVM isolation through Differently is unverified ([backlog E18](../backlog.md#e18-fast-sandbox-spike)) |
-| End-to-end suite (`test/e2e`) | Postgres, `differently-server` and a real OpenSandbox 1.2.0 server: 14/14 on the Docker runtime (arm64 Colima) and on the Kubernetes runtime (single-node k3s on Azure, x86_64, with a snapshot registry, signed ports and egress policy), 2026-10-29, every test it then had; 14 of its then 18 on a Fast Sandbox pool (two-node k3s) the same day; in CI on the Docker runtime on every pull request since 2026-11-10 ([results](../../test/e2e/README.md)) | Managed clusters, node drains, more than one KVM node |
+| End-to-end suite (`test/e2e`) | Postgres, `differently-server` and a real OpenSandbox 1.2.0 server: 14/14 on the Docker runtime (arm64 Colima) and on the Kubernetes runtime (single-node k3s on Azure, x86_64, with a snapshot registry, signed ports and egress policy), 2026-10-29, every test it then had; 14 of its then 18 on a Fast Sandbox pool (two-node k3s) the same day; in CI on the Docker runtime on every pull request from 2026-11-10 to 2026-12-10, each night on `pre-release` since ([results](../../test/e2e/README.md)) | Managed clusters, node drains, more than one KVM node |
 | Helm chart | `helm lint` and `helm template` pass for every CI value set; installed on single-node k3s on Azure next to OpenSandbox's charts ([single VM](../deploy/single-vm.md)) and on two-node k3s on Azure ([azure-vms.md](../deploy/azure-vms.md)), last on 2026-10-29; the published `v0.1.0-alpha.1` chart installed from public artifacts alone | Managed EKS, GKE and AKS; node drains; a published release after `v0.1.0-alpha.1` |
 | Other provider adapters | Daytona and Freestyle ran against live accounts and are in the default build. The other 14 are experimental, compiled in only with the `experimental_adapters` build tag: `agent-sandbox` ran live against a kind cluster and `groundbox` against Groundbox's API (run by a Groundbox maintainer); the other 12 (E2B, Vercel, the AWS, Azure and Google Cloud services and more) are written against each provider's published API and tested with fake HTTP servers ([provider catalog](../providers/README.md)) | No live-account verification of those 12 ([POC 7](../proof-of-concepts.md#poc-7-external-provider-live-account-verification)) |
 | `remote` plugin protocol (`pkg/adapter/adapterhttp`) | Round-trip tests of client and handler against the fake adapter (`pkg/adapter/adapterhttp/adapterhttp_test.go`) | A conformance suite for third-party plugins ([backlog E0](../backlog.md#e0-correctness-and-security-fixes-from-the-code-review), E0.34) |
@@ -60,8 +60,9 @@ proven in production".
 3. Security and residency constraints always beat cost and speed in placement.
 4. External providers receive work only when every policy level permits it
    and the operator names the pool explicitly.
-5. One production dependency of its own: PostgreSQL. The backend runtime
-   (OpenSandbox, a provider account) is the operator's choice.
+5. No database to run for one server: its records are files or SQLite.
+   PostgreSQL is needed only when several replicas share them. The backend
+   runtime (OpenSandbox, a provider account) is the operator's choice.
 6. Honest capability reporting: an unsupported operation fails with a precise
    error instead of degrading silently, and the trust report says what
    Differently does not enforce.
@@ -135,9 +136,9 @@ concept only; see [adapters/specification.md §8](../adapters/specification.md#8
 
 | | Control plane | Data plane |
 |---|---|---|
-| Processes | `differently-server` replicas (API, scheduler, reconciler, pool manager, dashboard, `/metrics`); PostgreSQL | The OpenSandbox server and its runtime, with OpenSandbox's `execd` inside each sandbox; external providers' sandboxes; remote plugins and whatever they front |
+| Processes | `differently-server` replicas (API, scheduler, reconciler, pool manager, dashboard, `/metrics`); PostgreSQL when there are several | The OpenSandbox server and its runtime, with OpenSandbox's `execd` inside each sandbox; external providers' sandboxes; remote plugins and whatever they front |
 | State | All durable Differently state in its store: files in the data directory by default, SQLite or Postgres ([store drivers](../adapters/stores.md)); memory in dev | Backend-side: OpenSandbox's sandboxes and snapshots, provider resources. Differently tags each instance with its sandbox and installation IDs (OpenSandbox metadata, provider labels) and stores only the backend's ref |
-| Talks to | Postgres; the OpenSandbox lifecycle API (header `OPEN-SANDBOX-API-KEY`) and, through the server's proxy by default, `execd`; provider APIs over HTTPS; remote plugins over `/adapter/v1` | Nothing in the data plane calls the control plane |
+| Talks to | Its store (Postgres when there are several replicas); the OpenSandbox lifecycle API (header `OPEN-SANDBOX-API-KEY`) and, through the server's proxy by default, `execd`; provider APIs over HTTPS; remote plugins over `/adapter/v1` | Nothing in the data plane calls the control plane |
 
 The control plane **is in the data path** for exec, file transfer and streamed
 output. A client never talks to a backend directly: the API replica that
@@ -171,7 +172,7 @@ flowchart LR
     PM["pool manager<br/>internal/pools"]
     AUD["audit recorder<br/>internal/auditlog"]
   end
-  PG[("PostgreSQL<br/>internal/store/postgres")]
+  PG[("store: files or SQLite,<br/>Postgres for several replicas<br/>internal/store")]
   subgraph OSB["OpenSandbox (installed separately)"]
     OSS["lifecycle server :80<br/>(and execd proxy)"]
     RT["runtime: Docker, Kubernetes<br/>or Fast Sandbox"]
@@ -491,7 +492,7 @@ and its design remains only in git history.
 |---|---|---|
 | Clients | API listener (`:8080`) | Through your ingress; TLS is terminated there, the server speaks plain HTTP |
 | Scrapers | `/metrics` (`metrics.listen`, chart default `:9091`) | Unauthenticated; keep it off the ingress |
-| Server | PostgreSQL | TLS as set in the DSN |
+| Server | PostgreSQL, with several replicas | TLS as set in the DSN |
 | Server | OpenSandbox lifecycle API (port 80 with OpenSandbox's chart, 8090 standalone) | Carries the server's API key in `OPEN-SANDBOX-API-KEY`. With `useServerProxy` (the default) `execd` traffic goes through the same server, so this is the only OpenSandbox port needed; without it the server connects to each sandbox's endpoint directly. The chart's default URL is plain HTTP inside the cluster |
 | Server | Provider APIs, remote plugins | HTTPS for Daytona and Freestyle; whatever URL a plugin is given |
 
@@ -557,8 +558,8 @@ not Differently's.
 
 **Not used for:**
 
-- **The sandbox API.** There are no CRDs and no operator. Sandboxes are rows in
-  Postgres, and the API is `/v1`.
+- **The sandbox API.** There are no CRDs and no operator. Sandboxes are records in
+  the store, and the API is `/v1`.
 - **Placing sandboxes on hosts.** Differently chooses a pool; the backend
   chooses the host.
 - **Quota or admission.** Differently's own store enforces quotas.

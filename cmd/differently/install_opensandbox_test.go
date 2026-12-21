@@ -80,7 +80,7 @@ func TestInstallOpenSandboxRunsTheChartsAndKeepsTheKeyOutOfArguments(t *testing.
 			return nil, nil
 		}
 		var progress []string
-		if err := installOpenSandbox(t.Context(), "pilot-ctx", func(step string) { progress = append(progress, step) }); err != nil {
+		if err := installOpenSandbox(t.Context(), "pilot-ctx", nil, func(step string) { progress = append(progress, step) }); err != nil {
 			t.Fatal(err)
 		}
 		want := []string{"kubectl --context pilot-ctx apply -f -", "helm upgrade --install base", "kubectl --context pilot-ctx -n opensandbox-system get secret opensandbox-api-key"}
@@ -117,7 +117,7 @@ func TestOpenSandboxChartsRenderWithTheWizardValues(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is not installed")
 	}
-	dir, err := extractOpenSandboxCharts()
+	dir, err := extractOpenSandboxCharts(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestLiveInstallOpenSandbox(t *testing.T) {
 	if kubeContext == "" {
 		t.Skip("set DIFFERENTLY_LIVE_OPENSANDBOX_CONTEXT to install OpenSandbox into that cluster")
 	}
-	if err := installOpenSandbox(t.Context(), kubeContext, func(step string) { t.Log(step) }); err != nil {
+	if err := installOpenSandbox(t.Context(), kubeContext, nil, func(step string) { t.Log(step) }); err != nil {
 		t.Fatal(err)
 	}
 	key, err := openSandboxKey(t.Context(), kubeContext)
@@ -298,5 +298,182 @@ func TestCloudOpenSandboxInstallsOnAContextAndCopiesTheKey(t *testing.T) {
 		if _, _, err := runCLI(t, "", append([]string{"cloud", "opensandbox"}, strings.Fields(args)...)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", args, err)
 		}
+	}
+}
+
+// A registry for snapshots adds the job that keeps the push sign-in fresh,
+// before the controller that is told about the registry, and puts no
+// credential in a command line or in what a person reviews.
+func TestOpenSandboxStepsWithASnapshotRegistry(t *testing.T) {
+	s := &openSandboxSnapshots{Host: "us-central1-docker.pkg.dev", Registry: "us-central1-docker.pkg.dev/p1/differently-snapshots", Account: "differently-snapshots@p1.iam.gserviceaccount.com"}
+	steps := openSandboxSteps("ctx", "/charts", "key", s)
+	var order []string
+	for _, step := range steps {
+		order = append(order, strings.Join(step.Args, " "))
+	}
+	all := strings.Join(order, "\n")
+	job := strings.Index(all, "create job "+openSandboxSnapshotJob+"-first --from=cronjob/"+openSandboxSnapshotJob)
+	wait := strings.Index(all, "wait --for=condition=complete job/"+openSandboxSnapshotJob+"-first")
+	controller := strings.Index(all, "helm upgrade --install opensandbox-controller")
+	base := strings.Index(all, "helm upgrade --install base")
+	if base < 0 || job < base || wait < job || controller < wait {
+		t.Fatalf("order of steps:\n%s", all)
+	}
+	if got := len(openSandboxSteps("ctx", "/charts", "key", nil)); len(steps) != got+3 {
+		t.Fatalf("%d steps with a registry, %d without", len(steps), got)
+	}
+
+	var list struct {
+		Items []struct {
+			Kind     string
+			Metadata struct {
+				Name, Namespace string
+				Annotations     map[string]string
+			}
+			Rules []struct {
+				Verbs, ResourceNames []string
+			}
+		}
+	}
+	raw := openSandboxSnapshotObjects(*s)
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, item := range list.Items {
+		kinds[item.Kind] = true
+		switch item.Kind {
+		case "ServiceAccount":
+			if item.Metadata.Namespace != openSandboxSystem || item.Metadata.Annotations["iam.gke.io/gcp-service-account"] != s.Account {
+				t.Fatalf("service account: %+v", item.Metadata)
+			}
+		case "Role":
+			if item.Metadata.Namespace != openSandboxSandboxes {
+				t.Fatalf("the role is in %s", item.Metadata.Namespace)
+			}
+			for _, rule := range item.Rules {
+				for _, verb := range rule.Verbs {
+					if verb != "create" && (verb != "update" || !slices.Equal(rule.ResourceNames, []string{openSandboxPushSecret})) {
+						t.Fatalf("the job may %s %v", verb, rule.ResourceNames)
+					}
+				}
+			}
+		}
+	}
+	for _, kind := range []string{"ServiceAccount", "Role", "RoleBinding", "CronJob"} {
+		if !kinds[kind] {
+			t.Fatalf("no %s among the objects", kind)
+		}
+	}
+	if !bytes.Contains(raw, []byte(s.Host)) || !bytes.Contains(raw, []byte(openSandboxPushSecret)) {
+		t.Fatal("the job is not told the registry or the Secret")
+	}
+
+	values, _ := json.Marshal(openSandboxControllerValues(s))
+	for _, want := range []string{`"registry":"` + s.Registry + `"`, `"snapshotPushSecret":"` + openSandboxPushSecret + `"`} {
+		if !bytes.Contains(values, []byte(want)) {
+			t.Fatalf("controller values lack %s: %s", want, values)
+		}
+	}
+	if plain, _ := json.Marshal(openSandboxControllerValues(nil)); bytes.Contains(plain, []byte("registry")) {
+		t.Fatalf("a registry with none asked for: %s", plain)
+	}
+	var lines []string
+	for _, c := range openSandboxReview("ctx", s) {
+		lines = append(lines, strings.Join(c, " "))
+	}
+	review := strings.Join(lines, "\n")
+	if !strings.Contains(review, s.Registry) && !strings.Contains(review, s.Host) {
+		t.Fatalf("the review does not name the registry: %s", review)
+	}
+	if strings.Contains(review, "generateAccessToken") {
+		t.Fatal("the review prints the job's script")
+	}
+}
+
+// Only a Google Cloud target that runs OpenSandbox from the rendered files
+// gets a snapshot registry.
+func TestSnapshotRegistryOnlyWhereItIsRendered(t *testing.T) {
+	f := infraFile{Cluster: infraCluster{Name: "differently"}, Runtime: infraRuntime{OpenSandbox: true}}
+	gcp := infraTarget{Cloud: "gcp", Account: "p1", Location: "us-central1-a"}
+	s := infraGKESnapshots(f, gcp)
+	if s == nil || s.Registry != "us-central1-docker.pkg.dev/p1/differently-snapshots" || s.Account != "differently-snapshots@p1.iam.gserviceaccount.com" {
+		t.Fatalf("snapshots: %+v", s)
+	}
+	rendered := renderGKE(f, gcp)
+	for _, want := range []string{`resource "google_artifact_registry_repository" "snapshots"`, `"roles/artifactregistry.reader"`, `"roles/artifactregistry.writer"`,
+		`"serviceAccount:p1.svc.id.goog[opensandbox-system/opensandbox-snapshot-token]"`, `"roles/iam.serviceAccountTokenCreator"`} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("the rendered target lacks %s", want)
+		}
+	}
+	addOnly := f
+	addOnly.addOnly = true
+	plain := f
+	plain.Runtime.OpenSandbox = false
+	for name, got := range map[string]*openSandboxSnapshots{
+		"aws": infraGKESnapshots(f, infraTarget{Cloud: "aws"}), "add-only": infraGKESnapshots(addOnly, gcp), "no runtime": infraGKESnapshots(plain, gcp)} {
+		if got != nil {
+			t.Fatalf("%s got a registry: %+v", name, got)
+		}
+	}
+	if strings.Contains(renderGKE(plain, gcp), "artifact_registry") {
+		t.Fatal("a target with no runtime renders a registry")
+	}
+	if len(infraGKESnapshotAccount(strings.Repeat("a", 40))) > 30 {
+		t.Fatal("the account ID is longer than 30 characters")
+	}
+}
+
+// The job's script, run with a curl that answers like the metadata server,
+// the IAM Credentials API and the Kubernetes API: it writes a sign-in for
+// the registry's host into the Secret and prints no token.
+func TestOpenSandboxTokenScriptWritesTheSecret(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	fake := `#!/bin/sh
+case "$*" in
+*computeMetadata*) printf '{"access_token":"meta-token-1","expires_in":3599,"token_type":"Bearer"}' ;;
+*generateAccessToken*) printf '{\n  "accessToken": "fresh-token-2",\n  "expireTime": "2026-12-11T00:00:00Z"\n}\n' ;;
+*"-X PUT"*) cat > /dev/null; printf 404 ;;
+*"-X POST"*) cat > "` + dir + `/body"; printf 201 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", openSandboxTokenScript)
+	cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "ACCOUNT=snap@p1.iam.gserviceaccount.com", "HOST=us-central1-docker.pkg.dev", "SECRET=" + openSandboxPushSecret, "NAMESPACE=" + openSandboxSandboxes}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if strings.Contains(string(out), "token-") {
+		t.Fatalf("the script printed a token: %s", out)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secret struct {
+		Type     string
+		Metadata struct{ Name, Namespace string }
+		Data     map[string]string
+	}
+	if err := json.Unmarshal(raw, &secret); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	config, _ := base64.StdEncoding.DecodeString(secret.Data[".dockerconfigjson"])
+	var docker struct {
+		Auths map[string]struct{ Auth string }
+	}
+	if err := json.Unmarshal(config, &docker); err != nil {
+		t.Fatalf("%v: %s", err, config)
+	}
+	auth, _ := base64.StdEncoding.DecodeString(docker.Auths["us-central1-docker.pkg.dev"].Auth)
+	if secret.Type != "kubernetes.io/dockerconfigjson" || secret.Metadata.Name != openSandboxPushSecret || secret.Metadata.Namespace != openSandboxSandboxes || string(auth) != "oauth2accesstoken:fresh-token-2" {
+		t.Fatalf("secret %+v with sign-in %q", secret.Metadata, auth)
 	}
 }

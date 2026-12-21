@@ -8,7 +8,7 @@
 # into a directory. It never uses sudo and changes nothing else.
 #
 # Settings (environment variables):
-#   DIFFERENTLY_VERSION       release to install, e.g. v0.1.0-rc.11
+#   DIFFERENTLY_VERSION       release to install, e.g. v0.1.0-rc.12
 #                             (default: the newest release, pre-releases included)
 #   DIFFERENTLY_INSTALL_DIR   where the two binaries go (default: ~/.local/bin)
 #   DIFFERENTLY_DOWNLOAD_URL  where releases are served from, for a mirror
@@ -114,7 +114,7 @@ main() {
   version="${DIFFERENTLY_VERSION:-}"
   if [ -z "$version" ]; then
     version=$(newest_version)
-    [ -n "$version" ] || fail "could not find the newest release. Set DIFFERENTLY_VERSION, for example DIFFERENTLY_VERSION=v0.1.0-rc.11 (see https://github.com/$REPO/releases)"
+    [ -n "$version" ] || fail "could not find the newest release. Set DIFFERENTLY_VERSION, for example DIFFERENTLY_VERSION=v0.1.0-rc.12 (see https://github.com/$REPO/releases)"
   fi
   case "$version" in
     v*) ;;
@@ -122,10 +122,10 @@ main() {
   esac
   case "$version" in
     v[0-9]*) ;;
-    *) fail "'$version' is not a release version such as v0.1.0-rc.11" ;;
+    *) fail "'$version' is not a release version such as v0.1.0-rc.12" ;;
   esac
   case "$version" in
-    *[!A-Za-z0-9.+-]*) fail "'$version' is not a release version such as v0.1.0-rc.11" ;;
+    *[!A-Za-z0-9.+-]*) fail "'$version' is not a release version such as v0.1.0-rc.12" ;;
   esac
 
   base="${DIFFERENTLY_DOWNLOAD_URL:-https://github.com/$REPO/releases/download}"
@@ -173,7 +173,7 @@ main() {
   # by hand, and releases up to v0.1.0-alpha.5 have no "run" at all.
   if "$dir/differently" console --help 2>/dev/null | grep -q DIFFERENTLY_NO_LOCAL_SERVER; then
     say "  differently run -- echo hello    # runs echo in a new sandbox, on a local server it starts for the command"
-    say "  differently console              # opens the local console and keeps a local server running while it is open"
+    say "  differently-server --dev         # keeps a local server running for the other commands, until you stop it"
     say "The local server runs in dev mode. Commands run on this machine as you, with no isolation."
     say ""
     say "Guide: https://different-ai.github.io/differently/docs/guides/quickstart/"
