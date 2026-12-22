@@ -26,7 +26,7 @@ const upComposeProject = "differently-up"
 const upDockerGuide = "https://different-ai.github.io/differently/docs/deploy/docker/"
 
 // upDockerIsolation is what a sandbox gets on this machine's Docker.
-const upDockerIsolation = "a plain container that shares this machine's kernel, for code you trust"
+const upDockerIsolation = "a plain container that shares this machine's kernel. Code in one sandbox can run commands in another, whatever its project, and can reach this machine's own services. Use it for one team and code you trust"
 
 // dockerHasOwnKernel says whether this machine's Docker can keep code nobody
 // trusts apart. The stack runs plain containers only, so it cannot. This is

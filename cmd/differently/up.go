@@ -124,8 +124,9 @@ cost money, and goes ahead when you say yes.
                     never the key.
   On this machine   The Docker host stack: Differently and OpenSandbox in
                     containers. A sandbox is a plain container that shares
-                    this machine's kernel, so up refuses this for code you
-                    do not trust.
+                    this machine's kernel and can reach the other sandboxes,
+                    so this suits one team, and up refuses it for code you do
+                    not trust.
 
 Neither has a database to run. The server listens on 127.0.0.1 only. Its
 config, keys and records are in ~/.differently/up, readable by you alone.

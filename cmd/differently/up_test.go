@@ -571,6 +571,11 @@ func TestUpOnDocker(t *testing.T) {
 	}
 	args := []string{"--where", "here", "--code", "trusted", "--yes"}
 
+	// The plan says what plain containers do not keep apart.
+	if p := upJSON(t, args[:4]...).Plan; p == nil || !strings.Contains(p.Isolation, "run commands in another") {
+		t.Fatalf("%+v", p)
+	}
+
 	for _, c := range []struct{ file, content, code string }{
 		{"ps", "differently /home/someone/differently\n", "stack-exists"},
 		{"ps", "differently-up /home/other/.differently/up\n", "stack-exists"},
