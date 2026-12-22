@@ -191,6 +191,7 @@ e2e-down:
 #                              (COMPOSE_CHECK_FLAGS=--gvisor on a host with runsc)
 #   make up-check-built        `differently up` on this Docker host, with the
 #                              CLI and the image built from this checkout
+#                              (UP_CHECK_FLAGS=--gvisor on a host with runsc)
 .PHONY: compose-check compose-check-built up-check-built ingress-check opensandbox-cluster-check
 
 # Stacks on a real cluster: test/stacks/check.sh creates a kind cluster,
@@ -255,4 +256,4 @@ up-check-built:
 		docker cp differently-up-check-cli:/usr/local/bin/differently bin/differently && \
 		docker container rm differently-up-check-cli >/dev/null; \
 	else $(MAKE) build; fi
-	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/up/check.sh bin
+	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/up/check.sh bin $(UP_CHECK_FLAGS)

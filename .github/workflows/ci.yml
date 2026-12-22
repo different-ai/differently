@@ -260,6 +260,7 @@ jobs:
           docker compose version
       # First, so that the time it prints includes pulling OpenSandbox's images.
       - name: set it up with differently up, and run a sandbox
+        if: ${{ !matrix.gvisor }}
         run: make up-check-built
       - name: start it with the server image built from this commit, and run a sandbox
         if: ${{ !matrix.gvisor }}
@@ -269,6 +270,9 @@ jobs:
         run: |
           test/compose/check.sh --runsc-install | bash -euxo pipefail
           runsc --version
+      - name: set it up with differently up for code nobody trusts, and probe from inside
+        if: matrix.gvisor
+        run: make up-check-built UP_CHECK_FLAGS=--gvisor
       - name: start it with every sandbox under gVisor, and probe from inside
         if: matrix.gvisor
         run: make compose-check-built COMPOSE_CHECK_FLAGS=--gvisor

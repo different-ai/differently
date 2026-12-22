@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net"
@@ -9,15 +10,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/mod/semver"
 
+	"github.com/different-ai/differently/internal/adapters/fake"
 	"github.com/different-ai/differently/internal/config"
+	"github.com/different-ai/differently/pkg/adapter"
+	"github.com/different-ai/differently/pkg/adapter/adapterhttp"
+	"github.com/different-ai/differently/pkg/api"
 )
 
 const upTestKey = "fs-key-that-must-not-be-written-anywhere"
@@ -426,7 +434,6 @@ func TestUpChoosesAndRefuses(t *testing.T) {
 	}{
 		{"no answers", nil, nil, exitNotApplied, "needs-answer", ""},
 		{"one answer", nil, []string{"--where", "provider"}, exitNotApplied, "needs-answer", ""},
-		{"untrusted code here", nil, []string{"--where", "here", "--code", "untrusted", "--yes"}, exitFailed, "not-isolated", "differently up --provider freestyle --code untrusted"},
 		{"untrusted code in Daytona's containers", map[string]string{"DAYTONA_API_KEY": "k"}, []string{"--provider", "daytona", "--code", "untrusted", "--yes"}, exitFailed, "not-isolated", "differently up --provider freestyle --code untrusted"},
 		{"untrusted code picks Freestyle whatever key there is", map[string]string{"DAYTONA_API_KEY": "k"}, []string{"--where", "provider", "--code", "untrusted"}, exitFailed, "no-provider-key", "differently up --provider freestyle --code untrusted"},
 		{"trusted code uses the key there is", map[string]string{"DAYTONA_API_KEY": "k"}, []string{"--where", "provider", "--code", "trusted"}, exitNotApplied, "needs-yes", "differently up --provider daytona --code trusted --yes"},
@@ -536,12 +543,17 @@ case "$*" in
 "ps "*) cat "$F/ps" 2>/dev/null || true ;;
 "volume ls"*) cat "$F/volumes" 2>/dev/null || true ;;
 "network inspect"*) echo 172.18.0.1 ;;
+"network ls"*) cat "$F/networks" 2>/dev/null || true ;;
+"info "*) cat "$F/info" 2>/dev/null || echo 'linux {"io.containerd.runc.v2":{"path":"runc"},"runc":{"path":"runc"}}' ;;
+"compose "*" logs "*) for service; do :; done; cat "$F/log-$service" 2>/dev/null || true ;;
 "compose "*" up "*)
 	env | grep -E '^(DIFFERENTLY_|COMPOSE_|DOCKER_CONTEXT)' > "$F/env"
-	if [ -e "$F/broken" ]; then echo "pull failed" >&2; exit 1; fi
+	if [ -e "$F/broken" ]; then cat "$F/broken" >&2; exit 1; fi
+	mode=--dev
+	if grep -qx COMPOSE_PROFILES=gvisor .env; then mode="--config $F/config.yaml"; fi
 	port=$(sed -n 's/^DIFFERENTLY_PORT=//p' .env)
 	DIFFERENTLY_BOOTSTRAP_TOKEN=$(sed -n 's/^DIFFERENTLY_BOOTSTRAP_TOKEN=//p' .env) \
-		differently-server --dev --listen "127.0.0.1:$port" --data-dir "$F/data" >"$F/log" 2>&1 &
+		differently-server $mode --listen "127.0.0.1:$port" --data-dir "$F/data" >"$F/log" 2>&1 &
 	echo $! > "$F/pid"
 	n=0
 	until grep -q started "$F/log"; do n=$((n+1)); [ $n -lt 100 ] || exit 1; sleep 0.1; done ;;
@@ -593,7 +605,7 @@ func TestUpOnDocker(t *testing.T) {
 
 	// The install script's variable must not become an image tag.
 	t.Setenv("DIFFERENTLY_VERSION", "v0.1.0-rc.1")
-	put("broken", "")
+	put("broken", "pull failed\n")
 	wantReason(t, upJSON(t, args...), exitFailed, "stack-not-started")
 	before := upFiles(t)
 	os.Remove(filepath.Join(dir, "broken"))
@@ -616,7 +628,39 @@ func TestUpOnDocker(t *testing.T) {
 	if env, _ := os.ReadFile(filepath.Join(dir, "env")); strings.Contains(string(env), "DIFFERENTLY_VERSION") || !strings.Contains(string(env), "DOCKER_CONTEXT=desktop") {
 		t.Errorf("docker ran with\n%s", env)
 	}
-	wantReason(t, upJSON(t, "--code", "untrusted"), exitFailed, "not-isolated")
+	if a.Isolation != upPlainIsolation || strings.Contains(after[upEnvFile], "COMPOSE_PROFILES") {
+		t.Errorf("isolation %q", a.Isolation)
+	}
+
+	// It never becomes the setup for code nobody trusts, whatever this
+	// machine can do now, and says how to start over.
+	wasOS := upGOOS
+	t.Cleanup(func() { upGOOS = wasOS })
+	upGOOS = "linux"
+	for info, next := range map[string]string{
+		`linux {"runc":{}}`:            "differently up --provider freestyle --code untrusted",
+		`linux {"runc":{},"runsc":{}}`: "differently up --where here --code untrusted",
+	} {
+		put("info", info)
+		r := upJSON(t, "--code", "untrusted", "--yes")
+		wantReason(t, r, exitFailed, "not-isolated")
+		if want := []string{"differently up stop --delete-data", next}; !slices.Equal(r.Next, want) {
+			t.Errorf("next %q, want %q", r.Next, want)
+		}
+	}
+	envFile := theUpDir().path(upEnvFile)
+	if err := os.WriteFile(envFile, []byte(after[upEnvFile]+"COMPOSE_PROFILES=gvisor\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantReason(t, upJSON(t), exitFailed, "isolation-changed")
+	if s := upJSON(t, "status"); s.Isolation != upPlainIsolation {
+		t.Errorf("status says %q", s.Isolation)
+	} else {
+		wantReason(t, s, exitOK, "isolation-changed")
+	}
+	if err := os.WriteFile(envFile, []byte(after[upEnvFile]), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if s := upJSON(t, "stop"); !s.OK {
 		t.Errorf("stop %+v", s)
@@ -635,6 +679,184 @@ func TestUpOnDocker(t *testing.T) {
 		if strings.HasPrefix(call, "compose ") && !strings.HasPrefix(call, "compose version") && !strings.HasPrefix(call, "compose --project-name "+upComposeProject+" ") {
 			t.Errorf("a compose command without up's own project: %s", call)
 		}
+	}
+}
+
+// The stack for code nobody trusts: made only where gVisor is, never as
+// plain containers, and torn down again. The server is real; a stand-in
+// plays its pool.
+func TestUpOnDockerForUntrustedCode(t *testing.T) {
+	upHome(t)
+	dir := fakeDocker(t)
+	put := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(name string) { os.Remove(filepath.Join(dir, name)) }
+	wasOS, wasWait := upGOOS, upPoolWait
+	t.Cleanup(func() { upGOOS, upPoolWait = wasOS, wasWait })
+	upGOOS = "linux"
+	const runsc = `linux {"runc":{"path":"runc"},"runsc":{"path":"/usr/bin/runsc"}}`
+	const freestyle = "differently up --provider freestyle --code untrusted"
+	const again = "differently up --where here --code untrusted"
+	t.Setenv("DIFFERENTLY_IMAGE", "differently-server")
+	t.Setenv("DIFFERENTLY_VERSION", "dev")
+	args := []string{"--where", "here", "--code", "untrusted", "--yes"}
+
+	for _, c := range []struct{ name, os, info, version, networks, code, next, says string }{
+		{"not Linux", "darwin", runsc, "dev", "", "not-isolated", freestyle, "Linux host"},
+		{"no runsc", "linux", "", "dev", "", "not-isolated", again, "#for-code-you-do-not-trust-gvisor"},
+		{"a runtime with a similar name", "linux", `linux {"runc":{},"runsc-kvm":{}}`, "dev", "", "not-isolated", again, "runsc"},
+		{"Windows containers", "linux", `windows {"runsc":{}}`, "dev", "", "not-isolated", again, "Linux host"},
+		{"an answer that is no list", "linux", "linux ?", "dev", "", "not-isolated", again, "runtimes"},
+		{"an old server", "linux", runsc, "v0.1.0-rc.12", "", "server-too-old", again, "newer than 0.1.0-rc.12"},
+		{"another gVisor stack", "linux", runsc, "dev", "4f1c\n", "stack-exists", "", "differently-sandboxes"},
+	} {
+		upGOOS = c.os
+		t.Setenv("DIFFERENTLY_VERSION", c.version)
+		put("networks", c.networks)
+		put("info", c.info)
+		if c.info == "" {
+			remove("info") // the stand-in's own list
+		}
+		a := upJSON(t, args...)
+		if r := wantReason(t, a, exitFailed, c.code); !strings.Contains(r.Text, c.says) {
+			t.Errorf("%s: %q does not say %q", c.name, r.Text, c.says)
+		}
+		if (c.next == "") != (len(a.Next) == 0) || (c.next != "" && a.Next[0] != c.next) {
+			t.Errorf("%s: next %q, want %q", c.name, a.Next, c.next)
+		}
+		if _, err := os.Stat(string(theUpDir())); err == nil {
+			t.Fatalf("%s: a refusal made the folder", c.name)
+		}
+	}
+	put("info", runsc)
+	remove("networks")
+
+	a := upJSON(t, args[:4]...)
+	wantReason(t, a, exitNotApplied, "needs-yes")
+	if p := a.Plan; p.Isolation != upGVisorIsolation("") || !strings.Contains(p.Isolation, "no internet access") ||
+		!strings.HasPrefix(p.Internet, "off.") || !strings.Contains(strings.Join(p.Creates, "\n"), "inet differently_sandboxes") {
+		t.Errorf("plan %+v", p)
+	}
+
+	// Every way the stack can fail to start says what to do, and none of them
+	// leaves a setup of plain containers.
+	for _, c := range []struct{ broken, service, log, code, says string }{
+		{"Error response from daemon: unknown or invalid runtime name: runsc\n", "", "", "gvisor-missing", "step 1"},
+		{"cannot create network: networks have same bridge name\n", "", "", "stack-exists", "another gVisor stack"},
+		{"dependency failed\n", "sandbox-firewall", "/tmp/rules:3:1-9: Error: Operation not supported\ntable inet x\n^^^^^\n", "network-not-blocked", "Operation not supported"},
+		{"dependency failed\n", "sandbox-check", "172.17.0.1:22 is not blocked\n", "sandbox-check-failed", "172.17.0.1:22 is not blocked"},
+		{"unhealthy\n", "server", `opensandbox config.isolation must be microvm or container, not "gvisor"` + "\n", "server-too-old", "0.1.0-rc.12"},
+		{"pull failed\n", "sandbox-check", "under gVisor, and blocked from the host\n", "stack-not-started", "if-something-fails"},
+	} {
+		put("broken", c.broken)
+		if c.service != "" {
+			put("log-"+c.service, c.log)
+		}
+		a := upJSON(t, args...)
+		if r := wantReason(t, a, exitFailed, c.code); !strings.Contains(r.Text, c.says) {
+			t.Errorf("%s: %q does not say %q", c.code, r.Text, c.says)
+		}
+		if n := strings.Count(upFiles(t)[upEnvFile], "COMPOSE_PROFILES=gvisor\n"); n != 1 || a.FirstSandbox != nil {
+			t.Errorf("%s: .env turns gVisor on %d times, first sandbox %+v", c.code, n, a.FirstSandbox)
+		}
+		remove("log-" + c.service)
+	}
+	remove("broken")
+
+	// The pool behind the real server. It counts what is created.
+	backend := fake.New(fake.Options{Features: []string{adapter.FeatureExec, adapter.FeatureExecStream},
+		ExecFunc: func(api.ExecRequest) api.ExecResult { return api.ExecResult{Stdout: "hello\n"} }})
+	var gvisor atomic.Bool
+	created := atomic.Int32{}
+	plain := adapterhttp.Handler(backend, "")
+	proud := adapterhttp.Handler(gvisorPool{backend}, "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/adapter/v1/instances" {
+			created.Add(1)
+		}
+		if gvisor.Load() {
+			proud.ServeHTTP(w, r)
+		} else {
+			plain.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	put("config.yaml", "dev: true\nstore: {driver: file}\npools:\n  - name: opensandbox\n    adapter: remote\n    trust: private\n    config: {endpoint: \""+srv.URL+"\", dns: \"9.9.9.9\"}\n")
+
+	// A healthy pool that does not offer gVisor gets no sandbox.
+	upPoolWait = time.Second
+	if r := wantReason(t, upJSON(t), exitFailed, "pool-not-healthy"); !strings.Contains(r.Text, adapter.FeatureGVisor) || strings.Contains(r.Text, "provider") {
+		t.Errorf("%q", r.Text)
+	}
+	upJSON(t, "stop")
+	if n := created.Load(); n != 0 {
+		t.Fatalf("%d sandboxes on a pool of plain containers", n)
+	}
+
+	gvisor.Store(true)
+	upPoolWait = wasWait
+	a = upJSON(t, "--code", "untrusted")
+	if !a.OK || a.FirstSandbox == nil || a.FirstSandbox.Output != "hello" || created.Load() != 1 {
+		t.Fatalf("%+v, %d created", a, created.Load())
+	}
+	// What the running server says, not .env, decides what up tells.
+	if a.Isolation != upGVisorIsolation("9.9.9.9") || strings.Contains(a.Isolation, "commands in another") {
+		t.Errorf("isolation %q", a.Isolation)
+	}
+	if out, _, err := runCLI(t, "", "up", "status"); err != nil || !strings.Contains(out, "gVisor") || strings.Contains(out, "commands in another") {
+		t.Errorf("status: %v\n%s", err, out)
+	}
+
+	// Without the profile the next start would use plain containers.
+	env := upFiles(t)[upEnvFile]
+	envFile := theUpDir().path(upEnvFile)
+	if err := os.WriteFile(envFile, []byte(strings.Replace(env, "COMPOSE_PROFILES=gvisor\n", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upJSON(t, "stop")
+	starts := func() int {
+		b, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		return strings.Count(string(b), " up --detach")
+	}
+	before := starts()
+	wantReason(t, upJSON(t), exitFailed, "isolation-changed")
+	if starts() != before {
+		t.Error("a stack without gVisor was started")
+	}
+
+	a = upJSON(t, "stop", "--delete-data", "--yes")
+	if r := wantReason(t, a, exitOK, "network-rules-kept"); !strings.Contains(r.Text, "sudo nft delete table inet differently_sandboxes; sudo nft delete table bridge differently_sandboxes") {
+		t.Errorf("%q", r.Text)
+	}
+	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	if !strings.Contains(string(calls), "--profile gvisor down --volumes") {
+		t.Error("the firewall's container could stay behind")
+	}
+}
+
+// gvisorPool is a pool that says it runs gVisor.
+type gvisorPool struct{ *fake.Adapter }
+
+func (p gvisorPool) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	c, err := p.Adapter.Capabilities(ctx)
+	c.Features = append(slices.Clone(c.Features), adapter.FeatureGVisor)
+	return c, err
+}
+
+func TestServerKnowsGVisor(t *testing.T) {
+	for tag, want := range map[string]bool{"0.1.0-rc.12": false, "0.1.0-rc.9": false, "0.1.0-alpha.9": false, "0.1.0-rc.13": true, "0.1.0": true, "0.2.0-rc.1": true, "dev": true} {
+		if got := serverKnowsGVisor(tag); got != want {
+			t.Errorf("%s: %v", tag, got)
+		}
+	}
+	t.Setenv("DIFFERENTLY_IMAGE", "")
+	t.Setenv("DIFFERENTLY_VERSION", "v9.9.9")
+	if _, version := upServerImage(); !semver.IsValid("v"+version) || version == "9.9.9" || !serverKnowsGVisor(version) {
+		t.Errorf("the Compose file's server version is %q, and gVisor needs a newer one than %s", version, upLastServerWithoutGVisor)
 	}
 }
 

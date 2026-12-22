@@ -53,15 +53,18 @@ four images it pulls. On macOS or Windows, read
 [Docker in a VM](#docker-in-a-vm-colima-docker-desktop) first.
 
 `differently up --where here --code trusted` does the steps below for you, on
-a machine that has the [CLI](../guides/quickstart.md#1-install). It writes
-this page's Compose file and a new
-`.env` to `~/.differently/up`, starts the stack under the Compose project
+a machine that has the [CLI](../guides/quickstart.md#1-install). With
+`--code untrusted`, in releases after `v0.1.0-rc.13`, it makes the
+[gVisor setup](#with-one-command) instead. It writes this page's Compose file
+and a new `.env` to `~/.differently/up`, starts the stack under the Compose project
 `differently-up`, and runs a first sandbox. It leaves a stack you started by
 hand alone, and refuses to make a second one beside it. Run it again to start
 what is stopped. `differently up stop` keeps the records, and
 `differently up stop --delete-data` deletes them. To change a setting on
 this page, edit `~/.differently/up/.env` and run
-`docker compose up -d --force-recreate` in that folder. CI runs `up` on a
+`docker compose up -d --force-recreate` in that folder. The exception is
+`COMPOSE_PROFILES`: `up` refuses a setup whose value changed, because
+sandboxes keep the runtime they were created with. CI runs `up` on a
 GitHub-hosted Ubuntu runner (`test/up/check.sh`).
 
 ## 1. Download the file
@@ -157,6 +160,10 @@ One setting runs every sandbox under [gVisor](https://gvisor.dev/) and cuts
 it off from the network. The machine does not need KVM. It must be a Linux
 host with nftables, and you need root on it once.
 
+Step 1 is yours to do. In releases after `v0.1.0-rc.13`, `differently up`
+does the rest, as [described below](#with-one-command). Or do steps 2 and 3
+by hand.
+
 **1. Install gVisor's `runsc`** and register it with Docker. This is for
 Debian and Ubuntu; gVisor's guide has
 [other systems](https://gvisor.dev/docs/user_guide/install/). The last
@@ -181,7 +188,8 @@ docker compose up -d --wait
 ```
 
 If `runsc` is missing, or a check container finds that it can reach the host,
-OpenSandbox does not start.
+OpenSandbox does not start. The sandboxes' network and the rules have fixed
+names, so a machine can have one such stack.
 
 **3. See that it is on.** Create a sandbox as in
 [step 4](#4-run-a-first-sandbox) and ask for its kernel:
@@ -193,6 +201,34 @@ docker compose exec server differently sandbox exec <sandbox-id> -- cat /proc/ve
 It answers `Linux version 4.19.0-gvisor`. `differently capabilities` lists
 `isolation.gvisor` for the pool, and a request can insist on it:
 `sandbox create --capability isolation.gvisor`.
+
+### With one command
+
+After step 1, on a machine that has no Differently stack yet:
+
+```bash
+differently up --where here --code untrusted
+```
+
+It is in releases after `v0.1.0-rc.13`; before that, `up` refuses code you do
+not trust on your own machine. It shows a plan and waits for your yes. Then
+it writes `COMPOSE_PROFILES=gvisor` to the new `~/.differently/up/.env`,
+starts the stack, and creates a first sandbox that
+must have `isolation.gvisor`, so it is refused rather than run in a plain
+container. `up` never runs `sudo`.
+
+- **It refuses** when Docker has no runtime named `runsc`, when this is not a
+  Linux host, when the server image is too old, and when the machine already
+  has a gVisor stack. If gVisor or the network block does not work, the
+  start fails and `up` says which.
+- **A setup made for trusted code stays one.** To change, delete its
+  sandboxes, run `differently up stop --delete-data`, then `up` again. That
+  deletes its records too.
+- **The internet is off.** To allow it, add the line
+  [below](#give-sandboxes-the-internet-or-not) to `~/.differently/up/.env`,
+  then run `differently up stop` and `differently up`.
+- **`differently up stop --delete-data` leaves the network rules** until the
+  machine restarts. It prints the [two commands](#turn-it-off) that remove them.
 
 ### Give sandboxes the internet, or not
 
@@ -249,8 +285,10 @@ changes code: this file with `COMPOSE_PROFILES=gvisor`, commands with their
 output and exit codes, files, pause and resume with a process kept, delete,
 and connection attempts from inside a sandbox to another sandbox, its control
 port, the host, both of the stack's containers, metadata, a private address
-and the internet, with internet access off and on. Run by hand there, not in
-CI: turning gVisor on in a running stack, a restart of Docker, a missing
+and the internet, with internet access off and on. CI also runs
+`differently up --where here --code untrusted` there: the first sandbox, the
+kernel it sees, the internet off and then on, stop, start and delete. Run by
+hand there, not in CI: turning gVisor on in a running stack, a restart of Docker, a missing
 `runsc`, and snapshots and fork with `--overlay2=none`. Nobody has tried to break
 out of gVisor for this page. Not run: arm64, a reboot of the host, Colima,
 Docker Desktop, rootless Docker, Podman, and hosts with `firewalld` or `ufw`
@@ -412,6 +450,7 @@ start on an empty store, with the old records out of sight.
 | A sandbox fails to start with a Docker error about publishing a port | Another bridge address: set `SANDBOX_PUBLISH_HOST` as above |
 | The stack is healthy but a sandbox never becomes ready | OpenSandbox cannot reach the sandbox's published ports. On Colima or Docker Desktop, see [Docker in a VM](#docker-in-a-vm-colima-docker-desktop). On Linux, a firewall that denies incoming connections by default, such as ufw, may block the stack's containers from reaching ports 40000 to 60000 on the bridge gateway. Check the host firewall separately |
 | `unknown or invalid runtime name: runsc` | `COMPOSE_PROFILES=gvisor` is set and Docker does not know `runsc`: [install it](#for-code-you-do-not-trust-gvisor) and restart Docker |
+| `differently up` says `isolation-changed` | `COMPOSE_PROFILES` in `~/.differently/up/.env` is not what `up` wrote: put it back, or [start over](#with-one-command) |
 | `sandbox-check` fails | It says what it could reach, or that it does not run under gVisor: `docker compose logs sandbox-check sandbox-firewall` |
 | The `server` container exits and its log says the file store cannot write `/var/lib/differently/store` | The `differently-data` volume belongs to another user, usually because it was created by hand or by an image older than `0.1.0-alpha.8`: remove the volume (`docker compose down -v`) and start again |
 

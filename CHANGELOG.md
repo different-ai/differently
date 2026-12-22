@@ -6,6 +6,16 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+### Added
+
+- **`differently up` for code you do not trust, on your own machine.** With
+  `--where here --code untrusted` it makes the Docker host stack
+  [under gVisor](docs/deploy/docker.md#with-one-command), with the network
+  block, and creates a first sandbox that must have `isolation.gvisor`. It
+  refuses where Docker has no `runsc` or the server image is too old, says
+  why a start failed, and never switches a setup between plain containers
+  and gVisor.
+
 ## [0.1.0-rc.13] — release candidate
 
 ### Added
