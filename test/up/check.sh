@@ -118,14 +118,16 @@ done
 
 step "the CLI works with no flags, and the sandbox containers go"
 [ "$(differently run -- echo again)" = again ] || fail "differently run"
-# reaches ADDRESS PORT: whether a sandbox can open a connection to it.
-reaches() {
-	[ "$(differently run -- bash -c "timeout 6 bash -c 'exec 3<>/dev/tcp/$1/$2' 2>/dev/null && echo open || echo blocked")" = open ]
+# from_sandbox ADDRESS PORT WANT: a connection to it is open or blocked. A
+# sandbox that did not run says neither, and fails the check.
+from_sandbox() {
+	met=$(differently run -- bash -c "timeout 6 bash -c 'exec 3<>/dev/tcp/$1/$2' 2>/dev/null && echo open || echo blocked") || true
+	[ "$met" = "$3" ] || fail "from a sandbox, $1:$2 is '$met', not $3"
+	echo "$1:$2 $met"
 }
 if [ "$trust" = untrusted ]; then
 	differently run -- cat /proc/version | grep -i gvisor || fail "a sandbox's kernel is not gVisor's"
-	! reaches 1.1.1.1 443 || fail "a sandbox reaches the internet"
-	echo "1.1.1.1:443 blocked"
+	from_sandbox 1.1.1.1 443 blocked
 fi
 tries=0
 while [ "$(docker ps -q | wc -l)" -gt $((before + services)) ]; do
@@ -156,9 +158,8 @@ if [ "$trust" = untrusted ]; then
 	up stop
 	up
 	want '.ok and (.isolation | contains("public internet address"))'
-	reaches example.com 443 || fail "a sandbox does not reach the internet"
-	! reaches 169.254.169.254 80 || fail "a sandbox reaches cloud metadata"
-	echo "example.com:443 open, 169.254.169.254:80 blocked"
+	from_sandbox example.com 443 open
+	from_sandbox 169.254.169.254 80 blocked
 fi
 
 step "delete needs a yes, and takes everything it made"

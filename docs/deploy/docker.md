@@ -56,7 +56,8 @@ four images it pulls. On macOS or Windows, read
 a machine that has the [CLI](../guides/quickstart.md#1-install). It is in
 releases after `v0.1.0-rc.12`. With `--code untrusted`, in releases after
 `v0.1.0-rc.13`, it makes the [gVisor setup](#with-one-command) instead. It
-writes this page's Compose file and a new `.env` to `~/.differently/up`, starts the stack under the Compose project
+writes this page's Compose file and a new `.env` to `~/.differently/up`,
+starts the stack under the Compose project
 `differently-up`, and runs a first sandbox. It leaves a stack you started by
 hand alone, and refuses to make a second one beside it. Run it again to start
 what is stopped. `differently up stop` keeps the records, and
@@ -219,7 +220,8 @@ differently up --where here --code untrusted
 ```
 
 It is in releases after `v0.1.0-rc.13`; before that, `up` refuses code you do
-not trust on your own machine. It shows a plan and waits for your yes. Then it writes `COMPOSE_PROFILES=gvisor` to the new
+not trust on your own machine. It shows a plan and waits for your yes. Then
+it writes `COMPOSE_PROFILES=gvisor` to the new
 `~/.differently/up/.env`, starts the stack, and creates a first sandbox that
 must have `isolation.gvisor`, so it is refused rather than run in a plain
 container. `up` never runs `sudo`.
