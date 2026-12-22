@@ -30,7 +30,7 @@ const integrity = `sha512-${createHash("sha512").update(readFileSync(tarball)).d
 // The integrity npm has for this version, or undefined when it has none.
 // Anything but a clear yes or no is an error: guessing "no" would publish.
 async function published() {
-  const url = `${registry}/${name.replace("/", "%2f")}/${version}`;
+  const url = `${registry}/${encodeURIComponent(name)}/${version}`;
   const res = await fetch(url, { headers: { "cache-control": "no-cache" } });
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);

@@ -387,9 +387,9 @@ into an empty project and runs a sandbox with it (`release.yml`'s
 | What a plain install takes | the dist-tag `latest` | the newest stable version, or the newest candidate while there is no stable one |
 | Job, environment, switch | `npm`, `npm`, `PUBLISH_NPM` | `pypi`, `pypi`, `PUBLISH_PYPI` |
 
-**Nothing is published yet.** On December 21, 2026 neither name existed on
-its registry, and nobody had set up either registry for this repository. A
-publish job runs only when its switch, a repository variable, is `true`.
+**Nothing is published yet.** On December 21, 2026 neither package existed on
+its registry, npm had no scope `@differently`, and this repository had
+neither the environments nor the variables below. A publish job runs only when its switch, a repository variable, is `true`.
 Until then it is skipped, and the release is complete without it. No job
 waits for the publish jobs, so one that fails turns the release's run red
 after the release is out. "Re-run failed jobs" tries it again. A version the
@@ -424,11 +424,12 @@ published by hand. In this order:
    Environments). In each, allow deployments only from tags matching `v*`.
    Add yourself as a required reviewer to approve every publish by hand.
 2. On npm, create the organization `differently`, which owns the
-   `@differently` scope, with two-factor authentication on the account.
+   `@differently` scope, with two-factor authentication on the account. If
+   npm refuses the name, stop: the package needs another one.
 3. On PyPI, with two-factor authentication on the account, open Publishing
-   in the account's sidebar and add a pending publisher for GitHub: project `differently-sdk`, owner
-   `different-ai`, repository `differently`, workflow `release.yml`,
-   environment `pypi`. It does not reserve the name.
+   in the account's sidebar and add a pending publisher for GitHub: project
+   `differently-sdk`, owner `different-ai`, repository `differently`,
+   workflow `release.yml`, environment `pypi`. It does not reserve the name.
 4. On GitHub, set the repository variable `PUBLISH_PYPI` to `true` (Settings →
    Secrets and variables → Actions → Variables).
 5. Cut the next release candidate. Its `pypi` job creates the project and
