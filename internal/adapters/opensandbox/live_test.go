@@ -13,6 +13,7 @@ package opensandbox
 //	OPENSANDBOX_API_KEY       server API key (default: test/opensandbox/config.toml)
 //	OPENSANDBOX_RUNTIME       docker (default), kubernetes (no snapshot registry)
 //	                          or kubernetes-registry: what the server runs
+//	OPENSANDBOX_ISOLATION     container (default) or gvisor: what the pool declares
 //	OPENSANDBOX_IMAGE         default image (debian:bookworm-slim)
 //	OPENSANDBOX_LINE_ENDINGS  kept (default, execd release-1.2.0) or stripped
 //	OPENSANDBOX_RECORD        write testdata/recordings/<name>.json
@@ -47,7 +48,7 @@ func TestLiveOpenSandbox(t *testing.T) {
 	runtime := env("OPENSANDBOX_RUNTIME", "docker")
 	cfg := map[string]string{
 		"image":       env("OPENSANDBOX_IMAGE", "debian:bookworm-slim"),
-		"isolation":   "container",
+		"isolation":   env("OPENSANDBOX_ISOLATION", "container"), // or gvisor
 		"lineEndings": env("OPENSANDBOX_LINE_ENDINGS", "kept"),
 	}
 	switch runtime {

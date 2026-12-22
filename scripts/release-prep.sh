@@ -64,14 +64,23 @@ docs/guides/agents.md	differently\.git@v@V@#
 install.sh	e\.g\. v@V@
 install.sh	DIFFERENTLY_VERSION=v@V@
 install.sh	such as v@V@
+sdk/python/differently/_version.py	^RELEASE = "@V@"
 sdk/python/README.md	release `v@V@`
 sdk/python/README.md	differently\.git@v@V@#
 sdk/typescript/README.md	--branch v@V@
+sdk/typescript/package-lock.json	^  "version": "@V@"
+sdk/typescript/package.json	^  "version": "@V@"
+sdk/typescript/src/http.ts	SDK_VERSION = "@V@"
 site/src/pages/index.astro	const version = 'v@V@'
 site/src/pages/why-open.astro	const version = 'v@V@'
 EOF
 )
 files=$(printf '%s\n' "$spots" | cut -f1 | uniq)
+# The lockfile names the SDK's version a second time, on a line that looks like
+# any dependency's. No spot can tell it apart, so it is found by the package's
+# name on the line above.
+lock=sdk/typescript/package-lock.json
+lock_name='"name": "\@differently/sdk",\n\s+"version": "'
 # A version where a spot names one, whatever it is.
 any_version='[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?'
 
@@ -149,6 +158,11 @@ spots_check() {
 	done <<EOF
 $spots
 EOF
+	if [ -f "$lock" ]; then
+		for v in $(NAME=$lock_name perl -0777 -ne 'print "$1\n" while /$ENV{NAME}([^"]+)"/g' "$lock"); do
+			[ "$v" = "$1" ] || fail "$lock names $v for the SDK, not $1"
+		done
+	fi
 }
 
 check() {
@@ -224,6 +238,7 @@ $dirty"
 	done <<EOF
 $spots
 EOF
+	NAME=$lock_name OLD=$prev NEW=$new perl -0777 -pi -e 's/$ENV{NAME}\K\Q$ENV{OLD}\E(?=")/$ENV{NEW}/g' "$lock"
 	failed=0
 	spots_check "$new"
 	[ "$failed" = 0 ] || die "after the edits a spot above does not name $new; git checkout -- . undoes this run"

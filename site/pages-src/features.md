@@ -8,7 +8,7 @@ description: Sandbox runtimes, placement, quotas and audit, plus optional cloud 
 For applications that run code on demand, Differently selects an execution pool, enforces quotas and records the placement. Its default private runtime is [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox), run by the operator; other pools can be Daytona or Freestyle, one of the [experimental provider adapters](/differently/docs/providers/) compiled in with a build tag (E2B, the cloud providers' sandbox services and more), or any service that speaks the [adapter protocol](/differently/docs/adapters/specification/).
 
 :::caution[Pre-release]
-CI runs the end-to-end suite against a real OpenSandbox server on the Docker runtime on every pull request. On 2026-10-29 it also passed on the Kubernetes runtime (single-node k3s; 14 of 14, every test it then had), and 14 of its then 18 tests ran on a Fast Sandbox microVM pool on a two-node k3s cluster and passed; those two runs have not been repeated. Daytona and Freestyle ran against live accounts the same day. Node drains, more than one KVM node, managed clusters and live accounts for the other managed providers are not verified yet. See the [roadmap](/differently/docs/roadmap/).
+CI runs the end-to-end suite against a real OpenSandbox server on the Docker runtime each night on `pre-release`. On 2026-10-29 it also passed on the Kubernetes runtime (single-node k3s; 14 of 14, every test it then had), and 14 of its then 18 tests ran on a Fast Sandbox microVM pool on a two-node k3s cluster and passed; those two runs have not been repeated. Daytona and Freestyle ran against live accounts the same day. Node drains, more than one KVM node, managed clusters and live accounts for the other managed providers are not verified yet. See the [roadmap](/differently/docs/roadmap/).
 :::
 
 ## What OpenSandbox provides
@@ -48,7 +48,7 @@ OpenSandbox is a single-trust-domain runtime: one server-wide API key, no organi
 | Trust report | Endpoints, credentials by reference, external placements, admin actions, audit chain status and what Differently cannot prove |
 | Reconciliation | The control plane reconciles its state against every backend |
 | Admin interfaces | A built-in dashboard, and a separate [admin console](/differently/docs/guides/console/) you can host as static files anywhere or run on Node with sign-in |
-| Self-hosted end to end | No hosted service, license server or telemetry; Postgres is the only production dependency |
+| Self-hosted end to end | No hosted service, license server or telemetry. One server keeps its records in files or SQLite, with no database to run; several replicas share Postgres |
 
 ## Compared to a single provider
 

@@ -407,8 +407,16 @@ Validation. Fails the render with an actionable message. The server's
 {{- if not (has $o.trust (list "private" "external")) -}}
 {{- fail (printf "opensandbox.trust=%q must be private (you operate the OpenSandbox server) or external (someone else does)." (toString $o.trust)) -}}
 {{- end -}}
-{{- if not (has $o.isolation (list "container" "microvm")) -}}
-{{- fail (printf "opensandbox.isolation=%q must be container (Docker or Kubernetes runtime) or microvm (Fast Sandbox)." (toString $o.isolation)) -}}
+{{- if not (has $o.isolation (list "container" "gvisor" "microvm")) -}}
+{{- fail (printf "opensandbox.isolation=%q must be container (Docker or Kubernetes runtime), gvisor (Docker runtime with runsc) or microvm (Fast Sandbox)." (toString $o.isolation)) -}}
+{{- end -}}
+{{- if eq $o.isolation "gvisor" -}}
+{{- if not (has (toString $o.runtime) (list "" "docker")) -}}
+{{- fail (printf "opensandbox.isolation=gvisor needs opensandbox.runtime=docker, not %q." (toString $o.runtime)) -}}
+{{- end -}}
+{{- if $o.egress -}}
+{{- fail "opensandbox.egress cannot be set with opensandbox.isolation=gvisor: OpenSandbox's egress rules do not work under gVisor. Block networks on the Docker host instead." -}}
+{{- end -}}
 {{- end -}}
 {{- if eq (toString $o.runtime) "fastsandbox" -}}
 {{- if not $o.templateId -}}

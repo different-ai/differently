@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,18 +8,33 @@ dynamic = ["version"]
 description = "Official Python SDK for Differently, the self-hosted sandbox and microVM platform."
 readme = "README.md"
 requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The Differently Authors" }]
+keywords = ["agents", "differently", "microvm", "sandbox", "self-hosted"]
 dependencies = []
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Typing :: Typed",
 ]
 
+[project.urls]
+Homepage = "https://different-ai.github.io/differently/"
+Documentation = "https://different-ai.github.io/differently/docs/sdks/python/"
+Repository = "https://github.com/different-ai/differently"
+Issues = "https://github.com/different-ai/differently/issues"
+Releases = "https://github.com/different-ai/differently/releases"
+
 [tool.hatch.version]
-path = "differently/_http.py"
+source = "code"
+path = "differently/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["differently"]
 
 [tool.hatch.build.targets.sdist]
-include = ["differently", "tests", "README.md"]
+include = ["differently", "tests", "README.md", "LICENSE", "NOTICE"]

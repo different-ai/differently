@@ -99,6 +99,7 @@ make build            # bin/differently-server, bin/differently
 make test             # Go unit and integration tests with -race
 make test-postgres    # store conformance and server acceptance tests against Postgres (a throwaway container, or DIFFERENTLY_TEST_POSTGRES_URL)
 make sdk-test         # TypeScript and Python SDK tests
+make sdk-packages     # build the npm and PyPI packages, install each and run a sandbox (Python 3.10 or newer)
 make helm-lint        # chart lint and template against ci/ value sets
 make verify           # what CI's quick run does, with the race detector on
 make deep REF=my-branch  # start the slow checks on GitHub (race, Postgres, end to end, clusters)

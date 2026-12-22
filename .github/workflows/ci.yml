@@ -64,6 +64,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: the docs and the screens use the words in docs/vocabulary.md
         run: make vocabulary
+      - name: first-contact pages start with sandboxes and require no database
+        run: make first-contact
 
   # The files that name the current release name the same one, and the
   # changelog and the readiness page have its sections (make release-versions).
@@ -223,25 +225,53 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests
 
-  # The one check here that starts Differently: the stack people install
+  # The packages npm and PyPI get, built and then installed into empty
+  # projects on the oldest and newest Node.js and Python the SDKs support.
+  # release.yml runs the same action on the packages it publishes.
+  sdk-packages:
+    name: sdk packages
+    needs: changes
+    if: needs.changes.outputs.sdk_typescript == 'true' || needs.changes.outputs.sdk_python == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/sdk-packages
+
+  # The one check here that starts the stack people install
   # (deploy/compose/compose.yaml), started the way docs/deploy/docker.md
   # says, with the server image built from this commit, then one sandbox
   # created, used and deleted with the CLI in that image
   # (test/compose/check.sh). deep.yml also starts it with the published image.
   compose:
-    name: docker host stack (built image)
+    name: docker host stack (built image${{ matrix.gvisor && ', gVisor' || '' }})
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        gvisor: [false, true]
     steps:
       - uses: actions/checkout@v7
       - name: docker and compose versions
         run: |
           docker version --format 'engine {{.Server.Version}}'
           docker compose version
+      # First, so that the time it prints includes pulling OpenSandbox's images.
+      - name: set it up with differently up, and run a sandbox
+        run: make up-check-built
       - name: start it with the server image built from this commit, and run a sandbox
+        if: ${{ !matrix.gvisor }}
         run: make compose-check-built
+      - name: install gVisor's runsc with the guide's commands
+        if: matrix.gvisor
+        run: |
+          test/compose/check.sh --runsc-install | bash -euxo pipefail
+          runsc --version
+      - name: start it with every sandbox under gVisor, and probe from inside
+        if: matrix.gvisor
+        run: make compose-check-built COMPOSE_CHECK_FLAGS=--gvisor
       - name: images the stack pulled
         if: always()
         run: docker image ls
@@ -331,7 +361,7 @@ jobs:
   # again. It approves what CI checked, not what a reviewer read.
   approve:
     name: approve when CI passes
-    needs: [changes, vocabulary, release-versions, go-test, go-vet, postgres, compose, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
+    needs: [changes, vocabulary, release-versions, go-test, go-vet, postgres, compose, sdk-typescript, console, sdk-python, sdk-packages, helm, images, dco, release-source]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&

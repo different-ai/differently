@@ -94,6 +94,7 @@ The quick run, when a PR changes Go code:
 | `helm chart and compose file` | `make helm-lint compose-lint` | 1½ minutes |
 | `docker host stack (built image)` | starts the stack people install with the server image built from the commit and runs one sandbox: the one check that starts Differently | 2½ minutes |
 | `console`, `sdk (typescript)`, `sdk (python)` | as before | under a minute |
+| `sdk packages` | builds the npm and PyPI packages, installs each into an empty project on the oldest and newest Node.js and Python the SDKs support, and runs a sandbox with it against a dev server (`make sdk-packages`) | 1½ minutes |
 | `vocabulary`, `release versions`, `dco sign-off`, `main accepts releases only` | always | seconds |
 
 `./cmd/differently` holds several hundred tests that run one after another:
@@ -116,7 +117,7 @@ then `.github/scripts/changes.sh`) and the other jobs start from its answer:
 | `console/` | `console` (typecheck, tests, both builds, the console image), CodeQL for JavaScript |
 | `docs/`, `skills/`, Markdown at the root, `site/` | nothing beyond the always-on jobs (`site.yml` builds the site; `site/` also gets CodeQL for JavaScript) |
 | the release's version in the files that name it | the same: a release prep PR waits for `release versions`, `vocabulary` and `dco sign-off`, about half a minute |
-| `sdk/typescript/` or `sdk/python/` | that SDK's job, CodeQL for its language |
+| `sdk/typescript/` or `sdk/python/` | that SDK's job, `sdk packages`, CodeQL for its language |
 | `cmd/differently/localconsole/`, `docs/guides/setup-file.md` | the Go tests and `go (format and vet)`: the local console is embedded in the CLI, and the guide's example is a test input |
 | anything else | the whole quick run |
 | `internal/store/` | the whole quick run and `postgres conformance and acceptance` |
@@ -357,7 +358,8 @@ What a release waits for, and what it does not:
 - The tag starts `release.yml`. Its `verify` jobs are the quick run again,
   on seven runners side by side, because a tag can be pushed on any commit.
   The four archives build beside them, one platform on each runner, and
-  publish nothing; `binaries` signs and releases them once `verify` passed,
+  publish nothing; `binaries` signs and releases them once `verify` and
+  `sdk packages` passed,
   while the seven images build and push. On the
   pull request that made this change, the checks took 3½ minutes and the
   builds 2, where `verify` and then `binaries` took 12½ and 7 for
@@ -372,7 +374,106 @@ What a release waits for, and what it does not:
   a Postgres or a cluster failure, and read the `deep checks` status of the
   commit before you tag it.
 
-What the releases so far have shown:
+### Publishing the SDKs
+
+Every release builds the TypeScript and Python SDKs' packages, installs each
+into an empty project and runs a sandbox with it (`release.yml`'s
+`sdk packages` job), and attaches them to the GitHub release:
+
+| | npm | PyPI |
+|---|---|---|
+| Package | [`@differently/sdk`](https://www.npmjs.com/package/@differently/sdk) | [`differently-sdk`](https://pypi.org/project/differently-sdk/), imported as `differently` |
+| Version of `v0.1.0-rc.13` | `0.1.0-rc.13` | `0.1.0rc13` |
+| What a plain install takes | the dist-tag `latest` | the newest stable version, or the newest candidate while there is no stable one |
+| Job, environment, switch | `npm`, `npm`, `PUBLISH_NPM` | `pypi`, `pypi`, `PUBLISH_PYPI` |
+
+**Nothing is published yet.** On December 21, 2026 neither package existed on
+its registry, npm had no scope `@differently`, and this repository had
+neither the environments nor the variables below. A publish job runs only when its switch, a repository variable, is `true`.
+Until then it is skipped, and the release is complete without it. No job
+waits for the publish jobs, so one that fails turns the release's run red
+after the release is out. "Re-run failed jobs" tries it again. A version the
+registry already has is left as it is.
+
+**Versions.** The SDKs carry the release's version, which
+`scripts/release-prep.sh` sets in `package.json`, the lockfile, `http.ts` and
+`_version.py`. `make release-versions` checks it, and the `sdk packages` job
+stops a release whose tag names another one.
+
+**npm dist-tags.** `scripts/publish-npm.mjs` publishes a version with a
+prerelease part under `next` and any other under `latest`. People name
+`@next` or an exact version until `v0.1.0`. Expect one exception: npm wants
+every package to have a `latest`, so the first version ever published is
+likely to get it as well as `next`. Later candidates do not move it, and
+`v0.1.0` does. By hand, npm 11 refuses a candidate without `--tag`; do not
+put `tag` in `publishConfig`, which turns that refusal off and still
+publishes under `latest` (seen in a dry run of npm 11.17).
+
+**Signing in.** Both jobs use trusted publishing: the registry accepts the
+OIDC identity of `release.yml` in one GitHub environment, so no token is
+stored, and it records the build's provenance. The registries match the
+workflow's file name and the environment's name, so renaming either means
+changing it there.
+
+**The first publish** needs the owner of the registry accounts. PyPI can
+create a project from its first trusted publish. npm cannot: a package must
+exist before a trusted publisher can be added, so its first version is
+published by hand. In this order:
+
+1. On GitHub, create the environments `npm` and `pypi` (Settings →
+   Environments). In each, allow deployments only from tags matching `v*`.
+   Add yourself as a required reviewer to approve every publish by hand.
+2. On npm, create the organization `differently`, which owns the
+   `@differently` scope, with two-factor authentication on the account. If
+   npm refuses the name, stop: the package needs another one.
+3. On PyPI, with two-factor authentication on the account, open Publishing
+   in the account's sidebar and add a pending publisher for GitHub: project
+   `differently-sdk`, owner `different-ai`, repository `differently`,
+   workflow `release.yml`, environment `pypi`. It does not reserve the name.
+4. On GitHub, set the repository variable `PUBLISH_PYPI` to `true` (Settings →
+   Secrets and variables → Actions → Variables).
+5. Cut the next release candidate. Its `pypi` job creates the project and
+   publishes the first version.
+6. Publish that same candidate to npm by hand, from the file the release
+   holds. For `v0.1.0-rc.13`:
+
+   ```bash
+   gh release download v0.1.0-rc.13 --repo different-ai/differently --pattern 'differently-sdk-*.tgz'
+   gh attestation verify differently-sdk-0.1.0-rc.13.tgz --repo different-ai/differently
+   npm login
+   npm publish ./differently-sdk-0.1.0-rc.13.tgz --access public --tag next
+   npm dist-tag ls @differently/sdk
+   ```
+
+   This version has no provenance on npm; the later ones do.
+7. **On the day you tag the candidate after that one**, add the trusted
+   publisher in the npm package's settings: organization `different-ai`,
+   repository `differently`, workflow `release.yml`, environment `npm`, and
+   allow `npm publish`, which is off by default. npm drops a trusted
+   publisher that has not published within two days. Then set `PUBLISH_NPM`
+   to `true`.
+8. Once that candidate is on npm, choose "Require two-factor authentication
+   and disallow tokens" in the package's publishing access.
+
+From then on a tag publishes both packages.
+
+**Switching the docs.** The pages install the SDKs from the repository until
+both packages exist. Then, in one PR, with the current release for
+`0.1.0-rc.13`:
+
+| Where | What changes |
+|---|---|
+| `sdk/typescript/README.md`, Install | `npm install @differently/sdk@0.1.0-rc.13`; the repository install becomes the way to try unreleased changes; the paragraph that says npm finds nothing goes |
+| `sdk/python/README.md`, Install | `python -m pip install differently-sdk==0.1.0-rc.13` (pip reads it as `0.1.0rc13`); likewise |
+| `docs/guides/agents.md`, Task B | the same two commands in place of the clone and the `git+https` install |
+| `docs/guides/quickstart.md`, after the SDK examples | "Install them with `npm install @differently/sdk@next` or `pip install differently-sdk`." in place of "The SDKs are not on npm or PyPI yet" |
+| `site/src/pages/index.astro`, the note under the example | the same sentence, with the links to the two SDK pages kept |
+| `README.md`, "From your code" | it does not say how to install the SDKs today: add the quickstart's sentence |
+| `docs/guides/project-client.md` | the `pip install ./sdk/python` step |
+| `scripts/release-prep.sh` | spots for the exact versions above in place of `--branch v@V@` and `differently\.git@v@V@#` where those lines are gone |
+| this section | "Nothing is published yet" and the first publish |
+
+### What the releases so far have shown
 
 - Alpha and RC tags are signed annotated tags on `pre-release`
   (`git tag -s vX.Y.Z-alpha.N -m vX.Y.Z-alpha.N <merge commit>`); the release
@@ -384,11 +485,11 @@ What the releases so far have shown:
   working tree that is not clean, on a branch that does not hold the tip of
   `pre-release` (it fetches it from `origin` first) and on a version that is
   not the one after the current release, then:
-  - replaces the current version at each spot its table names in the 14
+  - replaces the current version at each spot its table names in the 18
     files that name it (`scripts/release-prep.sh --files`): the chart's
     `appVersion` (the image tag a checkout install pulls), the image in
     `deploy/compose/compose.yaml`, the install guides, `install.sh`'s
-    examples, the SDK READMEs, the agents guide and the website's pages.
+    examples, the SDKs' versions and READMEs, the agents guide and the website's pages.
     Nothing else changes, so a line about a past release keeps it, and test
     fixtures and example messages in `cmd/` and `internal/` keep theirs;
   - adds the release's heading under Unreleased in `CHANGELOG.md`. Each

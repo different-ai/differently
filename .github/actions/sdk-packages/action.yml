@@ -1,0 +1,56 @@
+name: SDK packages
+description: >-
+  Builds the packages npm and PyPI get into dist/sdk (scripts/sdk-packages.sh),
+  then installs each one into an empty project and runs a sandbox with it
+  against a dev server built from the checkout (test/sdk/check.sh): on the
+  newest and on the oldest Node.js and Python the SDKs support. ci.yml and
+  release.yml both use it, so what a release publishes passed what pull
+  requests pass. It needs a runner that has Python 3.9 (ubuntu-24.04).
+inputs:
+  version:
+    description: The release both SDKs must name, such as v0.1.0-rc.13. Empty skips that check.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/go
+      with:
+        kind: test
+        save: "false"
+    - uses: actions/setup-python@v7
+      with:
+        python-version: |
+          3.9
+          3.13
+    # No package cache: what is published comes from the registries and the
+    # lockfile alone.
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: npm publishes candidates under next and never twice
+      shell: bash
+      run: node --test test/sdk/publish-npm.test.mjs
+    - name: build the packages
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PYTHON: python3.13
+      run: scripts/sdk-packages.sh dist/sdk
+    - name: build the dev server
+      shell: bash
+      run: go build -o "$RUNNER_TEMP/differently-server" ./cmd/differently-server
+    - name: install them on Node.js 24 and Python 3.13
+      shell: bash
+      env:
+        PYTHON: python3.13
+      run: SERVER="$RUNNER_TEMP/differently-server" test/sdk/check.sh dist/sdk
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 20
+        package-manager-cache: false
+    - name: install them on Node.js 20 and Python 3.9
+      shell: bash
+      env:
+        PYTHON: python3.9
+      run: SERVER="$RUNNER_TEMP/differently-server" test/sdk/check.sh dist/sdk

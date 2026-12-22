@@ -60,8 +60,9 @@ proven in production".
 3. Security and residency constraints always beat cost and speed in placement.
 4. External providers receive work only when every policy level permits it
    and the operator names the pool explicitly.
-5. One production dependency of its own: PostgreSQL. The backend runtime
-   (OpenSandbox, a provider account) is the operator's choice.
+5. No database to run for one server: its records are files or SQLite.
+   PostgreSQL is needed only when several replicas share them. The backend
+   runtime (OpenSandbox, a provider account) is the operator's choice.
 6. Honest capability reporting: an unsupported operation fails with a precise
    error instead of degrading silently, and the trust report says what
    Differently does not enforce.
@@ -135,9 +136,9 @@ concept only; see [adapters/specification.md §8](../adapters/specification.md#8
 
 | | Control plane | Data plane |
 |---|---|---|
-| Processes | `differently-server` replicas (API, scheduler, reconciler, pool manager, dashboard, `/metrics`); PostgreSQL | The OpenSandbox server and its runtime, with OpenSandbox's `execd` inside each sandbox; external providers' sandboxes; remote plugins and whatever they front |
+| Processes | `differently-server` replicas (API, scheduler, reconciler, pool manager, dashboard, `/metrics`); PostgreSQL when there are several | The OpenSandbox server and its runtime, with OpenSandbox's `execd` inside each sandbox; external providers' sandboxes; remote plugins and whatever they front |
 | State | All durable Differently state in its store: files in the data directory by default, SQLite or Postgres ([store drivers](../adapters/stores.md)); memory in dev | Backend-side: OpenSandbox's sandboxes and snapshots, provider resources. Differently tags each instance with its sandbox and installation IDs (OpenSandbox metadata, provider labels) and stores only the backend's ref |
-| Talks to | Postgres; the OpenSandbox lifecycle API (header `OPEN-SANDBOX-API-KEY`) and, through the server's proxy by default, `execd`; provider APIs over HTTPS; remote plugins over `/adapter/v1` | Nothing in the data plane calls the control plane |
+| Talks to | Its store (Postgres when there are several replicas); the OpenSandbox lifecycle API (header `OPEN-SANDBOX-API-KEY`) and, through the server's proxy by default, `execd`; provider APIs over HTTPS; remote plugins over `/adapter/v1` | Nothing in the data plane calls the control plane |
 
 The control plane **is in the data path** for exec, file transfer and streamed
 output. A client never talks to a backend directly: the API replica that
@@ -171,7 +172,7 @@ flowchart LR
     PM["pool manager<br/>internal/pools"]
     AUD["audit recorder<br/>internal/auditlog"]
   end
-  PG[("PostgreSQL<br/>internal/store/postgres")]
+  PG[("store: files or SQLite,<br/>Postgres for several replicas<br/>internal/store")]
   subgraph OSB["OpenSandbox (installed separately)"]
     OSS["lifecycle server :80<br/>(and execd proxy)"]
     RT["runtime: Docker, Kubernetes<br/>or Fast Sandbox"]
@@ -491,7 +492,7 @@ and its design remains only in git history.
 |---|---|---|
 | Clients | API listener (`:8080`) | Through your ingress; TLS is terminated there, the server speaks plain HTTP |
 | Scrapers | `/metrics` (`metrics.listen`, chart default `:9091`) | Unauthenticated; keep it off the ingress |
-| Server | PostgreSQL | TLS as set in the DSN |
+| Server | PostgreSQL, with several replicas | TLS as set in the DSN |
 | Server | OpenSandbox lifecycle API (port 80 with OpenSandbox's chart, 8090 standalone) | Carries the server's API key in `OPEN-SANDBOX-API-KEY`. With `useServerProxy` (the default) `execd` traffic goes through the same server, so this is the only OpenSandbox port needed; without it the server connects to each sandbox's endpoint directly. The chart's default URL is plain HTTP inside the cluster |
 | Server | Provider APIs, remote plugins | HTTPS for Daytona and Freestyle; whatever URL a plugin is given |
 
@@ -557,8 +558,8 @@ not Differently's.
 
 **Not used for:**
 
-- **The sandbox API.** There are no CRDs and no operator. Sandboxes are rows in
-  Postgres, and the API is `/v1`.
+- **The sandbox API.** There are no CRDs and no operator. Sandboxes are records in
+  the store, and the API is `/v1`.
 - **Placing sandboxes on hosts.** Differently chooses a pool; the backend
   chooses the host.
 - **Quota or admission.** Differently's own store enforces quotas.

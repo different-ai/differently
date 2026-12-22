@@ -8,20 +8,22 @@ picks the pool; the SDK never needs to know which backend runs the sandbox.
 
 ## Install
 
-The Python distribution in this checkout is `differently-sdk`. Install it in a virtual environment from the repository root:
+In a virtual environment, install the SDK from the repository, at the
+release your server runs. For the server release `v0.1.0-rc.13`:
 
 ```sh
-python -m pip install ./sdk/python
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.13#subdirectory=sdk/python"
 python -c "from differently import Differently"
 ```
 
-For the published server release `v0.1.0-rc.12`, install the SDK from the matching tag:
+From a checkout, `python -m pip install ./sdk/python` installs that
+checkout's SDK.
 
-```sh
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.12#subdirectory=sdk/python"
-```
-
-Alpha.9 used the older distribution name `differently`. Use a fresh virtual environment when switching between distributions because they provide the same Python import. The PyPI project named `differently` belongs to another publisher.
+The PyPI package will be `differently-sdk`; the import is `differently`. Until
+[its page](https://pypi.org/project/differently-sdk/) shows a version,
+`pip install differently-sdk` finds nothing. The PyPI project named
+`differently` is another publisher's, with the same import name: do not
+install both in one environment.
 
 ## Quickstart
 
@@ -166,3 +168,6 @@ timeout.
 ```sh
 python3 -m unittest discover -s tests   # runs against an in-process http.server
 ```
+
+`make sdk-packages` at the repository's root builds the package, installs it
+into an empty project and runs a sandbox with it against a dev server.

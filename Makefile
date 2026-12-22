@@ -12,7 +12,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
+.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary first-contact release-versions experimental sdk-test sdk-packages helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -100,6 +100,14 @@ sdk-test:
 	cd sdk/typescript && npm ci --no-audit --no-fund && npm test
 	cd sdk/python && python3 -m unittest discover -s tests
 
+# The packages npm and PyPI get, built into dist/sdk, installed into empty
+# projects and used against a dev server. Publishes nothing. Not part of
+# verify: it needs Python 3.10 or newer to build, and both registries.
+sdk-packages:
+	node --test test/sdk/publish-npm.test.mjs
+	scripts/sdk-packages.sh dist/sdk
+	test/sdk/check.sh dist/sdk
+
 helm-lint:
 	helm lint deploy/helm/differently
 	@for f in deploy/helm/differently/ci/*.yaml; do \
@@ -112,7 +120,7 @@ helm-lint:
 	helm lint test/stacks/hello
 	go run ./cmd/differently chart check test/stacks/hello
 
-verify: fmt-check vet vocabulary release-versions test test-stores experimental sdk-test helm-lint compose-lint
+verify: fmt-check vet vocabulary first-contact release-versions test test-stores experimental sdk-test helm-lint compose-lint
 
 # The Terraform files `differently cloud render` writes for the example files
 # (its own networks, and existing ones), and the recipes of the stack charts
@@ -180,7 +188,10 @@ e2e-down:
 #   make compose-lint          the part that needs no Docker (in `make verify`)
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
-.PHONY: compose-check compose-check-built ingress-check opensandbox-cluster-check
+#                              (COMPOSE_CHECK_FLAGS=--gvisor on a host with runsc)
+#   make up-check-built        `differently up` on this Docker host, with the
+#                              CLI and the image built from this checkout
+.PHONY: compose-check compose-check-built up-check-built ingress-check opensandbox-cluster-check
 
 # Stacks on a real cluster: test/stacks/check.sh creates a kind cluster,
 # deploys the chart in test/stacks/hello with `differently apply`, changes
@@ -201,6 +212,11 @@ bucket-gateway-check:
 # The docs and the screens use the words in docs/vocabulary.md.
 vocabulary:
 	test/vocabulary/check.sh
+
+# The pages people and agents read first start with sandboxes, and none says
+# one server needs a database.
+first-contact:
+	test/first-contact/check.sh
 
 # The files that name the current release (scripts/release-prep.sh --files)
 # all name the chart's appVersion, and the changelog and the readiness page
@@ -228,4 +244,15 @@ opensandbox-cluster-check:
 
 compose-check-built:
 	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null
-	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/compose/check.sh
+	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/compose/check.sh $(COMPOSE_CHECK_FLAGS)
+
+# The server image holds the CLI too, which runs on this host when that is
+# Linux. Elsewhere the CLI is built here.
+up-check-built:
+	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null
+	@if [ "$$(uname -s)" = Linux ]; then \
+		mkdir -p bin && docker create --name differently-up-check-cli differently-server:compose-check >/dev/null && \
+		docker cp differently-up-check-cli:/usr/local/bin/differently bin/differently && \
+		docker container rm differently-up-check-cli >/dev/null; \
+	else $(MAKE) build; fi
+	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/up/check.sh bin

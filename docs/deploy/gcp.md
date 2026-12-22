@@ -107,13 +107,21 @@ gcloud container node-pools create kvm \
   version, cgroup v2, an XFS image volume with reflink, `/dev/shm` size):
   [prerequisites.md](prerequisites.md#kvm-hosts-fast-sandbox-only).
 
-## 3. Database
-
-Use Cloud SQL for PostgreSQL (or AlloyDB) with a private IP in the cluster's
-VPC, and require TLS:
+## 3. Namespace, and a database only for several replicas
 
 ```sh
 kubectl create namespace differently
+```
+
+One server needs no database: the chart runs one replica by default and keeps
+its records in SQLite on a volume it creates. Go on to the
+next step, and come back when the API has to stay up through the loss of a
+node.
+
+For several replicas, use Cloud SQL for PostgreSQL (or AlloyDB) with a private IP in the cluster's
+VPC, and require TLS:
+
+```sh
 kubectl -n differently create secret generic differently-database \
   --from-literal=database-url='postgres://differently:PASSWORD@10.x.y.z:5432/differently?sslmode=require'
 ```
@@ -141,21 +149,11 @@ kubectl -n differently create secret generic opensandbox-api-key --from-literal=
 
 ```yaml
 # values-gke.yaml
-config:
-  store: {driver: postgres}
-postgresql:
-  external: {existingSecret: differently-database}
 opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   trust: private
   isolation: container                 # microvm with Fast Sandbox
   existingSecret: opensandbox-api-key
-server:
-  replicas: 3
-networkPolicy:
-  server:
-    egress:
-      databaseCIDRs: ["10.x.y.0/24"]
 ingress:
   enabled: true
   className: gce                       # or your controller
@@ -167,6 +165,27 @@ ingress:
 
 ```sh
 helm install dly deploy/helm/differently -n differently -f values-gke.yaml
+```
+
+This is one server with no database. For several replicas, do the database
+step above and add a second file:
+
+```yaml
+# values-gke-replicas.yaml
+config:
+  store: {driver: postgres}
+postgresql:
+  external: {existingSecret: differently-database}
+server:
+  replicas: 3
+networkPolicy:
+  server:
+    egress:
+      databaseCIDRs: ["10.x.y.0/24"]
+```
+
+```sh
+helm install dly deploy/helm/differently -n differently -f values-gke.yaml -f values-gke-replicas.yaml
 ```
 
 NetworkPolicy is enforced with GKE Dataplane V2, or with network policy

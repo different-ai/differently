@@ -32,10 +32,10 @@ somewhere the operator did not choose.
 the data directory, so nothing is lost at a restart and there is nothing
 else to run. If the server's user cannot write the data directory, the
 server says so at start and names the ways out: set `dataDir` (or
-`--data-dir`) to a directory it can write, or name another driver. Two
-things still use `memory`: `differently-server --dev` with no config file,
-and the Helm chart, which sets `store.driver` itself. In the container
-image the data directory is `/var/lib/differently` and belongs to the
+`--data-dir`) to a directory it can write, or name another driver.
+`differently-server --dev` with no config file still uses `memory`. The Helm
+chart names `sqlite` itself, on a volume it keeps. In the container image
+the data directory is `/var/lib/differently` and belongs to the
 server's user; mount a volume there, or the records go when the container
 is replaced.
 
@@ -100,9 +100,8 @@ every write; the server acceptance scenarios (`make test-stores`); a process
 killed with SIGKILL while writing; cut-short and damaged files; and a real
 `differently-server` killed and restarted on macOS, where the audit chain
 verified afterwards. What was not: a power cut or a full disk on real
-hardware, network filesystems, and Linux outside CI. The Helm chart does not
-offer `file` yet, because its data directory is not on a volume that
-outlives the pod.
+hardware, network filesystems, and Linux outside CI. The Helm chart also
+offers `file`, for one replica, on the same persistent volume as `sqlite`.
 
 ## The sqlite driver
 
@@ -140,8 +139,8 @@ What was run: the conformance suite; the server acceptance scenarios
 `differently-server` killed and restarted on macOS, read with `sqlite3` while
 running, where the audit chain verified afterwards. What was not: a power
 cut on real hardware, network filesystems, Linux outside CI, and a database
-larger than these tests make. The Helm chart does not offer `sqlite` yet,
-for the same reason as `file`.
+larger than these tests make. The Helm chart uses `sqlite`
+by default, on one persistent volume.
 
 ## The contract
 

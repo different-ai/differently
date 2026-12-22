@@ -22,9 +22,9 @@ network, is for its documentation to answer; it has not been checked here.
 
 | Image | Needed for |
 |---|---|
-| `ghcr.io/different-ai/differently-server:0.1.0-rc.12` | Control plane, migrations, preflight |
-| `ghcr.io/different-ai/differently-cli:0.1.0-rc.12` | `helm test` only |
-| `ghcr.io/different-ai/differently-console:0.1.0-rc.12` | Only with `console.enabled` |
+| `ghcr.io/different-ai/differently-server:0.1.0-rc.13` | Control plane, migrations, preflight |
+| `ghcr.io/different-ai/differently-cli:0.1.0-rc.13` | `helm test` only |
+| `ghcr.io/different-ai/differently-console:0.1.0-rc.13` | Only with `console.enabled` |
 | `docker.io/library/postgres:17` | Only with the evaluation-only `postgresql.embedded` |
 | `docker.io/library/busybox:1.37` | Only for the `kubectl debug` checks in these guides |
 | OpenSandbox's server, `execd` and other component images | Your OpenSandbox installation; see step 3 |
@@ -36,9 +36,9 @@ Copy by digest so the internal tags point at exactly what you reviewed. Use
 ```sh
 REG=registry.internal.example.com
 for img in differently-server differently-cli; do
-  skopeo copy --all docker://ghcr.io/different-ai/$img:0.1.0-rc.12 docker://$REG/different-ai/$img:0.1.0-rc.12
+  skopeo copy --all docker://ghcr.io/different-ai/$img:0.1.0-rc.13 docker://$REG/different-ai/$img:0.1.0-rc.13
 done
-skopeo inspect docker://$REG/different-ai/differently-server:0.1.0-rc.12 | jq -r .Digest
+skopeo inspect docker://$REG/different-ai/differently-server:0.1.0-rc.13 | jq -r .Digest
 ```
 
 `global.imageRegistry` replaces only the registry part of each image, so keep
@@ -77,6 +77,8 @@ or creation fails when OpenSandbox's runtime cannot pull them.
 global:
   imageRegistry: registry.internal.example.com
   imagePullSecrets: [{name: internal-registry}]
+server:
+  replicas: 3               # the API survives the loss of a machine; 1 needs no Postgres
 config:
   store: {driver: postgres}
   policy:
@@ -89,6 +91,7 @@ opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   trust: private
   isolation: container
+  egress: none              # sandboxes reach nothing outside
   image: registry.internal.example.com/library/ubuntu:24.04   # mirrored sandbox image
   existingSecret: opensandbox-api-key
 providers:
@@ -113,11 +116,11 @@ Even a misconfigured provider pool could not reach the internet from the
 server pods, as long as the CNI enforces NetworkPolicy. For defence in depth,
 add a namespace-wide default-deny egress policy as well.
 
-Sandboxes are a separate matter. Their egress goes through OpenSandbox's
-runtime and the network under it, not through Differently, which does not
-configure OpenSandbox's network policy. Close it with OpenSandbox's own
-egress settings, NetworkPolicy in OpenSandbox's namespace, or node and VPC
-firewalling if sandboxes must not reach the internet.
+Sandboxes are a separate matter. `egress: none` above is sent to OpenSandbox
+with every sandbox and checked ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)).
+It needs OpenSandbox's egress image, mirrored in step 3. Close the network
+under it too, with NetworkPolicy in OpenSandbox's namespace or node and VPC
+firewalling.
 
 ## Verify
 

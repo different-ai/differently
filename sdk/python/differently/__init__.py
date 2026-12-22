@@ -2,8 +2,8 @@
 
 from ._client import DEFAULT_BASE_URL, Differently
 from ._errors import DifferentlyError
-from ._http import __version__
 from ._sandbox import Sandbox, Sandboxes, SandboxFiles
+from ._version import __version__
 from .types import ExecEvent, ExecResult, Page
 
 __all__ = [

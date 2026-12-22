@@ -1,16 +1,15 @@
 # Quickstart
 
-Run your first sandbox and see where Differently placed it. The CLI works on
-a fresh machine without a cloud account, cluster or database. The local
-console shows the same installation in a window, when you want one. From
-there, explore browser demos, execution pools and portable workspaces.
+Run your first sandbox on your own machine, with no cloud account, no cluster
+and no database. When you want isolation, or a server for a team, go on to
+[pick what you need](pick-what-you-need.md).
 
-To open the setup interface with a coding agent, paste this prompt.
+To do it with a coding agent, paste this prompt.
 
 ```text
-Read https://different-ai.github.io/differently/agents.txt. Install Differently,
-open the local console, and help me try my first sandbox. Then show me what
-else I can do with it.
+Read https://different-ai.github.io/differently/agents.txt. Ask me what I need
+sandboxes for, recommend the smallest Differently setup that fits, and help me
+run my first sandbox.
 ```
 
 The same instructions are an [agent skill](agents.md#if-you-are-a-person)
@@ -295,17 +294,22 @@ the CLI you can run `differently login` once instead.
 
 ## Next: a real backend
 
-Dev mode proves the API. To run code in real isolation, Differently needs a
-sandbox runtime to place work on. It does not run sandboxes itself. By
-default it uses an
-[OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) server that
-you install with its own chart or manifests.
+Dev mode proves the API. To isolate code, Differently needs a place to run
+sandboxes: a provider account, or a runtime on machines of yours. It does
+not run sandboxes itself. `differently up`
+sets up either of the first two for you and runs a first sandbox there, with
+no config file to write ([what it makes](../deploy/one-server.md#with-one-command)).
+None of these needs a database:
 
 | You have | Follow | What you get |
 |---|---|---|
-| A Docker host | [One Docker host](../deploy/docker.md). Download one file and run `docker compose up -d --wait` | Differently and OpenSandbox from published images, with no database to run. Sandboxes are containers |
+| A Freestyle or Daytona account | [One server and a provider account](../deploy/one-server.md) | One process. Sandboxes run in the provider's cloud |
+| A Docker host | [One Docker host](../deploy/docker.md). Download one file and run `docker compose up -d --wait` | Differently and OpenSandbox from published images. Sandboxes are containers, for code you trust |
 | One Linux VM | [One Linux VM on any cloud](../deploy/single-vm.md) | k3s, OpenSandbox and Differently from release artifacts |
 | A Kubernetes cluster | [Kubernetes](../deploy/kubernetes.md) | The Helm chart next to an OpenSandbox server |
+
+[Pick what you need](pick-what-you-need.md) says which one fits, and what to
+add later.
 
 On Kubernetes the install is, in short:
 
@@ -326,26 +330,8 @@ OpenSandbox supports are in [OpenSandbox pools](opensandbox-pools.md), and
 the [deployment overview](../deploy/README.md) says which paths have been
 tested.
 
-## Next: your own application
+## When you need more than sandboxes
 
-Differently also deploys an application from its Helm chart into your own
-AWS, Google Cloud or Azure account, with the database, cache or bucket it
-needs. The application runs on a Kubernetes cluster
-([deploy an application](../stacks/deploy.md)) or, with no cluster, on ECS on
-Fargate, Cloud Run or Container Apps
-([deploy an application with no cluster](../stacks/without-a-cluster.md)).
-
-Once it runs:
-
-- **New releases by themselves.** A version range and `updates.auto`
-  install the chart author's signed releases inside a window
-  ([automatic updates](../stacks/updates.md)).
-- **Your own domain.** A DNS entry that names the stack writes its records
-  at Cloudflare, Vercel, Route 53, Cloud DNS or Azure DNS after you review
-  them ([point a domain at an application](dns.md)).
-- **From pull requests.** `differently setup ci github` writes a GitHub
-  Actions workflow that posts `differently diff` on each pull request and
-  runs `differently apply` on each merge, with no cloud key stored
-  ([deploy stacks from GitHub Actions](../stacks/ci.md)).
-
-A stack takes new releases by itself or from merges, not both.
+Differently can also deploy the application around the sandboxes from its
+Helm chart, into your own AWS, Google Cloud or Azure account:
+[deploy an application](../stacks/deploy.md).

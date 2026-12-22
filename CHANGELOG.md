@@ -6,13 +6,92 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.13] — release candidate
+
+### Added
+
+- **The SDKs are ready for npm and PyPI.** Each release now builds
+  `@differently/sdk` and `differently-sdk`, installs both into empty projects,
+  runs a sandbox with them and attaches them to the GitHub release. Neither
+  is on its registry yet: publishing starts when the owner has set the
+  registries up ([publishing the SDKs](docs/maintaining.md#publishing-the-sdks)).
+  Until then, install them from the repository as before.
+- **`differently up`: a real server and a first sandbox with one command.**
+  It asks whether the code may run at a provider and whether you trust it,
+  shows what it will create and what costs money, and then starts one server
+  that keeps its records and runs a command in a sandbox. At a provider
+  (Freestyle or Daytona) the setup is one background process, with the
+  provider's key read from the environment or a file and never copied. On
+  your own machine it is the Docker host stack, for code you trust. Code you
+  do not trust is never put in a plain container. `up` again resumes,
+  `up status` reports, and `up stop` keeps the records unless you add
+  `--delete-data`. Scripts use flags and `--json`
+  ([guide](docs/deploy/one-server.md#with-one-command)).
+- **Code you do not trust, on one Docker host without KVM.** With
+  `COMPOSE_PROFILES=gvisor`, the
+  [Compose file](docs/deploy/docker.md#for-code-you-do-not-trust-gvisor) runs
+  every sandbox under gVisor and blocks it from the other sandboxes, the
+  host, private networks and cloud metadata, with nftables rules on the host.
+  The internet is blocked too, until `SANDBOX_INTERNET_DNS` allows it. The
+  stack refuses to start if gVisor or the block is missing. CI runs it and
+  probes from inside a sandbox. OpenSandbox pools take `isolation: gvisor`,
+  offered as `isolation.gvisor` and never as a microVM; such a pool has no
+  egress rules by host name, and no snapshots or fork by default. The default
+  stack is unchanged: plain containers, which this work confirmed can run
+  commands in each other.
+- **Pick what you need.** [One page](docs/guides/pick-what-you-need.md) says
+  what the smallest setup is for each need, what to add when a new need
+  appears, what each piece requires and what you can do without, with three
+  examples and the questions an agent should ask.
+- **One server and a provider account.** [A guide](docs/deploy/one-server.md)
+  for the smallest setup that isolates sandboxes: one `differently-server`
+  process and a Freestyle or Daytona account, with no database, no
+  Kubernetes and no runtime of your own.
+
 ### Changed
 
+- **The SDKs carry the release's version.** Both said `0.1.0` in every
+  candidate. They now name the release, `0.1.0-rc.13` or in Python's form
+  `0.1.0rc13`, in the package and in the `User-Agent` they send.
+- **The website's first page is about sandboxes.** It has seven sections in
+  place of thirteen. A picker takes where your code may run and what else you
+  need, and shows the smallest setup, what it takes and what you can leave
+  out.
+- **The README and `differently --help` start with sandboxes.** The README
+  goes from the first command to the smallest setup for each need, and its
+  test history moved to the
+  [readiness record](docs/release/v0.1.0-readiness.md). `differently --help`
+  lists the sandbox commands and keys first.
+- **Agents recommend the smallest setup.** The agents guide (`/agents.txt`),
+  the skill and `/llms.txt` start with what the person needs, name the
+  smallest setup that fits and what they do not need, and say when
+  Differently is not needed yet. Deploying applications has its own guide,
+  [served as `/agents-applications.txt`](docs/guides/agents-applications.md).
+- **The plan for v0.1.0.** [docs/release/stable-plan.md](docs/release/stable-plan.md)
+  sets the direction for the first stable release: lead with sandboxes,
+  design and build for sandboxes and application stacks together, and run
+  every row of its matrix on AWS, Google Cloud and Azure, with OpenWork on
+  Differently, before the tag. `AGENTS.md` names it as the current priority.
+- **The pages say what one server needs: no database.** The deployment
+  overview, the architecture page, the features page, `llms.txt`, the
+  organization guide and the AWS, Google Cloud and Azure guides said or
+  implied that Differently needs PostgreSQL. One server keeps its records in
+  files or SQLite, and PostgreSQL is for several replicas. The three cloud
+  guides now install one server first and give the replicas as a second
+  values file. `make first-contact` keeps it that way.
 - **The first three commands stay in the terminal.** The README, the home
   page, the quickstart, the agents guide and the skill now give the install
   command, `differently run -- echo hello` and `differently-server --dev`.
   The third was `differently console`. The quickstart keeps the console as
   its own section, for when you want a window.
+
+### Fixed
+
+- **The deployment pages agree on sandbox egress.** A pool's `egress` setting
+  is sent to OpenSandbox with every sandbox; four pages said Differently did
+  not configure it. The air-gapped values set it, and set three replicas.
+- **Stored provider keys do not need Postgres.** The keys guide said they
+  did; files and SQLite keep them too.
 
 ## [0.1.0-rc.12] — release candidate
 

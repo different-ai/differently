@@ -31,7 +31,7 @@ Chart versions: in a checkout, `Chart.yaml` says `version: 0.3.0`, and its
 `appVersion` names the release whose images it installs. Each
 [release](https://github.com/different-ai/differently/releases) publishes
 the same chart packaged under the release's own version,
-`differently-<version>.tgz` (for example `differently-0.1.0-rc.12.tgz`).
+`differently-<version>.tgz` (for example `differently-0.1.0-rc.13.tgz`).
 To install exactly what was released, check out the release tag, or download
 that file and pass it to `helm install` in place of `deploy/helm/differently`
 ([single-vm.md](single-vm.md#3-install-differently) does this).
@@ -100,9 +100,12 @@ To do it yourself, decide:
 - **Location.** The chart's default `apiURL` assumes a Service
   `opensandbox-server` in namespace `opensandbox-system` on port 80, which is
   where OpenSandbox's own chart puts it. Note the real URL if yours differs.
-- **Sandbox egress.** Differently does not configure OpenSandbox's network
-  policy. Restrict sandbox egress in OpenSandbox or with NetworkPolicy in its
-  namespace, and block cloud metadata endpoints.
+- **Sandbox egress.** Set `opensandbox.egress` to `none` or `allowlist` and
+  Differently sends that rule with every sandbox and checks it was applied
+  ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)).
+  Left empty, sandboxes are not restricted. Differently does not set
+  OpenSandbox's own defaults or the cluster's NetworkPolicy, so block cloud
+  metadata endpoints there too.
 
 ## 3. Create the namespace
 

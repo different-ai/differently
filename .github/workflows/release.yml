@@ -8,6 +8,12 @@ name: release
 # A release waits for the quick checks and the builds, side by side, then
 # for the signing and the images: about eight minutes, where one job after
 # another took twenty.
+#
+# The SDKs' packages are built and checked here too, and are files of the
+# release. The last jobs publish them to npm and PyPI, each only once the
+# repository variable that says the registry is set up is `true`; until then
+# they are skipped. No other job waits for them
+# (docs/maintaining.md, "Publishing the SDKs").
 on:
   push:
     tags: ["v*"]
@@ -84,8 +90,38 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The TypeScript and Python packages, installed into empty projects before
+  # anything is published. They run code from npm and PyPI to build, so this
+  # job can write nothing.
+  sdks:
+    name: sdk packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/sdk-packages
+        with:
+          version: ${{ github.ref_name }}
+      # Kept as long as GitHub lets a failed job be run again or an
+      # environment's approval wait.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk-npm
+          path: dist/sdk/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk-pypi
+          path: |
+            dist/sdk/*.whl
+            dist/sdk/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
   binaries:
-    needs: [verify, build]
+    needs: [verify, build, sdks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,12 +147,21 @@ jobs:
           path: .
           format: spdx-json
           output-file: dist/differently.spdx.json
+      # Beside dist, which the SBOM and checksums.txt describe: those cover the
+      # binary archives.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sdk-*
+          path: sdk-dist
+          merge-multiple: true
       - uses: sigstore/cosign-installer@v3
       - name: sign checksums (keyless)
         run: cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: |
+            dist/*.tar.gz
+            sdk-dist/*
       - name: chart
         uses: azure/setup-helm@v5
       - name: package chart
@@ -131,6 +176,59 @@ jobs:
             dist/checksums.txt
             dist/checksums.txt.sigstore.json
             dist/differently.spdx.json
+            sdk-dist/*
+
+  # Both publish what `sdks` checked, once the release holding the same files
+  # is out. Each signs in with this run's OIDC identity (trusted publishing),
+  # so no registry token is stored, and the registry records where the
+  # package was built (provenance). The registries match this file's name and
+  # the environment: renaming either means changing it there too. Both leave
+  # a version that is already published as it is, so a failed job can be run
+  # again.
+  npm:
+    name: publish to npm
+    needs: binaries
+    if: vars.PUBLISH_NPM == 'true' && github.repository == 'different-ai/differently'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@differently/sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      # Trusted publishing needs npm 11.5.1 or newer, which Node.js 24 brings.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdk-npm
+          path: sdk-dist
+      - run: node scripts/publish-npm.mjs sdk-dist/*.tgz
+
+  pypi:
+    name: publish to PyPI
+    needs: binaries
+    if: vars.PUBLISH_PYPI == 'true' && github.repository == 'different-ai/differently'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/differently-sdk/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdk-pypi
+          path: sdk-dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdk-dist
+          skip-existing: true
 
   images:
     needs: verify

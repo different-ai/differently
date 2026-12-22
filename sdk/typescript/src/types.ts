@@ -41,6 +41,7 @@ export type SandboxCapability =
   | "arch.arm64"
   | "isolation.microvm"
   | "isolation.container"
+  | "isolation.gvisor"
   | (string & {});
 
 /** Operator-configured installation demo gallery. */

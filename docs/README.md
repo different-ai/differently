@@ -11,6 +11,7 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 |---|---|
 | [Differently explained](explainer.md) | What it is, the five words to know, what you need to start and what can wait |
 | [Vocabulary](vocabulary.md) | One word for each thing: what every term means, the familiar word it matches, and the words Differently does not use |
+| [Pick what you need](guides/pick-what-you-need.md) | The smallest setup for your need, and what to add when a new one appears |
 | [Quickstart](guides/quickstart.md) | Install, a local server, the first sandbox, SDK snippets, the step up to a real backend |
 | [One baseline on every provider](guides/baselines.md) | One template name for each provider's own image or snapshot, what stays on its pool (sandboxes and snapshots) and how to see what each provider has and can do |
 | [Questions people ask](faq.md) | Short answers on snapshots, switching providers, outages, trust and readiness |
@@ -35,11 +36,12 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 | Guide | For |
 |---|---|
 | [Deployment overview and support matrix](deploy/README.md) | Where to run it, and what is tested, documented or unverified |
+| [One server and a provider account](deploy/one-server.md) | The smallest setup that isolates sandboxes: one process and a Freestyle or Daytona account, with no database |
 | [One Docker host](deploy/docker.md) | The real stack from published images, with one downloaded Compose file and a first sandbox in a container |
 | [One Linux VM on any cloud](deploy/single-vm.md) | The quickest team setup, with k3s, OpenSandbox and Differently on Azure, AWS, Google Cloud or bare metal |
 | [Azure VMs serving OpenWork](deploy/azure-vms.md) | A verified two-VM install with Fast Sandbox microVMs, managed Postgres, a registry and Key Vault, and Freestyle and Daytona as external pools |
 | [Google Cloud VMs](deploy/gcp-vms.md) | The same two-VM layout on Compute Engine with Cloud SQL, Artifact Registry and Secret Manager (documented, not run) |
-| [Prerequisites](deploy/prerequisites.md) | Cluster, Postgres and an OpenSandbox server (or another backend) |
+| [Prerequisites](deploy/prerequisites.md) | For a Kubernetes installation: a cluster, a volume and an OpenSandbox server (or another backend). Postgres only for several replicas |
 | [Kubernetes (existing cluster)](deploy/kubernetes.md) | Helm install to first sandbox |
 | [AWS](deploy/aws.md), [Google Cloud](deploy/gcp.md), [Azure](deploy/azure.md) and [bare metal](deploy/bare-metal.md) | Environment-specific notes |
 | [Air-gapped](deploy/air-gapped.md) | Mirroring artifacts, no-egress operation |
@@ -65,6 +67,7 @@ agent? Point it at [Use Differently with a coding agent](guides/agents.md).
 | [Applications from their own chart](stacks/overview.md) | The desired end state for deploying applications and the case for it: what the author ships, what the customer writes, what `apply` does in order, needs, comparisons with Helm, Terraform, Pulumi, Alchemy, Score, KubeVela, Radius and Crossplane, and a dated table of what is built |
 | [The chart contract](stacks/chart-contract.md) | The six things a Helm chart must do before Differently can deploy the application in it, and `differently chart check`, which reports what a chart is missing |
 | [Verifying stacks on real accounts](stacks/verification.md) | The runbook for the first real run: each step's commands, what success looks like, its cost, how to remove it, and what has never been run |
+| [Deploy applications with a coding agent](guides/agents-applications.md) | Step-by-step instructions for an agent whose person asked to deploy a whole application, also served as `/agents-applications.txt` |
 | [Deploy an application from its chart](stacks/deploy.md) | `stacks` in the setup file: what `differently apply` does with a chart in order, how a database is given to it, updates and a failed migration, and what is not built |
 | [Deploy an application with no cluster](stacks/without-a-cluster.md) | The short path for someone with a chart and a cloud account: the file, the two commands and what each prints on ECS on Fargate, Cloud Run and Container Apps, the DNS records to make, and where it stops |
 | [Where a stack runs](stacks/platforms.md) | A stack on its target's Kubernetes cluster or, with no cluster, on ECS on Fargate, Cloud Run or Container Apps: how the platform is chosen, what a chart may contain, how each object becomes the platform's own resource, and what is built |

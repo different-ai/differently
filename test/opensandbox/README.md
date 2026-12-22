@@ -61,6 +61,7 @@ OPENSANDBOX_URL=http://localhost:8090/v1 OPENSANDBOX_RECORD=docker-1.2.0 \
 | Recording | Runtime | Recorded on |
 |---|---|---|
 | `docker-1.2.0` | Docker, `execd` release-1.2.0 | Colima 0.10.3, arm64, 2026-10-29 |
+| `docker-gvisor-1.2.0` | Docker with gVisor (`isolation: gvisor`), `runsc` release-20261221.0 with `--overlay2=none`; files under `/var/tmp`, because a fork lacks `/tmp` | GitHub-hosted Ubuntu runner, x86_64, 2026-12-22 (UTC) |
 | `kubernetes-1.2.0` | Kubernetes (BatchSandbox), `execd` release-1.2.0, no snapshot registry | k3s v1.36.5 on Azure, x86_64, 2026-10-29 |
 | `kubernetes-registry-1.2.0` | Kubernetes with a snapshot registry (`runtime: kubernetes`: stop/start, snapshots, fork), signed gateway port URLs and an egress allowlist | k3s v1.36.5 on Azure, x86_64, 2026-10-29 |
 | `fastsandbox-1.2.0` | Fast Sandbox (Firecracker microVMs, template mode): pause and resume with memory, snapshot and fork, route-scope port URLs over HTTPS | Two-node k3s on Azure, Standard_D16s_v6 KVM node, nested KVM, 2026-10-29 |

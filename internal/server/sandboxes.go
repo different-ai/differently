@@ -25,7 +25,7 @@ var KnownFeatures = []string{
 	adapter.FeatureExec, adapter.FeatureExecStream, adapter.FeatureFiles, adapter.FeatureStopStart, adapter.FeaturePauseResume,
 	adapter.FeatureSnapshotDisk, adapter.FeatureSnapshotMem, adapter.FeatureFork, adapter.FeaturePersistDisk, adapter.FeaturePorts, adapter.FeatureLocalPorts,
 	adapter.FeatureSSH, adapter.FeaturePTY, adapter.FeatureEgressControl, adapter.FeatureGPU, adapter.FeatureArchAMD64,
-	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer, adapter.FeatureWorkspaceRestore, adapter.FeaturePauseCheckpoint,
+	adapter.FeatureArchARM64, adapter.FeatureMicroVM, adapter.FeatureContainer, adapter.FeatureGVisor, adapter.FeatureWorkspaceRestore, adapter.FeaturePauseCheckpoint,
 }
 
 func validateCapabilities(features []string) error {

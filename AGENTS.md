@@ -6,6 +6,42 @@ try, deploy or call Differently instead, read
 [docs/guides/agents.md](docs/guides/agents.md), which is also served as
 <https://different-ai.github.io/differently/agents.txt>.
 
+## Current priority
+
+The first stable release, `v0.1.0`, is the priority, and
+[docs/release/stable-plan.md](docs/release/stable-plan.md) is its plan and
+checklist. Read it before choosing or shaping work. In short:
+
+- Differently is one product. Lead with deploying sandboxes, and design and
+  build for all of it: sandboxes and application stacks, on AWS, Google
+  Cloud and Azure, on a cluster and with no cluster.
+- Tell the story in steps. The first screen of every first-contact page
+  says Differently solves the person's sandbox need and how to get one
+  running. Running sandboxes for a team comes next, then the applications
+  around them, then the reference. Put each sentence at its step.
+- Differently is modular: start with the least that meets the need, and add
+  a piece when a need appears. Show each addition as the need, what to add
+  and what it requires, and recommend the smallest setup that fits. One
+  server needs no database and no Kubernetes; `make first-contact` fails a
+  first-contact page that says it does.
+- Make product choices and write first-contact pages for the product
+  `v0.1.0` will be. Something that has not run on a cloud yet is a row to
+  run on that page. It is not a reason to cut it, hide it, call it a
+  preview or hedge a sentence.
+- Before the tag, every row of the plan's matrix runs in a real account on
+  all three clouds, in different configurations, and the OpenWork team runs
+  its own sandboxes and deployments on Differently.
+- Order work by the plan: sandboxes on three clouds, then stacks, then
+  OpenWork on both. New surface waits unless a run or OpenWork's own use
+  needs it.
+- What ran, where and when stays in one place and stays true: the plan's
+  matrix, [verifying stacks](docs/stacks/verification.md) and the
+  [readiness record](docs/release/v0.1.0-readiness.md). Never write that
+  something ran when it did not.
+- A run that creates billable resources needs the owner's yes for that
+  cloud, and a change in the OpenWork repository needs the owner's
+  go-ahead.
+
 ## Where to work
 
 - Branch from `origin/pre-release` as `<type>/<outcome>` and open the PR
@@ -62,6 +98,11 @@ that covers it, and say in the PR what did not run.
   (backend contract), `api/openapi.yaml` (HTTP). A new field or route also
   goes into both SDKs (`sdk/typescript`, `sdk/python`) and, where people
   see it, the dashboard and the console.
+- The SDK packages: `scripts/sdk-packages.sh` builds what npm and PyPI get,
+  `test/sdk/check.sh` installs it and runs a sandbox (`make sdk-packages`,
+  CI's `sdk packages` job), and `release.yml` publishes it once a registry is
+  set up ([publishing the SDKs](docs/maintaining.md#publishing-the-sdks)). A
+  new file in either package that the check does not expect fails it.
 - Placement and security decisions: `internal/policy`, `internal/auth`,
   `internal/store` (atomic admission/activation). Treat changes here as
   security-sensitive and keep the tests in `internal/server/server_test.go`
@@ -87,7 +128,9 @@ that covers it, and say in the PR what did not run.
   the guide generates; the site serves it as `/compose.yaml`),
   [docs/deploy/docker.md](docs/deploy/docker.md), and
   `test/compose/check.sh`, which starts it and runs a sandbox
-  (`make compose-check-built`, CI's `docker host stack` jobs). It is
+  (`make compose-check-built`, CI's `docker host stack` jobs; with
+  `COMPOSE_CHECK_FLAGS=--gvisor` on a host with `runsc`, the gVisor profile
+  and its network block, probed from inside a sandbox). It is
   separate from `test/e2e/compose.yaml`, which builds from the checkout
   and uses fixed test credentials.
 - Stores: `internal/store` holds the contract, the registry of drivers
@@ -165,6 +208,13 @@ that covers it, and say in the PR what did not run.
   control plane in process. A field the admin API learns to change belongs
   in its comparison too, or `apply` will call it something that cannot be
   applied.
+- The smallest real setup: `differently up` (`cmd/differently/up.go` for the
+  questions, the plan and the flow, `up_server.go` for one server and a
+  provider, `up_docker.go` for the Docker host stack, `up_state.go` for
+  `~/.differently/up`). It writes each file once and never replaces one, runs
+  no billed sandbox without a yes, and refuses plain containers for code
+  nobody trusts (`dockerHasOwnKernel` is where a runtime such as gVisor goes
+  in). `make up-check-built` proves the Docker path on a Docker host.
 - First contact: `install.sh` (tested by `test/install` against a release
   served locally), `differently run` and the dev-mode welcome in `cmd/`,
   [docs/guides/quickstart.md](docs/guides/quickstart.md),
@@ -173,7 +223,11 @@ that covers it, and say in the PR what did not run.
   [skills/differently/SKILL.md](skills/differently/SKILL.md), the same
   guidance as an [Agent Skill](https://agentskills.io/specification) for
   people's own agents (the skills in `.claude/skills` are for contributors).
-  The site build turns the agents guide into `/agents.txt`, serves each
+  The tasks that deploy an application are in
+  [docs/guides/agents-applications.md](docs/guides/agents-applications.md),
+  so the agents guide stays about sandboxes.
+  The site build turns the agents guide into `/agents.txt` and that page
+  into `/agents-applications.txt`, serves each
   folder of `skills/` at `/skills/<name>/` after checking its frontmatter
   against the specification, lists the docs in `/llms.txt`, serves every docs
   page as Markdown at its address plus `index.md`, and copies `install.sh`
@@ -238,7 +292,9 @@ that covers it, and say in the PR what did not run.
 - Never log secrets. Credentials are references (`env:`/`file:`) or values
   sealed by `internal/secrets` and referenced as `secret:`; never return a
   stored value through the API.
-- Do not claim verification you did not do; mark gaps in docs.
+- Do not claim verification you did not do. Record what ran, and what is
+  left to run, in the plan's matrix and the verification pages, not as
+  caveats on first-contact pages.
 - Prefer the standard library and existing patterns over new dependencies.
 - Prefer a standard to an invention, in words and in integrations: a cloud's
   own API, CLI, identity and deployment format before one of ours, and a

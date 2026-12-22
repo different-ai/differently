@@ -2,13 +2,19 @@
 
 ## Choose where to run
 
+Start with the first row that meets your need. [Pick what you need](../guides/pick-what-you-need.md)
+says what to add later, and when.
+
 | You have | Start with | Time to a first sandbox | Status |
 |---|---|---|---|
 | A laptop | [Quickstart](../guides/quickstart.md) (`differently-server --dev`, no isolation) | 2 minutes | tested |
+| An account at Freestyle or Daytona | [One server and a provider account](one-server.md): one process and one config file, no database and no runtime of your own. Sandboxes run in the provider's cloud | 5 minutes | steps run with a stand-in for Freestyle, 2026-12-21; both adapters ran against live accounts, 2026-10-29 |
 | Any Docker host | [One Docker host](docker.md): one Compose file with OpenSandbox and Differently from published images, and no database | 5 minutes | tested in CI |
 | One Linux VM: Azure, AWS, Google Cloud or bare metal | [One Linux VM on any cloud](single-vm.md): k3s, OpenSandbox's charts, Differently's chart | 30 minutes | tested on Azure, last on 2026-10-29 |
-| A Kubernetes cluster (EKS, GKE, AKS, k3s, RKE2) | [Kubernetes with Helm](kubernetes.md), then the notes for [AWS](aws.md), [Google Cloud](gcp.md), [Azure](azure.md) or [bare metal](bare-metal.md) | about an hour | Helm install tested on k3s, last on 2026-10-29; managed clusters documented. On GKE the chart was installed once, on 2026-12-04, and one sandbox started through it; the end-to-end suite has not run there. Not run on EKS or AKS |
+| A Kubernetes cluster (EKS, GKE, AKS, k3s, RKE2) | [Kubernetes with Helm](kubernetes.md), then the notes for [AWS](aws.md), [Google Cloud](gcp.md), [Azure](azure.md) or [bare metal](bare-metal.md) | about an hour | Helm install tested on k3s, last on 2026-10-29; managed clusters documented. On GKE sandboxes ran on 2026-12-04 and 2026-12-10; the end-to-end suite has not run there. Not run on EKS or AKS |
 | No internet access | [Air-gapped](air-gapped.md) | | documented |
+
+Only an installation with several replicas needs a database.
 
 Not sure which row is yours? `differently discover` looks at the cloud tools
 already signed in on your machine (`gcloud`, `kubectl`, `helm`, `docker`,
@@ -67,8 +73,8 @@ Apache-2.0. It does not run sandboxes itself. A deployment has two parts:
 
 - **Control plane, `differently-server`:** a Go service. It serves the HTTP API,
   the built-in dashboard (`/dashboard/`) and Prometheus metrics (`/metrics`) on
-  port 8080. It keeps state in PostgreSQL (or in memory for evaluation),
-  enforces tenancy and quotas, places sandboxes on pools by policy, and keeps
+  port 8080. One server keeps its state in files or SQLite, with no database
+  to run; several replicas share PostgreSQL. It enforces tenancy and quotas, places sandboxes on pools by policy, and keeps
   a tamper-evident audit chain.
 - **A sandbox runtime behind each pool.** The default private runtime is an
   [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) server that
@@ -98,8 +104,8 @@ Pools are where sandboxes run:
                        | HTTPS (ingress) / :8080
                        v
   +-----------------------------------------+      +---------------------+
-  | differently-server (Deployment, N pods) |----->| PostgreSQL          |
-  |   API, dashboard, scheduler, audit      |      | (external / CNPG)   |
+  | differently-server (one pod by default) |----->| SQLite or files     |
+  |   API, dashboard, scheduler, audit      |      | (N pods: Postgres)  |
   +-----------------------------------------+      +---------------------+
         |  :80 (OpenSandbox API key,               policy-gated, disabled by default
         |   by reference)                          +------------------------------+
@@ -211,10 +217,11 @@ test it then had.
 
 | Environment | Runtime path | Status | Notes |
 |---|---|---|---|
-| OpenSandbox 1.2.0 with the Docker runtime (Docker Compose on Colima, arm64) | Containers on one Docker host | **tested** (end-to-end suite: 14/14 on Colima, 2026-10-29; in CI on every pull request on x86_64) | Checks the API contract, not isolation: containers share the host kernel |
+| OpenSandbox 1.2.0 with the Docker runtime (Docker Compose on Colima, arm64) | Containers on one Docker host | **tested** (end-to-end suite: 14/14 on Colima, 2026-10-29; in CI each night on `pre-release` on x86_64) | Checks the API contract, not isolation: containers share the host kernel |
 | The same stack from published images, [`deploy/compose/compose.yaml`](docker.md) (GitHub-hosted Ubuntu runner, x86_64) | Containers on one Docker host | **tested in CI** on every pull request since 2026-11-18 (Docker Engine 29.4.2, Compose 5.1.3): the file started alone in an empty directory, one sandbox created, used and deleted | Sandbox ports are published on the bridge gateway only. Not run on Docker Desktop, Colima, rootless Docker, Podman or arm64; the full end-to-end suite runs on the row above, not on this file |
+| The same file [with gVisor and the network block](docker.md#for-code-you-do-not-trust-gvisor) (GitHub-hosted Ubuntu runner, x86_64) | gVisor containers on one Docker host | **tested in CI** on every pull request that changes code since 2026-12-21: the kernel a sandbox sees, exit codes, pause and resume, and connection attempts from inside a sandbox | [What has run and what has not](docker.md#what-has-run). Nobody has tried to break out of gVisor for it |
 | Single-node k3s on an Azure VM, Differently's chart plus OpenSandbox's charts | OpenSandbox Kubernetes runtime (pods) | **tested** (end-to-end suite 14/14, 2026-10-29; not run since) | [single-vm.md](single-vm.md). Stop/start, snapshots, fork, port URLs and egress need the [Kubernetes runtime setup](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress) |
-| Any conformant Kubernetes 1.29+, Differently's chart plus an OpenSandbox server | Whatever OpenSandbox runs | documented | [kubernetes.md](kubernetes.md); a two-node k3s cluster ran on Azure ([azure-vms.md](azure-vms.md)); node drains not yet run, and of the managed clusters only GKE, once, on 2026-12-04, where the chart was installed and one sandbox started and the end-to-end suite did not run ([the run](../stacks/verification.md#run-on-google-cloud-december-4-2026), [POC 12](../proof-of-concepts.md#poc-12-opensandbox-kubernetes-runtime)) |
+| Any conformant Kubernetes 1.29+, Differently's chart plus an OpenSandbox server | Whatever OpenSandbox runs | documented | [kubernetes.md](kubernetes.md); a two-node k3s cluster ran on Azure ([azure-vms.md](azure-vms.md)); node drains not yet run, and of the managed clusters only GKE, on 2026-12-04 and 2026-12-10, where sandboxes ran and the end-to-end suite did not ([December 4](../stacks/verification.md#run-on-google-cloud-december-4-2026), [December 10](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026), [POC 12](../proof-of-concepts.md#poc-12-opensandbox-kubernetes-runtime)) |
 | OpenSandbox Fast Sandbox on KVM nodes | Firecracker microVMs | **ran live** on Azure (nested KVM), 2026-10-29: single-node k3s on Standard_D8s_v6, then two-node k3s with a Standard_D16s_v6 KVM node ([azure-vms.md](azure-vms.md)) | Recorded adapter scenario, the end-to-end suite on the microVM pool (14 of the 18 tests it then had ran, and passed), and Workbot's desktop through OpenWork's runner; node drains, bare metal and isolation probes not run. Needs an XFS reflink state root with room ([pools guide](../guides/opensandbox-pools.md#measured-on-a-workbot-desktop)). [POC 11](../proof-of-concepts.md#poc-11-fast-sandbox-through-the-adapter), [backlog E18](../backlog.md#e18-fast-sandbox-spike) |
 | AWS EKS, `.metal` node group (Fast Sandbox) | Bare metal | unverified | Matches Firecracker's tested platforms. The Terraform module is **unvalidated** |
 | AWS EKS, nested-virtualization node group (Fast Sandbox) | `NestedVirtualization` CPU option (M7i/M8i/C7i/C8i/R7i/R8i…) | unverified | EKS managed node group support was reported fixed in 2026. Firecracker calls nested a development setup |
@@ -237,16 +244,19 @@ test it then had.
 Differently does not isolate sandboxes itself. Isolation and network egress
 come from each pool's runtime: with OpenSandbox's Docker or Kubernetes
 runtime, sandboxes are containers that share the host kernel; Fast Sandbox
-gives each one a Firecracker microVM. That path has run with Differently
+gives each one a Firecracker microVM, and
+[gVisor](docker.md#for-code-you-do-not-trust-gvisor) puts a user-space kernel
+between a container and the host. Fast Sandbox has run with Differently
 (Azure, nested KVM), but no isolation probes have been run through it, so
 treat a pool's isolation as declared. Whoever
 operates the OpenSandbox server and its hosts (and any cloud or external
 provider) can read the workloads it runs. The OpenSandbox API key is held by
 the control plane as an environment variable or file and never reaches
 tenants or sandboxes; the adapter refuses port endpoints that would need it.
-Differently does not wire OpenSandbox's network policy yet, so restrict
-sandbox egress in OpenSandbox's own configuration, with Kubernetes
-NetworkPolicy or with host and VPC firewalls, and always block cloud metadata
+A pool's `egress` setting (`none` or `allowlist`) is sent to OpenSandbox with
+every sandbox and checked ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)); left empty,
+sandboxes are not restricted. Back it with Kubernetes NetworkPolicy or host
+and VPC firewalls, and always block cloud metadata
 endpoints (`169.254.169.254`). Keep control-plane-to-OpenSandbox traffic on a
 private network or use an `https` `apiURL`. `/metrics` has no
 authentication; the chart serves it on a separate port (`metrics.port`,

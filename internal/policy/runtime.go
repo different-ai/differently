@@ -31,6 +31,11 @@ func RuntimeFor(p PoolView, preferred []string) api.RuntimeSelection {
 		case "":
 			s.RuntimeClass = "docker"
 		}
+		if c["isolation"] == "gvisor" {
+			// OpenSandbox cannot apply a network policy under gVisor. What the
+			// host blocks is set outside this pool, so it stays unknown.
+			break
+		}
 		switch c["egress"] {
 		case api.EgressNone:
 			s.Egress.Mode = api.EgressNone
@@ -65,6 +70,8 @@ func RuntimeFor(p PoolView, preferred []string) api.RuntimeSelection {
 			s.RuntimeClass = "microvm"
 		case p.Capabilities.Has(adapter.FeatureContainer):
 			s.RuntimeClass = "container"
+		case p.Capabilities.Has(adapter.FeatureGVisor):
+			s.RuntimeClass = "gvisor"
 		case p.Capabilities.Has(adapter.FeatureNoIsolation):
 			s.RuntimeClass = "unisolated"
 		}

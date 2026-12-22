@@ -131,8 +131,10 @@ publish_host = "172.17.0.1"   # an IPv4 address; OpenSandbox rejects a name
 - **Encryption.** Every request carries the OpenSandbox API key. Across any
   network you do not fully control, serve OpenSandbox over `https` or put the
   path inside a WireGuard or IPsec tunnel, or a private interconnect.
-- **Sandbox egress** leaves through the host's networking. Differently does
-  not restrict it. Configure it in OpenSandbox and the host firewall, and
+- **Sandbox egress** leaves through the host's networking. Set the pool's
+  `egress` to `none` or `allowlist`
+  ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)),
+  back it with the host firewall, and
   block metadata endpoints if the host is a cloud VM.
 
 ### 3. Declare the pool on the control plane
