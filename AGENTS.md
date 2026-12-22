@@ -98,6 +98,11 @@ that covers it, and say in the PR what did not run.
   (backend contract), `api/openapi.yaml` (HTTP). A new field or route also
   goes into both SDKs (`sdk/typescript`, `sdk/python`) and, where people
   see it, the dashboard and the console.
+- The SDK packages: `scripts/sdk-packages.sh` builds what npm and PyPI get,
+  `test/sdk/check.sh` installs it and runs a sandbox (`make sdk-packages`,
+  CI's `sdk packages` job), and `release.yml` publishes it once a registry is
+  set up ([publishing the SDKs](docs/maintaining.md#publishing-the-sdks)). A
+  new file in either package that the check does not expect fails it.
 - Placement and security decisions: `internal/policy`, `internal/auth`,
   `internal/store` (atomic admission/activation). Treat changes here as
   security-sensitive and keep the tests in `internal/server/server_test.go`

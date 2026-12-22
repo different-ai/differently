@@ -12,7 +12,7 @@ GO_TAGS ?=
 EXPERIMENTAL_TAG := experimental_adapters
 PG_PORT ?= 55432
 
-.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary first-contact release-versions experimental sdk-test helm-lint compose-lint infra-validate verify dev demo images clean
+.PHONY: build build-linux test test-fast deep test-stores test-postgres fmt-check vet vocabulary first-contact release-versions experimental sdk-test sdk-packages helm-lint compose-lint infra-validate verify dev demo images clean
 
 build:
 	@mkdir -p bin
@@ -99,6 +99,14 @@ endif
 sdk-test:
 	cd sdk/typescript && npm ci --no-audit --no-fund && npm test
 	cd sdk/python && python3 -m unittest discover -s tests
+
+# The packages npm and PyPI get, built into dist/sdk, installed into empty
+# projects and used against a dev server. Publishes nothing. Not part of
+# verify: it needs Python 3.10 or newer to build, and both registries.
+sdk-packages:
+	node --test test/sdk/publish-npm.test.mjs
+	scripts/sdk-packages.sh dist/sdk
+	test/sdk/check.sh dist/sdk
 
 helm-lint:
 	helm lint deploy/helm/differently

@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **The SDKs are ready for npm and PyPI.** Each release now builds
+  `@differently/sdk` and `differently-sdk`, installs both into empty projects,
+  runs a sandbox with them and attaches them to the GitHub release. Neither
+  is on its registry yet: publishing starts when the owner has set the
+  registries up ([publishing the SDKs](docs/maintaining.md#publishing-the-sdks)).
+  Until then, install them from the repository as before.
 - **Pick what you need.** [One page](docs/guides/pick-what-you-need.md) says
   what the smallest setup is for each need, what to add when a new need
   appears, what each piece requires and what you can do without, with three
@@ -19,6 +25,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **The SDKs carry the release's version.** Both said `0.1.0` in every
+  candidate. They now name the release, `0.1.0-rc.12` or in Python's form
+  `0.1.0rc12`, in the package and in the `User-Agent` they send.
 - **The website's first page is about sandboxes.** It has seven sections in
   place of thirteen. A picker takes where your code may run and what else you
   need, and shows the smallest setup, what it takes and what you can leave

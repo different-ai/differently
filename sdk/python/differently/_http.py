@@ -11,8 +11,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote, urlencode
 
 from ._errors import DifferentlyError, error_from_response
-
-__version__ = "0.1.0"
+from ._version import RELEASE
 
 Query = Mapping[str, Any]
 _IDEMPOTENT = {"GET", "PUT", "DELETE"}
@@ -98,7 +97,7 @@ class HttpClient:
     ) -> http.client.HTTPResponse:
         request_headers: Dict[str, str] = {
             "Accept": "application/json",
-            "User-Agent": f"differently-python/{__version__}",
+            "User-Agent": f"differently-python/{RELEASE}",
             **self._headers,
             **(headers or {}),
             "Authorization": f"Bearer {self.__api_key}",

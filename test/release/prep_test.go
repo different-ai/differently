@@ -31,8 +31,8 @@ func listed(t *testing.T) []string {
 		t.Fatalf("release-prep.sh --files: %v", err)
 	}
 	files := strings.Fields(string(out))
-	if len(files) != 14 {
-		t.Fatalf("release-prep.sh lists %d files, want 14: %q", len(files), files)
+	if len(files) != 18 {
+		t.Fatalf("release-prep.sh lists %d files, want 18: %q", len(files), files)
 	}
 	return files
 }
@@ -250,7 +250,7 @@ func TestPrepare(t *testing.T) {
 		t.Errorf("--check passed with the stub unfinished: %v\n%s", err, out)
 	}
 	r.write(page, strings.ReplaceAll(got, marker, "done"))
-	if out, err := r.run("--check"); err != nil || !strings.Contains(out, "the 14 files name 2.3.4-rc.10") {
+	if out, err := r.run("--check"); err != nil || !strings.Contains(out, "the 18 files name 2.3.4-rc.10") {
 		t.Errorf("--check after finishing the stub: %v\n%s", err, out)
 	}
 	if strings.Contains(r.git("tag", "-l"), "v2.3.4-rc.10") {
@@ -440,7 +440,7 @@ func TestCheck(t *testing.T) {
 		setup func(*repo)
 		want  string
 	}{
-		{name: "one release", want: "release-versions: the 14 files name 2.3.4-rc.9"},
+		{name: "one release", want: "release-versions: the 18 files name 2.3.4-rc.9"},
 		{name: "one spot left at the candidate before",
 			setup: func(r *repo) {
 				r.write("install.sh", strings.Replace(listedFile(t, "install.sh", "2.3.4-rc.9"), "v2.3.4-rc.9", "v2.3.4-rc.8", 1))
@@ -459,6 +459,14 @@ func TestCheck(t *testing.T) {
 		{name: "a missing file",
 			setup: func(r *repo) { os.Remove(filepath.Join(r.dir, "sdk/python/README.md")) },
 			want:  "sdk/python/README.md is missing"},
+		{name: "the SDK's own entry in its lockfile",
+			setup: func(r *repo) {
+				const lock = "sdk/typescript/package-lock.json"
+				body := listedFile(t, lock, "2.3.4-rc.9")
+				i := strings.LastIndex(body[:strings.Index(body, `"devDependencies"`)], "2.3.4-rc.9")
+				r.write(lock, body[:i]+"2.3.4-rc.8"+body[i+len("2.3.4-rc.9"):])
+			},
+			want: "package-lock.json names 2.3.4-rc.8 for the SDK, not 2.3.4-rc.9"},
 		{name: "no changelog heading",
 			setup: func(r *repo) { r.write("CHANGELOG.md", changelog) },
 			want:  `CHANGELOG.md has no "## [2.3.4-rc.9]" heading`},
