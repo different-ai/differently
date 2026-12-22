@@ -12,7 +12,7 @@ Build the SDK from the repository, at the release your server runs, and
 install that folder:
 
 ```sh
-git clone --depth 1 --branch v0.1.0-rc.12 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.13 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```

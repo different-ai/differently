@@ -53,8 +53,8 @@ four images it pulls. On macOS or Windows, read
 [Docker in a VM](#docker-in-a-vm-colima-docker-desktop) first.
 
 `differently up --where here --code trusted` does the steps below for you, on
-a machine that has the [CLI](../guides/quickstart.md#1-install). It is in
-releases after `v0.1.0-rc.12`. It writes this page's Compose file and a new
+a machine that has the [CLI](../guides/quickstart.md#1-install). It writes
+this page's Compose file and a new
 `.env` to `~/.differently/up`, starts the stack under the Compose project
 `differently-up`, and runs a first sandbox. It leaves a stack you started by
 hand alone, and refuses to make a second one beside it. Run it again to start
@@ -83,7 +83,7 @@ run the image:
 
 <!-- test/compose/check.sh runs the next block -->
 ```bash
-img=ghcr.io/different-ai/differently-server:0.1.0-rc.12
+img=ghcr.io/different-ai/differently-server:0.1.0-rc.13
 if [ -e .env ]; then
   echo "Keeping the .env that is already here: it holds the only copy of this stack's secrets."
 elif docker run --rm $img version >/dev/null; then
@@ -156,13 +156,6 @@ While a sandbox runs, `docker ps` shows it as a container of its own.
 One setting runs every sandbox under [gVisor](https://gvisor.dev/) and cuts
 it off from the network. The machine does not need KVM. It must be a Linux
 host with nftables, and you need root on it once.
-
-> **In releases after `v0.1.0-rc.12`.** The server in that release
-> does not know the setting and refuses to start with it. Until the next one,
-> build the server image from a checkout of `pre-release` with
-> `docker build -f build/server.Dockerfile -t differently-local:dev .`,
-> then put `DIFFERENTLY_IMAGE=differently-local` and
-> `DIFFERENTLY_VERSION=dev` in `.env`.
 
 **1. Install gVisor's `runsc`** and register it with Docker. This is for
 Debian and Ubuntu; gVisor's guide has
@@ -339,7 +332,7 @@ Add these to `.env`, then run `docker compose up -d --force-recreate`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DIFFERENTLY_VERSION` | `0.1.0-rc.12` | Image tag of the control plane: a [release](https://github.com/different-ai/differently/releases)'s version without its leading `v` |
+| `DIFFERENTLY_VERSION` | `0.1.0-rc.13` | Image tag of the control plane: a [release](https://github.com/different-ai/differently/releases)'s version without its leading `v` |
 | `DIFFERENTLY_IMAGE` | `ghcr.io/different-ai/differently-server` | Image repository, for a mirror or your own build |
 | `DIFFERENTLY_BIND` | `127.0.0.1` | Host address the API is published on |
 | `DIFFERENTLY_PORT` | `8080` | Host port of the API |
@@ -396,7 +389,7 @@ new installation, and retain the old volume for recovery.
 The published alpha.9 image still supports the following choices.
 
 - **Keep the records.** Keep the `compose.yaml` you have and change only the
-  version: `DIFFERENTLY_VERSION=0.1.0-rc.12` in `.env`, then
+  version: `DIFFERENTLY_VERSION=0.1.0-rc.13` in `.env`, then
   `docker compose pull && docker compose up -d`. Postgres remains a store
   the server supports.
 - **Start again without Postgres.** Delete your sandboxes, run

@@ -9,10 +9,10 @@ picks the pool; the SDK never needs to know which backend runs the sandbox.
 ## Install
 
 In a virtual environment, install the SDK from the repository, at the
-release your server runs. For the server release `v0.1.0-rc.12`:
+release your server runs. For the server release `v0.1.0-rc.13`:
 
 ```sh
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.12#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.13#subdirectory=sdk/python"
 python -c "from differently import Differently"
 ```
 

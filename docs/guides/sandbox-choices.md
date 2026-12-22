@@ -23,7 +23,7 @@ choosing.
 | Come back to running processes | `lifecycle.pause-resume` | One Docker host, with or without gVisor; OpenSandbox Fast Sandbox; Freestyle |
 | Save a disk and start copies of it | `snapshots.disk`, `fork` | One Docker host without gVisor; OpenSandbox on Kubernetes with a snapshot registry; Fast Sandbox; Daytona; Freestyle |
 | A URL for a port inside the sandbox | `ports.expose` | OpenSandbox with its ingress gateway and `ports: signed`; Daytona; Freestyle |
-| Code you do not trust, on a machine of yours without KVM | `isolation.gvisor` | [One Docker host with gVisor](../deploy/docker.md#for-code-you-do-not-trust-gvisor), in releases after `v0.1.0-rc.12` |
+| Code you do not trust, on a machine of yours without KVM | `isolation.gvisor` | [One Docker host with gVisor](../deploy/docker.md#for-code-you-do-not-trust-gvisor) |
 | A kernel of its own for each sandbox | `isolation.microvm` | OpenSandbox Fast Sandbox on nodes with KVM; Freestyle |
 | Code and data that stay in your own account | a `private` pool | Any OpenSandbox pool you run; not Daytona or Freestyle |
 

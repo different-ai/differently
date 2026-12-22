@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased] — on `pre-release`
 
+## [0.1.0-rc.13] — release candidate
+
 ### Added
 
 - **The SDKs are ready for npm and PyPI.** Each release now builds
@@ -49,8 +51,8 @@ All notable changes are recorded here. The format follows
 ### Changed
 
 - **The SDKs carry the release's version.** Both said `0.1.0` in every
-  candidate. They now name the release, `0.1.0-rc.12` or in Python's form
-  `0.1.0rc12`, in the package and in the `User-Agent` they send.
+  candidate. They now name the release, `0.1.0-rc.13` or in Python's form
+  `0.1.0rc13`, in the package and in the `User-Agent` they send.
 - **The website's first page is about sandboxes.** It has seven sections in
   place of thirteen. A picker takes where your code may run and what else you
   need, and shows the smallest setup, what it takes and what you can leave
