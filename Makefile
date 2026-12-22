@@ -188,6 +188,7 @@ e2e-down:
 #   make compose-lint          the part that needs no Docker (in `make verify`)
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
+#                              (COMPOSE_CHECK_FLAGS=--gvisor on a host with runsc)
 #   make up-check-built        `differently up` on this Docker host, with the
 #                              CLI and the image built from this checkout
 .PHONY: compose-check compose-check-built up-check-built ingress-check opensandbox-cluster-check
@@ -243,7 +244,7 @@ opensandbox-cluster-check:
 
 compose-check-built:
 	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null
-	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/compose/check.sh
+	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/compose/check.sh $(COMPOSE_CHECK_FLAGS)
 
 # The server image holds the CLI too, which runs on this host when that is
 # Linux. Elsewhere the CLI is built here.

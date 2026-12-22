@@ -657,3 +657,45 @@ func TestDeclaredNetworkFeaturesNeedTheirRuntimeSettings(t *testing.T) {
 	cfg["egress"] = "none"
 	check(true, "local-key")
 }
+
+func TestGVisorIsItsOwnIsolationAndTakesNoEgressSetting(t *testing.T) {
+	with := func(kv ...string) map[string]string {
+		cfg := map[string]string{"apiURL": "http://osb/v1", "isolation": "gvisor"}
+		for i := 0; i < len(kv); i += 2 {
+			cfg[kv[i]] = kv[i+1]
+		}
+		return cfg
+	}
+	// A features list cannot relabel gVisor or claim egress rules.
+	for name, cfg := range map[string]map[string]string{
+		"defaults": with(),
+		"listed":   with("features", "exec,isolation.microvm,isolation.container,network.egress-control"),
+	} {
+		o, err := FromConfig(cfg, api.TrustPrivate, "")
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		caps, _ := New(o).Capabilities(t.Context())
+		if !caps.Has(adapter.FeatureGVisor) || caps.Has(adapter.FeatureMicroVM) || caps.Has(adapter.FeatureContainer) || caps.Has(adapter.FeatureEgressControl) {
+			t.Errorf("%s: features %v", name, caps.Features)
+		}
+		if name == "defaults" && (caps.Has(adapter.FeatureSnapshotDisk) || caps.Has(adapter.FeatureFork) || !caps.Has(adapter.FeaturePauseResume)) {
+			t.Errorf("default features %v", caps.Features)
+		}
+		if iso := New(o).Info().Isolation; !strings.Contains(iso, "gVisor") || strings.Contains(strings.ToLower(iso), "microvm") {
+			t.Errorf("%s: isolation reported as %q", name, iso)
+		}
+	}
+	for name, cfg := range map[string]map[string]string{
+		"dns name":         with("dns", "dns.google"),
+		"egress none":      with("egress", "none"),
+		"egress public":    with("egress", "public"),
+		"egress allowlist": with("egress", "allowlist", "egressAllow", "pypi.org"),
+		"kubernetes":       with("runtime", "kubernetes"),
+		"fastsandbox":      with("runtime", "fastsandbox", "templateId", "fsb-1"),
+	} {
+		if _, err := FromConfig(cfg, api.TrustPrivate, ""); err == nil {
+			t.Errorf("%s accepted with isolation gvisor", name)
+		}
+	}
+}

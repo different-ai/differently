@@ -243,11 +243,15 @@ jobs:
   # created, used and deleted with the CLI in that image
   # (test/compose/check.sh). deep.yml also starts it with the published image.
   compose:
-    name: docker host stack (built image)
+    name: docker host stack (built image${{ matrix.gvisor && ', gVisor' || '' }})
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        gvisor: [false, true]
     steps:
       - uses: actions/checkout@v7
       - name: docker and compose versions
@@ -258,7 +262,16 @@ jobs:
       - name: set it up with differently up, and run a sandbox
         run: make up-check-built
       - name: start it with the server image built from this commit, and run a sandbox
+        if: ${{ !matrix.gvisor }}
         run: make compose-check-built
+      - name: install gVisor's runsc with the guide's commands
+        if: matrix.gvisor
+        run: |
+          test/compose/check.sh --runsc-install | bash -euxo pipefail
+          runsc --version
+      - name: start it with every sandbox under gVisor, and probe from inside
+        if: matrix.gvisor
+        run: make compose-check-built COMPOSE_CHECK_FLAGS=--gvisor
       - name: images the stack pulled
         if: always()
         run: docker image ls

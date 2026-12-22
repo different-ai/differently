@@ -288,16 +288,20 @@ func scenario(t *testing.T, a *Adapter, runtime string, step func(string)) {
 	}
 
 	step("files")
+	file := "/tmp/rec.bin"
+	if a.opts.Isolation == isolationGVisor {
+		file = "/var/tmp/rec.bin" // gVisor keeps /tmp in memory, so a fork lacks it
+	}
 	data := make([]byte, 8<<10)
 	for i := range data {
 		data[i] = byte(i * 7)
 	}
-	fatal("write file", a.WriteFile(ctx, in.Ref, "/tmp/rec.bin", data))
-	back, err := a.ReadFile(ctx, in.Ref, "/tmp/rec.bin")
+	fatal("write file", a.WriteFile(ctx, in.Ref, file, data))
+	back, err := a.ReadFile(ctx, in.Ref, file)
 	if err != nil || !bytes.Equal(back, data) {
 		t.Fatalf("read file: %d bytes, %v", len(back), err)
 	}
-	files, err := a.ListFiles(ctx, in.Ref, "/tmp")
+	files, err := a.ListFiles(ctx, in.Ref, filepath.Dir(file))
 	if err != nil || !slices.ContainsFunc(files, func(f api.FileInfo) bool { return strings.HasSuffix(f.Path, "/rec.bin") && f.Size == int64(len(data)) }) {
 		t.Fatalf("list files %+v %v", files, err)
 	}
@@ -316,7 +320,7 @@ func scenario(t *testing.T, a *Adapter, runtime string, step func(string)) {
 		}
 		step("start")
 		fatal("start", a.Start(ctx, in.Ref))
-		if back, err := a.ReadFile(ctx, in.Ref, "/tmp/rec.bin"); err != nil || !bytes.Equal(back, data) {
+		if back, err := a.ReadFile(ctx, in.Ref, file); err != nil || !bytes.Equal(back, data) {
 			t.Fatalf("file lost across stop/start: %v", err)
 		}
 	case "kubernetes": // no snapshot registry: accepted, never started
@@ -327,7 +331,7 @@ func scenario(t *testing.T, a *Adapter, runtime string, step func(string)) {
 		fatal("pause", err)
 		step("resume")
 		fatal("resume", a.Resume(ctx, in.Ref))
-		if back, err := a.ReadFile(ctx, in.Ref, "/tmp/rec.bin"); err != nil || !bytes.Equal(back, data) {
+		if back, err := a.ReadFile(ctx, in.Ref, file); err != nil || !bytes.Equal(back, data) {
 			t.Fatalf("file lost across pause/resume: %v", err)
 		}
 	}
@@ -344,7 +348,7 @@ func scenario(t *testing.T, a *Adapter, runtime string, step func(string)) {
 		step("fork")
 		fork, err := a.Create(ctx, adapter.CreateRequest{ID: recSandbox + "_fork", Installation: recInstallation, Resources: api.Resources{CPU: 1, MemoryMiB: 512}, FromSnapshot: snap.Ref, TTLSeconds: 900})
 		fatal("fork", err)
-		if back, err := a.ReadFile(ctx, fork.Ref, "/tmp/rec.bin"); err != nil || !bytes.Equal(back, data) {
+		if back, err := a.ReadFile(ctx, fork.Ref, file); err != nil || !bytes.Equal(back, data) {
 			t.Fatalf("fork does not carry the parent's file: %v", err)
 		}
 		fatal("delete fork", a.Delete(ctx, fork.Ref))

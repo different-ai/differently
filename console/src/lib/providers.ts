@@ -85,6 +85,7 @@ export const providerKinds: ProviderKind[] = [
         "label": "isolation",
         "choices": [
           "container",
+          "gvisor",
           "microvm"
         ]
       },
@@ -123,6 +124,10 @@ export const providerKinds: ProviderKind[] = [
       {
         "key": "egressAllow",
         "label": "egress allowlist (comma-separated hosts)"
+      },
+      {
+        "key": "dns",
+        "label": "DNS resolvers (gVisor only, comma-separated addresses)"
       },
       {
         "key": "useServerProxy",

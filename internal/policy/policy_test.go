@@ -503,3 +503,18 @@ func TestRequiredStorageRegionFiltersBeforePreferences(t *testing.T) {
 		t.Fatalf("explicit pool bypassed required co-location: %+v", got.Decision)
 	}
 }
+
+// OpenSandbox applies no network policy under gVisor, so its pool must not
+// count as public or as restricted.
+func TestGVisorPoolReportsUnknownEgress(t *testing.T) {
+	p := pool("local", api.TrustPrivate, 8, []string{adapter.FeatureExec, adapter.FeatureGVisor}, 0)
+	p.Pool.Adapter, p.Pool.Config = "opensandbox", map[string]string{"isolation": "gvisor"}
+	if got := RuntimeFor(p, nil); got.RuntimeClass != "docker" || got.Egress.Mode != api.EgressUnknown {
+		t.Fatalf("runtime %+v", got)
+	}
+	in := input(internal, nil, p)
+	in.Sandbox.Capabilities = []string{adapter.FeatureMicroVM}
+	if got := Decide(in); got.Err == nil {
+		t.Fatalf("gVisor satisfied a request for a microVM: %+v", got.Decision)
+	}
+}

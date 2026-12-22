@@ -25,6 +25,18 @@ All notable changes are recorded here. The format follows
   `up status` reports, and `up stop` keeps the records unless you add
   `--delete-data`. Scripts use flags and `--json`
   ([guide](docs/deploy/one-server.md#with-one-command)).
+- **Code you do not trust, on one Docker host without KVM.** With
+  `COMPOSE_PROFILES=gvisor`, the
+  [Compose file](docs/deploy/docker.md#for-code-you-do-not-trust-gvisor) runs
+  every sandbox under gVisor and blocks it from the other sandboxes, the
+  host, private networks and cloud metadata, with nftables rules on the host.
+  The internet is blocked too, until `SANDBOX_INTERNET_DNS` allows it. The
+  stack refuses to start if gVisor or the block is missing. CI runs it and
+  probes from inside a sandbox. OpenSandbox pools take `isolation: gvisor`,
+  offered as `isolation.gvisor` and never as a microVM; such a pool has no
+  egress rules by host name, and no snapshots or fork by default. The default
+  stack is unchanged: plain containers, which this work confirmed can run
+  commands in each other.
 - **Pick what you need.** [One page](docs/guides/pick-what-you-need.md) says
   what the smallest setup is for each need, what to add when a new need
   appears, what each piece requires and what you can do without, with three

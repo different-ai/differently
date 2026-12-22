@@ -219,6 +219,7 @@ test it then had.
 |---|---|---|---|
 | OpenSandbox 1.2.0 with the Docker runtime (Docker Compose on Colima, arm64) | Containers on one Docker host | **tested** (end-to-end suite: 14/14 on Colima, 2026-10-29; in CI each night on `pre-release` on x86_64) | Checks the API contract, not isolation: containers share the host kernel |
 | The same stack from published images, [`deploy/compose/compose.yaml`](docker.md) (GitHub-hosted Ubuntu runner, x86_64) | Containers on one Docker host | **tested in CI** on every pull request since 2026-11-18 (Docker Engine 29.4.2, Compose 5.1.3): the file started alone in an empty directory, one sandbox created, used and deleted | Sandbox ports are published on the bridge gateway only. Not run on Docker Desktop, Colima, rootless Docker, Podman or arm64; the full end-to-end suite runs on the row above, not on this file |
+| The same file [with gVisor and the network block](docker.md#for-code-you-do-not-trust-gvisor) (GitHub-hosted Ubuntu runner, x86_64) | gVisor containers on one Docker host | **tested in CI** on every pull request that changes code since 2026-12-21: the kernel a sandbox sees, exit codes, pause and resume, and connection attempts from inside a sandbox | [What has run and what has not](docker.md#what-has-run). Nobody has tried to break out of gVisor for it |
 | Single-node k3s on an Azure VM, Differently's chart plus OpenSandbox's charts | OpenSandbox Kubernetes runtime (pods) | **tested** (end-to-end suite 14/14, 2026-10-29; not run since) | [single-vm.md](single-vm.md). Stop/start, snapshots, fork, port URLs and egress need the [Kubernetes runtime setup](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress) |
 | Any conformant Kubernetes 1.29+, Differently's chart plus an OpenSandbox server | Whatever OpenSandbox runs | documented | [kubernetes.md](kubernetes.md); a two-node k3s cluster ran on Azure ([azure-vms.md](azure-vms.md)); node drains not yet run, and of the managed clusters only GKE, on 2026-12-04 and 2026-12-10, where sandboxes ran and the end-to-end suite did not ([December 4](../stacks/verification.md#run-on-google-cloud-december-4-2026), [December 10](../../test/opensandbox/README.md#the-same-path-on-gke-december-10-2026), [POC 12](../proof-of-concepts.md#poc-12-opensandbox-kubernetes-runtime)) |
 | OpenSandbox Fast Sandbox on KVM nodes | Firecracker microVMs | **ran live** on Azure (nested KVM), 2026-10-29: single-node k3s on Standard_D8s_v6, then two-node k3s with a Standard_D16s_v6 KVM node ([azure-vms.md](azure-vms.md)) | Recorded adapter scenario, the end-to-end suite on the microVM pool (14 of the 18 tests it then had ran, and passed), and Workbot's desktop through OpenWork's runner; node drains, bare metal and isolation probes not run. Needs an XFS reflink state root with room ([pools guide](../guides/opensandbox-pools.md#measured-on-a-workbot-desktop)). [POC 11](../proof-of-concepts.md#poc-11-fast-sandbox-through-the-adapter), [backlog E18](../backlog.md#e18-fast-sandbox-spike) |
@@ -243,7 +244,9 @@ test it then had.
 Differently does not isolate sandboxes itself. Isolation and network egress
 come from each pool's runtime: with OpenSandbox's Docker or Kubernetes
 runtime, sandboxes are containers that share the host kernel; Fast Sandbox
-gives each one a Firecracker microVM. That path has run with Differently
+gives each one a Firecracker microVM, and
+[gVisor](docker.md#for-code-you-do-not-trust-gvisor) puts a user-space kernel
+between a container and the host. Fast Sandbox has run with Differently
 (Azure, nested KVM), but no isolation probes have been run through it, so
 treat a pool's isolation as declared. Whoever
 operates the OpenSandbox server and its hosts (and any cloud or external

@@ -7,6 +7,10 @@
 #
 #   test/compose/check.sh                  the published image the file names
 #   test/compose/check.sh --sqlite         exercise the SQLite store on the same volume
+#   test/compose/check.sh --gvisor         every sandbox under gVisor and cut off
+#                                          (COMPOSE_PROFILES=gvisor), with probes
+#                                          from inside; the host needs runsc
+#   test/compose/check.sh --runsc-install  print the guide's commands for runsc
 #   test/compose/check.sh --static         only the checks that need no Docker
 #   test/compose/check.sh --default-image  print the image the file names
 #
@@ -31,6 +35,17 @@ default_image=$(sed -n 's/^ *image: "\${DIFFERENTLY_IMAGE:-\([^}]*\)}:\${DIFFERE
 [ -n "$default_image" ] || fail "cannot read the default image from $file"
 if [ "${1:-}" = "--default-image" ]; then
 	echo "$default_image"
+	exit 0
+fi
+
+if [ "${1:-}" = "--runsc-install" ]; then
+	block=$(awk '
+		/<!-- test\/compose\/check.sh --runsc-install prints the next block -->/ { want = 1; next }
+		want && /^```/ { fence++; next }
+		want && fence == 1 { print }
+		fence == 2 { exit }' "$guide")
+	[ -n "$block" ] || fail "cannot find the runsc commands in $guide"
+	printf '%s\n' "$block"
 	exit 0
 fi
 
@@ -87,6 +102,9 @@ image=${DIFFERENTLY_IMAGE:-${default_image%:*}}:${DIFFERENTLY_VERSION:-${default
 bind=${DIFFERENTLY_BIND:-127.0.0.1}
 port=${DIFFERENTLY_PORT:-8080}
 publish=${SANDBOX_PUBLISH_HOST:-${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}}
+gvisor=
+[ "${1:-}" != "--gvisor" ] || gvisor=1
+unset COMPOSE_PROFILES SANDBOX_INTERNET_DNS
 # Only the generated .env may supply these.
 unset DIFFERENTLY_BOOTSTRAP_TOKEN DIFFERENTLY_SECRETS_KEY OPENSANDBOX_API_KEY
 # The file names its project `differently`, which is also the project of a
@@ -100,6 +118,7 @@ unset COMPOSE_FILE
 work=$(mktemp -d)
 started=
 id=
+peer=
 before=
 cleanup() {
 	status=$?
@@ -111,7 +130,7 @@ cleanup() {
 			docker compose logs --no-color --tail 200 || true
 			# A sandbox is a container beside the stack: do not leave it behind.
 			# Delete is asynchronous, so wait for the container before the stack goes.
-			if [ -n "$id" ] && cli sandbox delete "$id" >/dev/null 2>&1; then
+			if [ -n "$id" ] && cli sandbox delete "$id" $peer >/dev/null 2>&1; then
 				tries=0
 				while [ -n "$(sandbox_bindings)" ] && [ "$tries" -lt 15 ]; do
 					tries=$((tries + 1))
@@ -184,6 +203,10 @@ case $again in
 esac
 [ "$written" = "$(cksum <.env)" ] || fail "a second run of the guide's commands changed .env"
 
+if [ -n "$gvisor" ]; then
+	echo "COMPOSE_PROFILES=gvisor" >>.env
+fi
+
 step "docker compose up -d --wait"
 started=1
 docker compose up -d --wait --wait-timeout 300
@@ -244,6 +267,94 @@ if printf '%s\n' "$bindings" | grep -v "^$publish:" >/dev/null; then
 	fail "a sandbox port is published on an address other than $publish"
 fi
 
+# probe SANDBOX HOST:PORT... prints, for each target, what a TCP connection
+# from inside the sandbox met: open, refused (it reached a machine) or blocked
+# (no answer; "no route" is what a sandbox sees when its neighbour's address
+# does not resolve on the bridge).
+probe() {
+	from=$1
+	shift
+	cli sandbox exec "$from" -- bash -c '
+		for t in "$@"; do
+			(
+				said=$(timeout 6 bash -c "exec 3<>/dev/tcp/${t%:*}/${t##*:}" 2>&1)
+				case $?:$said in
+				0:*) r=open ;;
+				124:* | *"No route to host"*) r=blocked ;;
+				*"Connection refused"*) r=refused ;;
+				*) r="unclear: $said" ;;
+				esac
+				echo "$t $r"
+			) &
+		done
+		wait' probe "$@"
+}
+if [ -n "$gvisor" ]; then
+	step "the sandbox runs under gVisor, and is reported as gVisor and nothing else"
+	cli sandbox exec "$id" -- cat /proc/version | grep -i gvisor || fail "the sandbox's kernel is not gVisor's"
+	new_containers() { docker ps -q --filter network=differently-sandboxes; }
+	[ "$(docker inspect -f '{{.HostConfig.Runtime}}' "$(new_containers)")" = runsc ] || fail "the sandbox's container does not use runsc"
+	report=$(cli capabilities -o json)
+	printf '%s\n' "$report" | grep -o '"isolation\.[a-z]*"' | sort -u
+	[ "$(printf '%s\n' "$report" | grep -o '"isolation\.[a-z]*"' | sort -u)" = '"isolation.gvisor"' ] || fail "the pool reports another isolation"
+	for feature in network.egress-control snapshots.disk fork; do
+		! printf '%s\n' "$report" | grep -q "\"$feature\"" || fail "the pool offers $feature"
+	done
+	cli admin trust-report | grep -i 'gvisor' || fail "the trust report does not say gVisor"
+
+	step "exit codes, separate output streams, and pause and resume with a process kept"
+	code=0
+	out=$(cli sandbox exec "$id" -- sh -c 'printf "a\nb"; echo err >&2; exit 7' 2>err.txt) || code=$?
+	[ "$code" = 7 ] && [ "$out" = "$(printf 'a\nb')" ] && [ "$(cat err.txt)" = err ] || fail "exit $code, output '$out', errors '$(cat err.txt)'"
+	cli sandbox exec "$id" -- sh -c 'nohup sleep 600 >/dev/null 2>&1 & echo $! >/tmp/pid'
+	cli sandbox pause "$id" >/dev/null
+	cli sandbox resume "$id" >/dev/null
+	cli sandbox exec "$id" -- sh -c 'kill -0 $(cat /tmp/pid)' || fail "the process did not survive a pause"
+
+	step "from one sandbox: the other, the host, the stack, metadata, the internet"
+	first=$(new_containers)
+	peer=$(cli --project "$project" sandbox create --wait -o json | first_id sbx)
+	[ -n "$peer" ] || fail "the second sandbox did not start"
+	second=$(new_containers | grep -v "$first")
+	peer_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "differently-sandboxes").IPAddress}}' "$second")
+	gateway=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' differently-sandboxes)
+	own() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q "$1")"; }
+	private="$peer_ip:44772 $(docker port "$second" 44772/tcp | head -n 1) $gateway:22 $publish:22 $(own opensandbox-server):8090 $(own server):8080 169.254.169.254:80 168.63.129.16:80 10.0.0.1:80"
+	# The control: the port is there, from inside the peer itself.
+	[ "$(probe "$peer" 127.0.0.1:44772)" = "127.0.0.1:44772 open" ] || fail "the probe cannot see an open port"
+	all_blocked() {
+		probed=$(probe "$@")
+		printf '%s\n' "$probed"
+		shift
+		[ "$(printf '%s\n' "$probed" | grep -c ' blocked$')" = "$#" ] || fail "a sandbox reaches something it must not"
+	}
+	# shellcheck disable=SC2086 # a list of targets
+	all_blocked "$id" $private 1.1.1.1:443 8.8.8.8:53
+
+	step "rules someone flushed come back"
+	docker compose exec -T sandbox-firewall nft delete table inet differently_sandboxes
+	tries=0
+	until docker compose exec -T sandbox-firewall nft list chain inet differently_sandboxes input >/dev/null 2>&1; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 15 ] || fail "the rules did not come back"
+		sleep 1
+	done
+	# shellcheck disable=SC2086
+	all_blocked "$id" $private 1.1.1.1:443
+
+	step "SANDBOX_INTERNET_DNS opens the public internet and nothing else"
+	echo "SANDBOX_INTERNET_DNS=1.1.1.1" >>.env
+	docker compose up -d --wait --wait-timeout 120
+	online=$(cli --project "$project" sandbox create --wait -o json | first_id sbx)
+	[ -n "$online" ] || fail "a sandbox with internet access did not start"
+	[ "$(probe "$online" example.com:443)" = "example.com:443 open" ] || fail "no internet access by name"
+	echo "example.com:443 open"
+	# shellcheck disable=SC2086
+	all_blocked "$online" $private
+	cli sandbox delete "$online" "$peer"
+	peer=
+fi
+
 cli sandbox delete "$id"
 tries=0
 while [ -n "$(sandbox_bindings)" ]; do
@@ -255,7 +366,9 @@ echo "deleted, and its container is gone"
 
 step "no database runs, and the records are in a volume"
 services=$(docker compose config --services | sort | tr '\n' ' ')
-[ "$services" = "opensandbox-server server " ] || fail "the stack has other services than the two it documents: $services"
+want="opensandbox-server server "
+[ -z "$gvisor" ] || want="opensandbox-server sandbox-check sandbox-firewall server "
+[ "$services" = "$want" ] || fail "the stack has other services than it documents: $services"
 docker compose exec -T server differently-server version >/dev/null
 docker volume inspect "${COMPOSE_PROJECT_NAME}_differently-data" >/dev/null || fail "the differently-data volume is missing"
 # The start line is JSON in the container and text on a terminal.

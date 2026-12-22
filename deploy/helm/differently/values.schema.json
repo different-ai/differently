@@ -128,7 +128,7 @@
               "config": {
                 "required": ["apiURL"],
                 "properties": {
-                  "isolation": {"enum": ["", "container", "microvm"]},
+                  "isolation": {"enum": ["", "container", "gvisor", "microvm"]},
                   "useServerProxy": {"enum": ["true", "false"]},
                   "lineEndings": {"enum": ["kept", "stripped"]},
                   "runtime": {"enum": ["docker", "kubernetes", "fastsandbox"]},
@@ -263,7 +263,7 @@
         },
         "image": {"type": "string"},
         "templateId": {"type": "string"},
-        "isolation": {"type": "string", "enum": ["container", "microvm"]},
+        "isolation": {"type": "string", "enum": ["container", "gvisor", "microvm"]},
         "features": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9.-]*$"}},
         "useServerProxy": {"type": ["boolean", "null"]},
         "lineEndings": {"type": "string", "enum": ["", "kept", "stripped"]},

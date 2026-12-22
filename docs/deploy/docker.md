@@ -33,15 +33,16 @@ which has no isolation, and before a server for a team
 
 Know what you are getting:
 
-- Sandboxes are containers on Docker's default bridge network. They share
-  the host's kernel and can reach the internet and each other.
-- That includes each other's control port, which has no authentication:
-  code in one sandbox could run commands in another, whatever organization
-  or project either belongs to. This follows from how OpenSandbox's Docker
-  runtime is set up here and has not been tested. Use this stack to try the
-  real thing and for code you trust. It is not a boundary for code you do
-  not trust; for that, see the microVM runtime in
-  [OpenSandbox pools](../guides/opensandbox-pools.md).
+- As downloaded, sandboxes are plain containers on Docker's default bridge
+  network. They share the host's kernel, and each can reach the others, the
+  host's own services, the cloud's metadata address and the internet.
+- That includes each other's control port, which has no authentication: code
+  in one sandbox can run commands in another, whatever organization or
+  project either belongs to. Tested on 2026-12-21: it does. Use the stack
+  this way to try the real thing and for code you trust.
+- For code you do not trust, such as code an AI wrote, turn on
+  [gVisor and the network block](#for-code-you-do-not-trust-gvisor) before
+  you create sandboxes. It needs one more package on the host and no KVM.
 - The OpenSandbox container holds the Docker socket, so whoever controls it
   controls this Docker host. Do not run this next to containers that must
   stay out of its reach.
@@ -150,6 +151,129 @@ docker compose exec server differently sandbox delete <sandbox-id>
 
 While a sandbox runs, `docker ps` shows it as a container of its own.
 
+## For code you do not trust: gVisor
+
+One setting runs every sandbox under [gVisor](https://gvisor.dev/) and cuts
+it off from the network. The machine does not need KVM. It must be a Linux
+host with nftables, and you need root on it once.
+
+> **In releases after `v0.1.0-rc.12`.** The server in that release
+> does not know the setting and refuses to start with it. Until the next one,
+> build the server image from a checkout of `pre-release` with
+> `docker build -f build/server.Dockerfile -t differently-local:dev .`,
+> then put `DIFFERENTLY_IMAGE=differently-local` and
+> `DIFFERENTLY_VERSION=dev` in `.env`.
+
+**1. Install gVisor's `runsc`** and register it with Docker. This is for
+Debian and Ubuntu; gVisor's guide has
+[other systems](https://gvisor.dev/docs/user_guide/install/). The last
+command restarts Docker, which stops the containers running on this host:
+
+<!-- test/compose/check.sh --runsc-install prints the next block -->
+```bash
+curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" |
+  sudo tee /etc/apt/sources.list.d/gvisor.list
+sudo apt-get update && sudo apt-get install -y runsc
+sudo runsc install
+sudo systemctl restart docker
+```
+
+**2. Turn it on.** Delete the sandboxes you have first: a sandbox keeps the
+runtime it was created with, so an older one stays a plain container.
+
+```bash
+echo 'COMPOSE_PROFILES=gvisor' >> .env
+docker compose up -d --wait
+```
+
+If `runsc` is missing, or a check container finds that it can reach the host,
+OpenSandbox does not start.
+
+**3. See that it is on.** Create a sandbox as in
+[step 4](#4-run-a-first-sandbox) and ask for its kernel:
+
+```bash
+docker compose exec server differently sandbox exec <sandbox-id> -- cat /proc/version
+```
+
+It answers `Linux version 4.19.0-gvisor`. `differently capabilities` lists
+`isolation.gvisor` for the pool, and a request can insist on it:
+`sandbox create --capability isolation.gvisor`.
+
+### Give sandboxes the internet, or not
+
+Sandboxes have no internet access until you choose it. To allow it, name the
+DNS resolver they should ask:
+
+```bash
+echo 'SANDBOX_INTERNET_DNS=1.1.1.1' >> .env
+docker compose up -d --wait
+```
+
+This is one choice for the whole pool. Sandboxes can then connect to any
+public address, so code in one can send out whatever it can read. The other
+sandboxes, the host and private networks stay blocked. The resolver must be
+a public address, because private ones are blocked too. The setting reaches
+the DNS of new sandboxes only, and their image must run as root; delete the
+ones made before it. Removing the setting stops new connections; one that is
+already open continues until it ends or you delete the sandbox.
+
+### What protects what
+
+| | What it does | What it does not do |
+|---|---|---|
+| **gVisor** | Answers the sandbox's system calls from a kernel of its own that runs as an ordinary program, so code in the sandbox does not call the host's kernel directly | It is not a virtual machine, and a flaw in gVisor itself is still a way out. It does not block any network path: without the rules below, a gVisor sandbox reached everything a plain container does |
+| **The network block** (`sandbox-firewall`) | Drops connections from a sandbox to other sandboxes, this host, the other containers, private and link-local addresses, cloud metadata and, unless you allow it, the internet. The rules are nftables on the host, outside the sandbox, and are put back if something flushes them | It does not filter by host name. With internet on, it does not stop access to your own services that have public addresses. It does not block programs on this host, or its other containers, from connecting to a sandbox |
+
+What nothing here does: the disk a sandbox writes has no limit, OpenSandbox
+still holds the Docker socket, and side channels between programs on one
+processor remain. For a sandbox with a kernel behind hardware virtualization,
+use a [microVM pool](../guides/opensandbox-pools.md#fast-sandbox-runtime-microvms-pause-with-memory-native-idle)
+or Freestyle.
+
+### What you lose
+
+- **Snapshots and fork.** The pool does not offer them. OpenSandbox refuses
+  them under gVisor's normal settings. With
+  `sudo runsc install -- --overlay2=none` they work, but the copy lacks what
+  was in `/tmp`, which gVisor keeps in memory. If that suits you, add
+  `features: exec,exec.stream,files,lifecycle.pause-resume,snapshots.disk,fork`
+  to the pool's `config` in the Compose file.
+- **Egress rules by host name.** OpenSandbox's `egress` setting does not work
+  under gVisor, so the pool refuses it and never offers
+  `network.egress-control`. A request with `--allow-egress` is not placed
+  here, even with the internet blocked: Differently cannot see the host's
+  rules, so it reports the pool's egress as unknown.
+- **Some speed and compatibility.** gVisor does not implement every system
+  call, and programs that make many of them run slower. Not measured here.
+
+### What has run
+
+On GitHub-hosted Ubuntu runners (x86_64, Docker Engine 29.4.2, `runsc`
+release-20261221.0) on 2026-12-21, and in CI on every pull request that
+changes code: this file with `COMPOSE_PROFILES=gvisor`, commands with their
+output and exit codes, files, pause and resume with a process kept, delete,
+and connection attempts from inside a sandbox to another sandbox, its control
+port, the host, both of the stack's containers, metadata, a private address
+and the internet, with internet access off and on. Run by hand there, not in
+CI: turning gVisor on in a running stack, a restart of Docker, a missing
+`runsc`, and snapshots and fork with `--overlay2=none`. Nobody has tried to break
+out of gVisor for this page. Not run: arm64, a reboot of the host, Colima,
+Docker Desktop, rootless Docker, Podman, and hosts with `firewalld` or `ufw`
+on.
+
+### Turn it off
+
+Delete the sandboxes, remove the two settings from `.env`, and run
+`docker compose up -d --wait --remove-orphans`. The rules match only the
+sandboxes' own network, and stay until you remove them or reboot:
+
+```bash
+sudo nft delete table inet differently_sandboxes
+sudo nft delete table bridge differently_sandboxes
+```
+
 ## Use it from your machine
 
 The API is at <http://localhost:8080> and the dashboard at
@@ -168,9 +292,10 @@ The [quickstart's longer tour](../guides/quickstart.md#a-longer-tour) and the
 SDKs work the same against this stack. The operator key can do everything,
 so give applications a key limited to one project:
 [organization onboarding](../guides/organization-onboarding.md). A key
-limits what its holder can ask the API for. On this stack it does not keep
-sandboxes apart: as said at the top, code in one sandbox could run commands
-in a sandbox of another project.
+limits what its holder can ask the API for. It does not keep plain
+containers apart: as said at the top, code in one sandbox can run commands in
+a sandbox of another project, unless you turn on
+[gVisor and the network block](#for-code-you-do-not-trust-gvisor).
 
 From another machine, tunnel to it (`ssh -L 8080:localhost:8080 <host>`)
 instead of publishing the port. To serve a team, put a TLS proxy in front of
@@ -219,6 +344,8 @@ Add these to `.env`, then run `docker compose up -d --force-recreate`:
 | `DIFFERENTLY_BIND` | `127.0.0.1` | Host address the API is published on |
 | `DIFFERENTLY_PORT` | `8080` | Host port of the API |
 | `SANDBOX_BRIDGE_GATEWAY` | `172.17.0.1` | Docker host bridge gateway used by OpenSandbox to reach sandbox ports |
+| `COMPOSE_PROFILES` | none | `gvisor` runs sandboxes [under gVisor, with the network block](#for-code-you-do-not-trust-gvisor) |
+| `SANDBOX_INTERNET_DNS` | none | With gVisor: allows the public internet, and is the address of the resolver sandboxes ask |
 | `SANDBOX_PUBLISH_HOST` | value of `SANDBOX_BRIDGE_GATEWAY` | Host address sandbox ports are published on |
 
 A variable exported in your shell wins over the same name in `.env`. The
@@ -291,6 +418,8 @@ start on an empty store, with the old records out of sight.
 | The `server` container cannot publish port 8080 | Something else uses it: set `DIFFERENTLY_PORT` |
 | A sandbox fails to start with a Docker error about publishing a port | Another bridge address: set `SANDBOX_PUBLISH_HOST` as above |
 | The stack is healthy but a sandbox never becomes ready | OpenSandbox cannot reach the sandbox's published ports. On Colima or Docker Desktop, see [Docker in a VM](#docker-in-a-vm-colima-docker-desktop). On Linux, a firewall that denies incoming connections by default, such as ufw, may block the stack's containers from reaching ports 40000 to 60000 on the bridge gateway. Check the host firewall separately |
+| `unknown or invalid runtime name: runsc` | `COMPOSE_PROFILES=gvisor` is set and Docker does not know `runsc`: [install it](#for-code-you-do-not-trust-gvisor) and restart Docker |
+| `sandbox-check` fails | It says what it could reach, or that it does not run under gVisor: `docker compose logs sandbox-check sandbox-firewall` |
 | The `server` container exits and its log says the file store cannot write `/var/lib/differently/store` | The `differently-data` volume belongs to another user, usually because it was created by hand or by an image older than `0.1.0-alpha.8`: remove the volume (`docker compose down -v`) and start again |
 
 `docker compose logs server` and `docker compose logs opensandbox-server`

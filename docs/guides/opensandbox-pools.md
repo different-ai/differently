@@ -56,7 +56,7 @@ opensandbox:
     maxConcurrency: 50        # 0 means no limit beyond quotas
   image: ""                   # empty means ubuntu:24.04; a request's template overrides it
   # templateId: fsb-...       # a Fast Sandbox template instead of an image
-  isolation: container        # container (Docker/Kubernetes runtime) or microvm (Fast Sandbox)
+  isolation: container        # container (Docker/Kubernetes runtime), gvisor (Docker runtime with runsc) or microvm (Fast Sandbox)
   features: []                # empty means the adapter defaults (below)
   useServerProxy: true        # exec and files through the server's proxy
   existingSecret: opensandbox-api-key   # the server's api_key; or set apiKey inline
@@ -92,7 +92,7 @@ pools:
     config:
       apiURL: http://opensandbox-server.opensandbox-system.svc/v1
       image: ubuntu:24.04     # default image URI (a sandbox template overrides it)
-      isolation: container    # container (Docker/Kubernetes runtime) or microvm (Fast Sandbox)
+      isolation: container    # container (Docker/Kubernetes runtime), gvisor (Docker runtime with runsc) or microvm (Fast Sandbox)
       # templateId: fsb-...   # Fast Sandbox template instead of an image
       # features: exec,exec.stream,files   # Kubernetes runtime without a snapshot registry
       # useServerProxy: "true"
@@ -111,7 +111,8 @@ Configuration is rejected when:
 
 - `trust` is missing (Differently cannot tell who operates the server);
 - `config.apiURL` is missing;
-- `isolation` is not `container` or `microvm`;
+- `isolation` is not `container`, `gvisor` or `microvm`;
+- `isolation: gvisor` comes with `egress` or with a runtime other than `docker`;
 - `runtime: fastsandbox` has no `templateId`, sets `isolation: container`, or
   sets `ports: signed`.
 
@@ -144,11 +145,49 @@ other's live sandboxes alone, but it adds no isolation.
 
 The adapter's default features are `exec`, `exec.stream`, `files`,
 `lifecycle.pause-resume`, `snapshots.disk` and `fork`, plus
-`isolation.container` or `isolation.microvm` from `isolation`. Setting
+`isolation.container`, `isolation.gvisor` or `isolation.microvm` from
+`isolation`. With `isolation: gvisor` the defaults leave out `snapshots.disk`
+and `fork` ([why](#gvisor-on-the-docker-runtime)). Setting
 `features` replaces the list. A feature backed by an adapter method the
 OpenSandbox adapter lacks is dropped, so stop/start cannot be added this way;
 the adapter derives `network.egress-control`, `ports.local` and `ports.expose`
 from its network settings. Declare `gpu` only if the runtime provides it.
+
+## gVisor on the Docker runtime
+
+OpenSandbox can run every sandbox of a Docker-runtime server under gVisor.
+[One Docker host](../deploy/docker.md#for-code-you-do-not-trust-gvisor) sets
+all of this up with one setting. For a server you configure yourself:
+
+```toml
+[secure_runtime]
+type = "gvisor"
+docker_runtime = "runsc"     # the server refuses to start if Docker lacks it
+```
+
+```yaml
+      isolation: gvisor
+      # dns: 1.1.1.1         # see below
+```
+
+- **One server, one runtime.** The setting is server-wide, so plain and
+  gVisor sandboxes need two OpenSandbox servers and two pools.
+- **gVisor blocks no network.** `egress` is refused, because OpenSandbox's
+  rules need nftables inside the sandbox, which gVisor lacks. Block traffic on
+  the host. The `sandbox-firewall` service in
+  [`compose.yaml`](../../deploy/compose/compose.yaml) is a working example. A
+  Docker network with `enable_icc=false` is not enough: a sandbox still
+  reached its neighbour through the port published on the host.
+- **`dns`** is a comma list of resolver addresses that the adapter writes to
+  each sandbox's `/etc/resolv.conf`. On a Docker network of your own, Docker
+  points containers at `127.0.0.11`, which does not answer inside gVisor.
+  The image must run as root.
+- **Snapshots and fork** need `runsc` installed with `--overlay2=none`, and
+  leave out `/tmp`. List them in `features` to offer them.
+
+Run on 2026-12-21 with OpenSandbox 1.2.0 on x86_64
+([recorded](../../test/opensandbox/README.md#recordings-replayed-without-a-server)).
+gVisor on OpenSandbox's Kubernetes runtime has not been run and is refused.
 
 ## Kubernetes runtime: snapshot registry, signed ports and egress
 
@@ -360,8 +399,9 @@ Gaps found running Workbot's desktop:
 
 - **Isolation is the runtime's.** Differently reports each pool's declared
   isolation in the trust report but does not enforce or detect it. The Docker
-  and Kubernetes runtimes run containers that share the host kernel; only
-  Fast Sandbox gives each sandbox a microVM. Declare what you deployed.
+  and Kubernetes runtimes run containers that share the host kernel. gVisor on
+  the Docker runtime puts a user-space kernel in between; only Fast Sandbox
+  gives each sandbox a microVM. Declare what you deployed.
 - **Egress is a pool setting.** `egress: none` or `allowlist` (with
   `egressAllow`) sends OpenSandbox's network policy with every sandbox, and
   the pool advertises `network.egress-control`. Docker and Kubernetes need the

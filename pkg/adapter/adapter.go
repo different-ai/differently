@@ -54,7 +54,10 @@ const (
 	FeatureArchARM64        = "arch.arm64"
 	FeatureMicroVM          = "isolation.microvm"
 	FeatureContainer        = "isolation.container"
-	FeatureNoIsolation      = "isolation.none"
+	// FeatureGVisor: containers whose system calls gVisor's user-space kernel
+	// handles instead of the host's. Neither a plain container nor a microVM.
+	FeatureGVisor      = "isolation.gvisor"
+	FeatureNoIsolation = "isolation.none"
 )
 
 // Well-known labels adapters attach to backend resources so the reconciler can

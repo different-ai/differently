@@ -231,8 +231,9 @@ opensandbox:
   # Required with runtime: fastsandbox.
   templateId: ""
   # Isolation the runtime provides, reported in the trust report:
-  # container (Docker or Kubernetes runtime; shares the host kernel) or
-  # microvm (Fast Sandbox). Differently does not enforce it.
+  # container (Docker or Kubernetes runtime; shares the host kernel), gvisor
+  # (Docker runtime with [secure_runtime] type = "gvisor"; egress must stay
+  # empty) or microvm (Fast Sandbox). Differently does not enforce it.
   isolation: container
   # Capabilities to advertise. Empty uses the adapter defaults: exec,
   # exec.stream, files, lifecycle.pause-resume, snapshots.disk, fork. On the

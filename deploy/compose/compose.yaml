@@ -37,22 +37,53 @@
 #   DIFFERENTLY_PORT      host port of the API (8080)
 #   SANDBOX_PUBLISH_HOST  host address sandbox ports are published on: the
 #                         gateway of Docker's default bridge (172.17.0.1)
+#
+# For code you do not trust, run every sandbox under gVisor and cut it off from
+# the other sandboxes, this host and private networks. Install gVisor's runsc
+# first, as the guide says, then add to `.env`:
+#
+#   COMPOSE_PROFILES=gvisor        turns all of it on
+#   SANDBOX_INTERNET_DNS=1.1.1.1   optional: lets sandboxes reach public
+#                                  internet addresses, and names the resolver
+#                                  they ask. Without it they reach nothing
 name: differently
 
 services:
   opensandbox-server:
     image: opensandbox/server:release-1.2.0
     restart: unless-stopped
+    # With gVisor, start only once sandbox-firewall has put its rules in place
+    # since this machine booted: after a reboot Docker starts containers in no
+    # particular order.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if grep -q '^type = "gvisor"' /etc/opensandbox/config.toml; then
+          until [ "$$(cat /run/sandbox-firewall/boot 2>/dev/null)" = "$$(cat /proc/sys/kernel/random/boot_id)" ]; do
+            echo "waiting for sandbox-firewall"
+            sleep 1
+          done
+        fi
+        exec opensandbox-server --config /etc/opensandbox/config.toml
     extra_hosts:
       - "host.docker.internal:${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}"
     environment:
       SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      # Read by nothing: Compose recreates a container when its environment
+      # changes, but not when only the text of its config does.
+      SANDBOX_SETTINGS: "${COMPOSE_PROFILES:-} ${SANDBOX_INTERNET_DNS:-}"
       OPENSANDBOX_SERVER_API_KEY: "${OPENSANDBOX_API_KEY:?create .env first, as described at the top of compose.yaml}"
     configs:
       - source: opensandbox
         target: /etc/opensandbox/config.toml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - sandbox-firewall:/run/sandbox-firewall:ro
+    depends_on:
+      sandbox-check:
+        condition: service_completed_successfully
+        required: false # it runs only with the gvisor profile
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
       interval: 5s
@@ -72,6 +103,8 @@ services:
       # For the CLI in this image (`docker compose exec server differently ...`)
       # and for the health check below. The same value as the bootstrap token.
       DIFFERENTLY_API_KEY: "${DIFFERENTLY_BOOTSTRAP_TOKEN}"
+      # Recreates this container too when the sandbox settings change.
+      SANDBOX_SETTINGS: "${COMPOSE_PROFILES:-} ${SANDBOX_INTERNET_DNS:-}"
     configs:
       - source: differently
         target: /etc/differently/config.yaml
@@ -91,7 +124,128 @@ services:
       start_period: 60s
       start_interval: 2s
 
+  # --- Only with COMPOSE_PROFILES=gvisor --------------------------------------
+
+  # Blocks what sandboxes may open connections to, in an nftables table of its
+  # own on this host, next to Docker's rules. It matches the sandboxes' bridge
+  # only. Answers to connections made to a sandbox pass, which is how
+  # OpenSandbox reaches it. The rules stay if this container stops; to remove
+  # them: `nft delete table inet differently_sandboxes` and the same for
+  # `bridge differently_sandboxes`.
+  sandbox-firewall:
+    profiles: [gvisor]
+    image: opensandbox/egress:release-1.2.0 # for its nft
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    environment:
+      INTERNET: "${SANDBOX_INTERNET_DNS:-}"
+    volumes:
+      - sandbox-firewall:/run/sandbox-firewall
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /run/sandbox-firewall/boot
+        last=drop
+        [ -z "$$INTERNET" ] || last=accept
+        cat >/tmp/rules <<EOF
+        table inet differently_sandboxes
+        delete table inet differently_sandboxes
+        table inet differently_sandboxes {
+          chain input {
+            type filter hook input priority -10; policy accept;
+            iifname "dly-sandboxes" ct state established,related accept
+            iifname "dly-sandboxes" drop
+          }
+          chain forward {
+            type filter hook forward priority -10; policy accept;
+            iifname "dly-sandboxes" ct state established,related accept
+            iifname "dly-sandboxes" meta nfproto ipv6 drop
+            iifname "dly-sandboxes" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } drop
+            iifname "dly-sandboxes" $$last
+          }
+        }
+        table bridge differently_sandboxes
+        delete table bridge differently_sandboxes
+        table bridge differently_sandboxes {
+          chain forward {
+            type filter hook forward priority -10; policy accept;
+            meta ibrname "dly-sandboxes" drop
+          }
+        }
+        EOF
+        nft -f /tmp/rules
+        cat /proc/sys/kernel/random/boot_id >/run/sandbox-firewall/boot
+        echo "sandbox network rules are in place, internet: $$last"
+        trap 'exit 0' TERM INT
+        # Put them back if something on the host flushes nftables.
+        while sleep 5 & wait $$!; do
+          if ! nft list chain inet differently_sandboxes forward >/dev/null 2>&1 ||
+            ! nft list chain inet differently_sandboxes input >/dev/null 2>&1 ||
+            ! nft list chain bridge differently_sandboxes forward >/dev/null 2>&1; then
+            echo "the rules were gone: putting them back"
+            nft -f /tmp/rules
+          fi
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "nft list chain inet differently_sandboxes forward && nft list chain inet differently_sandboxes input && nft list chain bridge differently_sandboxes forward && test -s /run/sandbox-firewall/boot"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  # Runs once at each start, as a sandbox would: under runsc, on the sandboxes'
+  # network. OpenSandbox starts only if this finds itself under gVisor and
+  # blocked. A refused connection counts as a failure, because the attempt
+  # reached something; only no answer or no route means blocked.
+  sandbox-check:
+    profiles: [gvisor]
+    image: opensandbox/egress:release-1.2.0 # for its python
+    runtime: runsc
+    networks: [sandboxes]
+    cap_drop: [ALL]
+    environment:
+      BRIDGE: "${SANDBOX_BRIDGE_GATEWAY:-172.17.0.1}"
+      INTERNET: "${SANDBOX_INTERNET_DNS:-}"
+    depends_on:
+      sandbox-firewall:
+        condition: service_healthy
+    entrypoint:
+      - python3
+      - -c
+      - |
+        import errno, os, socket, sys
+        if "gvisor" not in open("/proc/version").read().lower():
+            sys.exit("this container does not run under gVisor")
+        targets = [(os.environ["BRIDGE"], 22), ("169.254.169.254", 80), ("10.0.0.1", 80)]
+        if not os.environ["INTERNET"]:
+            targets.append(("1.1.1.1", 443))
+        for target in targets:
+            try:
+                socket.create_connection(target, timeout=2).close()
+            except TimeoutError:
+                continue
+            except OSError as e:
+                if e.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH):
+                    continue
+                sys.exit("%s:%d is not blocked: %s" % (*target, e))
+            sys.exit("%s:%d is not blocked" % target)
+        print("under gVisor, and blocked from the host, metadata and private networks")
+
+networks:
+  # The sandboxes' own bridge, made only with the gvisor profile. The name of
+  # the interface is what sandbox-firewall matches.
+  sandboxes:
+    name: differently-sandboxes
+    driver_opts:
+      com.docker.network.bridge.name: dly-sandboxes
+      com.docker.network.bridge.enable_icc: "false"
+
 volumes:
+  # Holds the ID of the boot sandbox-firewall last put its rules in place for.
+  sandbox-firewall:
   # Differently's records: organizations, keys, sandbox records, the audit
   # chain. `docker compose down` keeps it; `down -v` deletes it.
   differently-data:
@@ -117,7 +271,9 @@ configs:
           config:
             apiURL: http://opensandbox-server:8090/v1
             image: debian:bookworm-slim
-            isolation: container
+            ${COMPOSE_PROFILES:+#}isolation: container
+            ${COMPOSE_PROFILES:+isolation: gvisor}
+            ${COMPOSE_PROFILES:+${SANDBOX_INTERNET_DNS:+dns: "${SANDBOX_INTERNET_DNS}"}}
             lineEndings: kept
           credentials:
             env: DIFFERENTLY_OPENSANDBOX_API_KEY
@@ -160,8 +316,13 @@ configs:
       mode = "dns+nft"
       readiness_timeout_seconds = 30.0
 
+      ${COMPOSE_PROFILES:+[secure_runtime]}
+      ${COMPOSE_PROFILES:+type = "gvisor"}
+      ${COMPOSE_PROFILES:+docker_runtime = "runsc"}
+
       [docker]
-      network_mode = "bridge"
+      ${COMPOSE_PROFILES:+#}network_mode = "bridge"
+      ${COMPOSE_PROFILES:+network_mode = "differently-sandboxes"}
       host_ip = "host.docker.internal"
       # Sandbox ports have no authentication of their own, so they are
       # published on the bridge gateway only, not on every interface.
