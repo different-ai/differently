@@ -244,6 +244,8 @@ jobs:
           docker compose version
       - name: start it with the server image built from this commit, and run a sandbox
         run: make compose-check-built
+      - name: set it up with differently up, and run a sandbox
+        run: make up-check-built
       - name: images the stack pulled
         if: always()
         run: docker image ls
