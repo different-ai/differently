@@ -85,6 +85,7 @@ One server needs no database and no Kubernetes.
 |---|---|---|
 | Isolated sandboxes, with nothing else to operate | [One server and a provider account](docs/deploy/one-server.md) | One process, and a Freestyle or Daytona key |
 | Sandboxes on a machine of yours, for code you trust | [One Docker host](docs/deploy/docker.md) | One Compose file |
+| The same machine, for code you do not trust | [One Docker host with gVisor](docs/deploy/docker.md#for-code-you-do-not-trust-gvisor) | The `runsc` package and one setting. No KVM |
 | Sandboxes on your own servers, for a team | [One Linux VM](docs/deploy/single-vm.md) or [your cluster](docs/deploy/kubernetes.md) | OpenSandbox beside the server |
 
 Then add a piece when a need appears:

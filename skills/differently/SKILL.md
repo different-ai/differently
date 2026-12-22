@@ -37,6 +37,7 @@ machine.
 | Wants to try it, with code they trust | `differently run -- echo hello`: dev mode, no isolation | Task A |
 | Needs isolation, and a provider's cloud is fine | [One server and a provider account](https://different-ai.github.io/differently/docs/deploy/one-server/index.md): Freestyle (a microVM each) for code they do not trust, Daytona when they have it | Task C |
 | Needs sandboxes on one machine of theirs, for code they trust | [One Docker host](https://different-ai.github.io/differently/docs/deploy/docker/index.md) | Task C |
+| Runs code they do not trust on a machine of their own without KVM | [One Docker host with gVisor](https://different-ai.github.io/differently/docs/deploy/docker/#for-code-you-do-not-trust-gvisor): the `runsc` package and `COMPOSE_PROFILES=gvisor`. Not a microVM; no snapshots or fork by default | Task C |
 | Needs them on their own servers, for a team | [One Linux VM](https://different-ai.github.io/differently/docs/deploy/single-vm/index.md) or [their cluster](https://different-ai.github.io/differently/docs/deploy/kubernetes/index.md); microVMs on KVM machines for code they do not trust | Task C |
 | Needs the API to survive the loss of a machine | Several replicas on Kubernetes with Postgres, the only setup that needs a database | Task C |
 | Calls sandboxes from code | TypeScript, Python or Go SDK, or HTTP | Task B |
