@@ -19,6 +19,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **The website's first page is about sandboxes.** It has seven sections in
+  place of thirteen. A picker takes where your code may run and what else you
+  need, and shows the smallest setup, what it takes and what you can leave
+  out.
 - **The README and `differently --help` start with sandboxes.** The README
   goes from the first command to the smallest setup for each need, and its
   test history moved to the
