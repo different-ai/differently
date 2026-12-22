@@ -468,6 +468,7 @@ both packages exist. Then, in one PR, with the current release for
 | `docs/guides/agents.md`, Task B | the same two commands in place of the clone and the `git+https` install |
 | `docs/guides/quickstart.md`, after the SDK examples | "Install them with `npm install @differently/sdk@next` or `pip install differently-sdk`." in place of "The SDKs are not on npm or PyPI yet" |
 | `site/src/pages/index.astro`, the note under the example | the same sentence, with the links to the two SDK pages kept |
+| `README.md`, "From your code" | it does not say how to install the SDKs today: add the quickstart's sentence |
 | `docs/guides/project-client.md` | the `pip install ./sdk/python` step |
 | `scripts/release-prep.sh` | spots for the exact versions above in place of `--branch v@V@` and `differently\.git@v@V@#` where those lines are gone |
 | this section | "Nothing is published yet" and the first publish |
