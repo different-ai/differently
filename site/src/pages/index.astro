@@ -242,6 +242,7 @@ const rest = [
             <Code code={s.code} lang={s.lang as any} themes={{ light: 'github-light', dark: 'github-dark' }} />
           </div>
         ))}
+        <p class="note">The SDKs are not on npm or PyPI yet. Install <a href={`${base}/docs/sdks/typescript/`}>TypeScript</a> or <a href={`${base}/docs/sdks/python/`}>Python</a> from the repository, or use <a href={`${base}/docs/reference/api/`}>plain HTTP</a>.</p>
       </section>
 
       <section class="pick wrap" id="pick">
@@ -394,7 +395,7 @@ const rest = [
           <h3>What has run where</h3>
           <p>
             Differently is a pre-release. Sandboxes have run on OpenSandbox with Docker, Kubernetes and Firecracker microVMs, and on live
-            Daytona and Freestyle accounts. CI runs the end-to-end suite on every pull request that changes code. EKS and AKS have not been run.
+            Daytona and Freestyle accounts. CI starts the Docker host setup and runs a sandbox on every pull request that changes code, and runs the end-to-end suite each night. EKS and AKS have not been run.
           </p>
           <p class="note">
             With dates: <a href={`${base}/docs/deploy/`}>each place to run it</a>, <a href={`${base}/docs/providers/`}>each provider</a>,

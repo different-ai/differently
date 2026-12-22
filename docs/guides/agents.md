@@ -71,7 +71,7 @@ Ask only what the person has not said:
 | The person | Recommend | Task |
 |---|---|---|
 | Wants to try it, with code they trust | Dev mode on this machine. It has no isolation | [A](#task-a-install-differently-and-run-a-first-sandbox) |
-| Needs isolated sandboxes, and a provider's cloud is fine | **One server and a provider account.** Freestyle when the code is not trusted (a microVM each); Daytona when they have it already | [C](#task-c-set-up-a-server) |
+| Needs isolated sandboxes, and a provider's cloud is fine | **One server and a provider account.** Freestyle when the code is not trusted (a microVM each); Daytona when they have it already (a container each by default) | [C](#task-c-set-up-a-server) |
 | Needs sandboxes on a machine of theirs, for code they trust | **One Docker host** | [C](#task-c-set-up-a-server) |
 | Needs them on their own servers, for a team | **One Linux VM**, or a cluster they have. For code that is not trusted, microVMs on machines with KVM | [C](#task-c-set-up-a-server) |
 | Needs the API to survive the loss of a machine | **Several replicas on Kubernetes, with Postgres.** The only setup that needs a database | [C](#task-c-set-up-a-server) |
