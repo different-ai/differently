@@ -94,7 +94,7 @@ The quick run, when a PR changes Go code:
 | `helm chart and compose file` | `make helm-lint compose-lint` | 1½ minutes |
 | `docker host stack (built image)` | starts the stack people install with the server image built from the commit and runs one sandbox: the one check that starts Differently | 2½ minutes |
 | `console`, `sdk (typescript)`, `sdk (python)` | as before | under a minute |
-| `sdk packages` | builds the npm and PyPI packages, installs each into an empty project on the oldest and newest Node.js and Python the SDKs support, and runs a sandbox with it against a dev server (`make sdk-packages`) | not measured yet |
+| `sdk packages` | builds the npm and PyPI packages, installs each into an empty project on the oldest and newest Node.js and Python the SDKs support, and runs a sandbox with it against a dev server (`make sdk-packages`) | 1½ minutes |
 | `vocabulary`, `release versions`, `dco sign-off`, `main accepts releases only` | always | seconds |
 
 `./cmd/differently` holds several hundred tests that run one after another:
