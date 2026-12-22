@@ -467,7 +467,7 @@ func planProvider(d upDir, o *upOptions, p *upPlan) error {
 		p.Why = "you do not trust the code, so each sandbox gets a kernel of its own"
 	}
 	p.Isolation = info.isolation
-	p.Cost = info.title + " bills your account for every sandbox while it exists, the first one included"
+	p.Cost = info.title + " bills your account for every sandbox while it exists, the first one included: " + info.size
 	raw := o.credential
 	if raw == "" {
 		raw = "env:" + info.keyEnv

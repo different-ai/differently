@@ -30,18 +30,20 @@ type upProviderInfo struct {
 	ownKernel bool
 	region    string
 	config    [][2]string
+	// size is the machine the provider bills for, whatever is asked for.
+	size string
 }
 
 var upProviders = map[string]upProviderInfo{
 	"freestyle": {
 		title: "Freestyle", keyEnv: "FREESTYLE_API_KEY", keyPage: "https://dash.freestyle.sh",
 		isolation: "a microVM with its own kernel, and no internet access", ownKernel: true,
-		config: [][2]string{{"egress", "none"}},
+		config: [][2]string{{"egress", "none"}}, size: "at least 4 vCPU, 8 GiB of memory and 32 GiB of disk each, by default",
 	},
 	"daytona": {
 		title: "Daytona", keyEnv: "DAYTONA_API_KEY", keyPage: "https://app.daytona.io/dashboard/keys",
 		isolation: "a container at Daytona, with internet access", region: "us",
-		config: [][2]string{{"target", "us"}, {"class", "container"}},
+		config: [][2]string{{"target", "us"}, {"class", "container"}}, size: "1 vCPU, 1 GiB of memory and 3 GiB of disk each, by default",
 	},
 }
 
