@@ -62,6 +62,14 @@ All notable changes are recorded here. The format follows
   The third was `differently console`. The quickstart keeps the console as
   its own section, for when you want a window.
 
+### Fixed
+
+- **The deployment pages agree on sandbox egress.** A pool's `egress` setting
+  is sent to OpenSandbox with every sandbox; four pages said Differently did
+  not configure it. The air-gapped values set it, and set three replicas.
+- **Stored provider keys do not need Postgres.** The keys guide said they
+  did; files and SQLite keep them too.
+
 ## [0.1.0-rc.12] — release candidate
 
 ### Added

@@ -230,8 +230,9 @@ How to check that the server has a key:
   `no secrets key; provider credentials can be referenced (env:, file:) but not stored`
   at start-up.
 
-The key is read once, at start-up. Stored credentials need the Postgres
-store: the memory store loses them on restart, along with everything else.
+The key is read once, at start-up. Stored credentials survive a restart
+in the file, SQLite and Postgres stores. Dev mode's memory store loses them,
+along with everything else.
 
 ## Add Daytona or Freestyle with the key stored in Differently
 

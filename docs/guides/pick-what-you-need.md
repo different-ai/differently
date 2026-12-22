@@ -19,7 +19,7 @@ releases after `v0.1.0-rc.12`, and
 | You want to | Set up | It takes | Not good for |
 |---|---|---|---|
 | Try it | [The CLI](quickstart.md), then `differently run -- echo hello` | One install command | Code you do not trust: dev mode has no isolation |
-| Get isolated sandboxes with nothing to operate but one server | [One server and a provider account](../deploy/one-server.md), Freestyle or Daytona | One process and the provider's key | Code or data that must stay on your infrastructure |
+| Get isolated sandboxes with nothing to operate but one server | [One server and a provider account](../deploy/one-server.md): a microVM each at Freestyle, a container each at Daytona by default | One process and the provider's key | Code or data that must stay on your infrastructure |
 | Keep sandboxes on a machine of yours | [One Docker host](../deploy/docker.md) | One Linux machine and one Compose file | Code you do not trust: containers share the machine's kernel |
 | Keep sandboxes on your own servers, for a team | [One Linux VM](../deploy/single-vm.md), or [a cluster you have](../deploy/kubernetes.md) | A VM or a cluster, with OpenSandbox beside the server | Surviving the loss of the machine, until you add replicas |
 
@@ -51,7 +51,8 @@ does not change the code that calls the sandbox API.
 
 ### One developer, one product, code an AI wrote
 
-*"My app runs scripts a model writes. I do not want to operate anything."*
+*"My app runs scripts a model writes. I want to start small and be free to
+move later."*
 
 One server and a Freestyle account. Each sandbox is a microVM, with no
 internet access unless you turn it on. [The setup](../deploy/one-server.md)
@@ -59,7 +60,8 @@ is one process, and `differently up` makes it.
 
 They do not need Docker, Kubernetes, Postgres, OpenSandbox, quotas or the
 setup file. The next piece would be a private pool, on the day a customer
-asks that code stay in-house.
+asks that code stay in-house. If they were sure they would never move, they
+could [call Freestyle directly](#when-you-do-not-need-differently-yet).
 
 ### A startup outgrowing one provider
 
@@ -90,9 +92,22 @@ default, private pools only. Each team gets an organization with its own
 keys and quotas. Where the code is not trusted, the pool runs microVMs on
 KVM nodes.
 
-What replicas protect is the API. A sandbox on a machine that dies is lost,
-so work that matters goes in a [workspace](workspaces.md) or out through the
-API.
+What stays up, and what does not:
+
+- **The API** survives the loss of a machine that runs a replica. The cluster's
+  own control plane and Postgres must be replicated too, which is theirs to
+  set up.
+- **A sandbox on a machine that dies is lost.** Work that matters goes in a
+  [workspace](workspaces.md) or out through the API.
+- **The OpenSandbox server** is one more thing that can fail. While it is
+  down, no sandbox on its pool can be created or reached. Restarting it with
+  sandboxes running, and draining a node, have not been tested
+  ([the list](../reliability-and-performance.md)).
+
+Set the pool's `egress` to `none` so sandboxes reach nothing outside, and
+back it with the firewall. MicroVMs have run on Azure with one KVM node, and
+not on bare metal, so try them on your machines first
+([what has run where](sandbox-choices.md)).
 
 They do not need an external provider, `differently cloud apply` or
 application stacks.

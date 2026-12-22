@@ -180,10 +180,11 @@ with the CIS profile enforces `restricted` (see [bare-metal.md](bare-metal.md)).
   every request carries the OpenSandbox API key. Keep it on a private network,
   use an encrypting CNI (for example WireGuard mode in Cilium or Calico), or
   serve OpenSandbox over `https`.
-- **Sandbox egress** is controlled by the OpenSandbox runtime and the network
-  under it, not by Differently, which does not wire OpenSandbox's network
-  policy yet ([backlog E19](../backlog.md#e19-opensandbox-network-policy-and-egress)).
-  Restrict it with OpenSandbox's configuration, Kubernetes NetworkPolicy in
+- **Sandbox egress** is enforced by the OpenSandbox runtime and the network
+  under it. Set `opensandbox.egress` to `none` or `allowlist` and Differently
+  sends that rule with every sandbox and checks it was applied
+  ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)).
+  Left empty, sandboxes are not restricted. Add Kubernetes NetworkPolicy in
   OpenSandbox's namespace, or host and VPC firewalls. Always block cloud
   metadata endpoints such as `169.254.169.254`.
 
