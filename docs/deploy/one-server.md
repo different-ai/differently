@@ -62,6 +62,9 @@ prints how to use this one.
 | `differently up stop --delete-data` | Also deletes the config, the keys and the records, after a yes. It refuses while sandboxes exist |
 | After the machine restarts | Run `differently up`. For a server that starts by itself, use the steps below and a supervisor |
 
+Give your application a key of its own, not the operator key:
+`differently key create my-app`.
+
 To change a setting, edit `~/.differently/up/config.yaml`, then run
 `differently up stop` and `differently up`.
 

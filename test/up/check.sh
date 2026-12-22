@@ -65,12 +65,13 @@ want '.state == "planned" and .plan.setup == "docker"'
 [ ! -e "$folder" ] || fail "a plan made $folder"
 
 step "one command: a running server and a first sandbox"
+echo "images here before: $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -e opensandbox/ -e differently-server -e '^debian:' | tr '\n' ' ')"
 before=$(docker ps -q | wc -l)
 up --where here --code trusted --yes
 printf '%s\n' "$answer"
 [ "$code" = 0 ] || fail "exit $code"
 want '.state == "running" and .firstSandbox.output == "hello" and .firstSandbox.deleted'
-echo "took $(printf '%s' "$answer" | jq .tookSeconds) s from the yes to a deleted first sandbox, image pulls included"
+echo "took $(printf '%s' "$answer" | jq .tookSeconds) s from the yes to a deleted first sandbox"
 address=$(printf '%s' "$answer" | jq -r .url)
 project=$(printf '%s' "$answer" | jq -r .project)
 curl -fsS "$address/healthz"
