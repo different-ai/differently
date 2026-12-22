@@ -73,6 +73,7 @@ Ask only what the person has not said:
 | Wants to try it, with code they trust | Dev mode on this machine. It has no isolation | [A](#task-a-install-differently-and-run-a-first-sandbox) |
 | Needs isolated sandboxes, and a provider's cloud is fine | **One server and a provider account.** Freestyle when the code is not trusted (a microVM each); Daytona when they have it already (a container each by default) | [C](#task-c-set-up-a-server) |
 | Needs sandboxes on a machine of theirs, for code they trust | **One Docker host** | [C](#task-c-set-up-a-server) |
+| Runs code they do not trust on a machine of their own without KVM | **One Docker host with gVisor**: the `runsc` package and `COMPOSE_PROFILES=gvisor` | [C](#task-c-set-up-a-server) |
 | Needs them on their own servers, for a team | **One Linux VM**, or a cluster they have. For code that is not trusted, microVMs on machines with KVM | [C](#task-c-set-up-a-server) |
 | Needs the API to survive the loss of a machine | **Several replicas on Kubernetes, with Postgres.** The only setup that needs a database | [C](#task-c-set-up-a-server) |
 | Wants to call sandboxes from code | An SDK or plain HTTP, against any of these | [B](#task-b-call-it-from-code) |
@@ -271,7 +272,7 @@ so use the first that meets the need:
 | Guide | Runs | For |
 |---|---|---|
 | [One server and a provider account](../deploy/one-server.md) | One `differently-server` process. Sandboxes run at Freestyle or Daytona | Isolation with nothing else to operate |
-| [One Docker host](../deploy/docker.md) | OpenSandbox and Differently, from one Compose file | One machine and code the person trusts: sandboxes are containers, and this stack is not a boundary for code they do not trust |
+| [One Docker host](../deploy/docker.md) | OpenSandbox and Differently, from one Compose file | One machine. Plain containers by default, for code the person trusts: they can run commands in each other. For code they do not trust, [one setting](../deploy/docker.md#for-code-you-do-not-trust-gvisor) puts every sandbox under gVisor and blocks it from other sandboxes, the host, private networks and cloud metadata, with no internet unless turned on. Its limits: not a microVM, no snapshots or fork by default, no egress rules by host name, and one setting for the whole pool |
 | [One Linux VM](../deploy/single-vm.md) | k3s, OpenSandbox and Differently on one machine. It ran end to end on Azure; the same steps on other clouds have not run | A team, on their own server |
 | [An existing Kubernetes cluster](../deploy/kubernetes.md) | The Helm chart next to an OpenSandbox server, one replica on a volume | A team that has a cluster |
 | [Several replicas](../deploy/kubernetes.md#5-write-values-and-install) | The same chart with Postgres | An API that survives the loss of a machine |

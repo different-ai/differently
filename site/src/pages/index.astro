@@ -463,8 +463,9 @@ const rest = [
       const docs = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/docs/`;
       function pick(place: string, need: Set<string>) {
         const own = place !== 'provider';
-        const microvms = own && need.has('untrusted');
         const replicas = need.has('replicas');
+        const gvisor = place === 'machine' && need.has('untrusted') && !replicas;
+        const microvms = own && need.has('untrusted') && !gvisor;
         const cluster = replicas || place === 'servers' || microvms;
         const takes: string[] = [];
         const skips: string[] = [];
@@ -485,14 +486,22 @@ const rest = [
           title = 'One Linux VM, or a cluster you have';
           why = 'OpenSandbox and Differently run side by side. Sandboxes are containers, for code you trust.';
           guide = 'deploy/single-vm/';
+        } else if (gvisor) {
+          title = 'One Docker host with gVisor';
+          why = 'One setting puts every sandbox under gVisor and blocks it from other sandboxes, the host and private networks. No internet unless you turn it on. It is not a microVM.';
+          if (need.has('sessions')) why += ' Sandboxes pause and resume, but there are no snapshots or fork by default.';
+          guide = 'deploy/docker/#for-code-you-do-not-trust-gvisor';
         } else if (place === 'machine') {
           title = 'One Docker host';
-          why = 'One Compose file starts everything. Sandboxes are containers, for code you trust.';
+          why = need.has('teams')
+            ? 'One Compose file starts everything. Plain containers can run commands in each other, and the gVisor setting blocks that.'
+            : 'One Compose file starts everything. Sandboxes are containers, for code you trust.';
           guide = 'deploy/docker/';
         }
         takes.push(replicas ? 'Three differently-server replicas' : 'One differently-server process');
         if (cluster) takes.push(replicas ? 'A Kubernetes cluster' : 'Kubernetes: the VM guide installs k3s for you');
         else if (own) takes.push('One Linux machine with Docker');
+        if (gvisor) takes.push('gVisor’s runsc package, and one setting. No KVM');
         if (replicas) takes.push('Postgres');
         else skips.push('Postgres');
         if (own) takes.push(microvms ? 'OpenSandbox with Fast Sandbox, on machines with KVM' : 'OpenSandbox');
