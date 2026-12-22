@@ -130,11 +130,11 @@ OpenSandbox server, and is marked as such.
       untrusted network: an `https` `apiURL` or an encrypting mesh. The
       chart's default URL is plain HTTP inside the cluster and carries the
       API key, environment values and file contents.
-- [ ] Configure sandbox egress in the runtime, not in Differently: block
-      cloud metadata endpoints (on AWS, IMDSv2 with a hop limit of 1 on the
-      hosts that run sandboxes), private ranges, the control plane and
-      Postgres. Differently does not wire OpenSandbox's network policy yet
-      **(gap: [backlog E19](../backlog.md#e19-opensandbox-network-policy-and-egress))**.
+- [ ] Set each OpenSandbox pool's `egress` to `none` or `allowlist`
+      ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)),
+      and back it in the network: block cloud metadata endpoints (on AWS,
+      IMDSv2 with a hop limit of 1 on the hosts that run sandboxes), private
+      ranges, the control plane and Postgres.
 
 ## Backend runtimes (OpenSandbox)
 

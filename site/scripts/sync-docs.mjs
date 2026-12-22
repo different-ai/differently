@@ -248,7 +248,7 @@ It is modular. The smallest setup is one server and one place to run sandboxes. 
 | The need | The smallest setup |
 |---|---|
 | Try it, with code you trust | The CLI: \`differently run -- echo hello\` (no isolation) |
-| Isolated sandboxes, a provider's cloud is fine | One server and a Freestyle or Daytona account |
+| Isolated sandboxes, a provider's cloud is fine | One server and a provider account: Freestyle (a microVM each, for code you do not trust) or Daytona (a container each by default) |
 | Sandboxes on one machine of yours, code you trust | One Docker host, one Compose file |
 | Sandboxes on your own servers, for a team | One Linux VM or your cluster, with OpenSandbox |
 | A second provider, or a way out of the first | Another pool on the same server |

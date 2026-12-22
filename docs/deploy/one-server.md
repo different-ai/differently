@@ -18,6 +18,10 @@ Know what you are getting:
 - **Freestyle gives each sandbox a microVM. Daytona's default gives a
   container.** For code you do not trust, use Freestyle, or a microVM pool of
   your own ([what each choice gives](../guides/sandbox-choices.md)).
+- **The provider bills you for the machine it runs.** At Freestyle that is at
+  least the size of the snapshot it starts from, by default 4 vCPU, 8 GiB of
+  memory and 32 GiB of disk, even when you ask for less
+  ([sizes](../providers/freestyle.md)).
 - **One server is one server.** While it is down, nothing can create or reach
   a sandbox through it. The sandboxes keep running at the provider.
 
@@ -59,7 +63,10 @@ policy:
   externalPools: [freestyle] # and only the ones named here
 ```
 
-For Daytona, use this pool instead, and name `daytona` in `externalPools`:
+For Daytona, use this pool instead, write `externalPools: [daytona]`, and
+set `DAYTONA_API_KEY` in place of `FREESTYLE_API_KEY` in the next step. The
+snapshot sets a Daytona sandbox's size, not the request
+([Daytona](../providers/daytona.md)):
 
 ```yaml
   - name: daytona
@@ -108,8 +115,14 @@ project for the commands that follow. `run` creates a sandbox at the
 provider, runs the command in it and deletes it. The provider bills it to
 your account.
 
-From your code, use the same address and a key limited to one project
-([organization onboarding](../guides/organization-onboarding.md)) with an
+Give your application a key of its own, not the operator key. This one is
+limited to the project you just made, and its token is shown once:
+
+```bash
+differently key create my-app
+```
+
+From your code, use that key and the same address with an
 [SDK](../../sdk/typescript/README.md) or plain HTTP.
 
 ## When you need more
@@ -122,6 +135,9 @@ From your code, use the same address and a key limited to one project
 | The API must survive the loss of a machine | Several replicas and Postgres, on [Kubernetes](kubernetes.md) |
 
 [Pick what you need](../guides/pick-what-you-need.md) has the whole list.
+
+Sandboxes you made at the provider before Differently are not brought under
+it. They keep working through the provider's own API until you delete them.
 
 What stays behind when you change provider: a running sandbox and its
 snapshots stay with the provider that made them, and each provider needs its

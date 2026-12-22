@@ -77,6 +77,8 @@ or creation fails when OpenSandbox's runtime cannot pull them.
 global:
   imageRegistry: registry.internal.example.com
   imagePullSecrets: [{name: internal-registry}]
+server:
+  replicas: 3               # the API survives the loss of a machine; 1 needs no Postgres
 config:
   store: {driver: postgres}
   policy:
@@ -89,6 +91,7 @@ opensandbox:
   apiURL: http://opensandbox-server.opensandbox-system.svc/v1
   trust: private
   isolation: container
+  egress: none              # sandboxes reach nothing outside
   image: registry.internal.example.com/library/ubuntu:24.04   # mirrored sandbox image
   existingSecret: opensandbox-api-key
 providers:
@@ -113,11 +116,11 @@ Even a misconfigured provider pool could not reach the internet from the
 server pods, as long as the CNI enforces NetworkPolicy. For defence in depth,
 add a namespace-wide default-deny egress policy as well.
 
-Sandboxes are a separate matter. Their egress goes through OpenSandbox's
-runtime and the network under it, not through Differently, which does not
-configure OpenSandbox's network policy. Close it with OpenSandbox's own
-egress settings, NetworkPolicy in OpenSandbox's namespace, or node and VPC
-firewalling if sandboxes must not reach the internet.
+Sandboxes are a separate matter. `egress: none` above is sent to OpenSandbox
+with every sandbox and checked ([egress](../guides/opensandbox-pools.md#kubernetes-runtime-snapshot-registry-signed-ports-and-egress)).
+It needs OpenSandbox's egress image, mirrored in step 3. Close the network
+under it too, with NetworkPolicy in OpenSandbox's namespace or node and VPC
+firewalling.
 
 ## Verify
 
