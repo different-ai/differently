@@ -206,6 +206,13 @@ that covers it, and say in the PR what did not run.
   control plane in process. A field the admin API learns to change belongs
   in its comparison too, or `apply` will call it something that cannot be
   applied.
+- The smallest real setup: `differently up` (`cmd/differently/up.go` for the
+  questions, the plan and the flow, `up_server.go` for one server and a
+  provider, `up_docker.go` for the Docker host stack, `up_state.go` for
+  `~/.differently/up`). It writes each file once and never replaces one, runs
+  no billed sandbox without a yes, and refuses plain containers for code
+  nobody trusts (`dockerHasOwnKernel` is where a runtime such as gVisor goes
+  in). `make up-check-built` proves the Docker path on a Docker host.
 - First contact: `install.sh` (tested by `test/install` against a release
   served locally), `differently run` and the dev-mode welcome in `cmd/`,
   [docs/guides/quickstart.md](docs/guides/quickstart.md),

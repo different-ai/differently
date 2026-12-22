@@ -14,6 +14,17 @@ All notable changes are recorded here. The format follows
   is on its registry yet: publishing starts when the owner has set the
   registries up ([publishing the SDKs](docs/maintaining.md#publishing-the-sdks)).
   Until then, install them from the repository as before.
+- **`differently up`: a real server and a first sandbox with one command.**
+  It asks whether the code may run at a provider and whether you trust it,
+  shows what it will create and what costs money, and then starts one server
+  that keeps its records and runs a command in a sandbox. At a provider
+  (Freestyle or Daytona) the setup is one background process, with the
+  provider's key read from the environment or a file and never copied. On
+  your own machine it is the Docker host stack, for code you trust. Code you
+  do not trust is never put in a plain container. `up` again resumes,
+  `up status` reports, and `up stop` keeps the records unless you add
+  `--delete-data`. Scripts use flags and `--json`
+  ([guide](docs/deploy/one-server.md#with-one-command)).
 - **Pick what you need.** [One page](docs/guides/pick-what-you-need.md) says
   what the smallest setup is for each need, what to add when a new need
   appears, what each piece requires and what you can do without, with three

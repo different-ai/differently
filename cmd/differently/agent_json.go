@@ -406,7 +406,7 @@ func runDoctor(c context.Context, s settings, tools toolReport, signIns []signIn
 		if isLoopbackURL(s.URL) {
 			// The server's own command, which stays running: it opens no
 			// window, as the console would.
-			next = append(next, localServerCommand)
+			next = append(next, startCommandFor(s.URL))
 		}
 		a.agentOutcome = outcome(true, reasons, next)
 		return a

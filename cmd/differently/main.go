@@ -307,7 +307,7 @@ https://different-ai.github.io/differently/agents.txt`,
 	flagInstallTools = false
 	root.PersistentFlags().BoolVar(&flagInstallTools, "install-tools", false, "install a missing tofu, terraform or helm with the official command without asking (without a terminal, nothing is installed unless this is set)")
 	root.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "output format: table or json")
-	root.AddCommand(runCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), removeCmd(), waitCmd(), renderCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), statusCmd(), healthCmd(), feedCmd(), versionCmd(),
+	root.AddCommand(runCmd(), upCmd(), loginCmd(), sandboxCmd(), projectCmd(), keyCmd(), usageCmd(), adminCmd(), doctorCmd(), discoverCmd(), cloudCmd(), setupCmd(), consoleCmd(), gatewayCmd(), demosCmd(), diffCmd(), applyCmd(), removeCmd(), waitCmd(), renderCmd(), fmtCmd(), configCmd(), initCmd(), openCmd(), installationCmd(), chartCmd(), updateCmd(), statusCmd(), healthCmd(), feedCmd(), versionCmd(),
 		&cobra.Command{Use: "whoami", Short: "Show the current key", RunE: func(*cobra.Command, []string) error { return raw("GET", "/v1/me", nil) }},
 		capabilitiesCmd(), templatesCmd(), workspaceCmd(), storageCmd(), toolsCmd(),
 	)
@@ -325,7 +325,7 @@ var commandGroups = []struct {
 }{
 	{"sandboxes", "Use sandboxes:", []string{"run", "sandbox", "templates", "capabilities", "workspace", "storage", "demos", "gateway"}},
 	{"access", "Keys, projects and operators:", []string{"login", "whoami", "key", "project", "usage", "admin"}},
-	{"installation", "Set up an installation and its clouds:", []string{"console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor", "version"}},
+	{"installation", "Set up an installation and its clouds:", []string{"up", "console", "discover", "init", "open", "installation", "cloud", "setup", "config", "fmt", "tools", "doctor", "version"}},
 	{"stacks", "Review and apply the setup file, and the applications in it:", []string{"diff", "apply", "update", "status", "wait", "remove", "render", "chart", "feed"}},
 }
 
@@ -377,6 +377,9 @@ const localServerCommand = "differently-server --dev"
 func startHint(err error, url string) string {
 	if !errors.Is(err, syscall.ECONNREFUSED) || !isLoopbackURL(url) {
 		return ""
+	}
+	if start := startCommandFor(url); start != localServerCommand {
+		return "nothing is listening at " + url + ". Start the server again with: " + start
 	}
 	return "nothing is listening at " + url + ". Start a local server in another terminal with: " + localServerCommand + "\n" +
 		"It runs until you stop it with Ctrl-C."
