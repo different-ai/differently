@@ -1056,7 +1056,7 @@ components:
         attestations: { type: array, items: { type: string }, description: Attestations the pool currently holds }
     Capability:
       type: string
-      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ports.local, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container]
+      enum: [exec, exec.stream, files, lifecycle.stop-start, lifecycle.pause-resume, lifecycle.pause-checkpoint, workspace.restore, snapshots.disk, snapshots.memory, fork, persistence.disk, ports.expose, ports.local, ssh, pty, network.egress-control, gpu, arch.amd64, arch.arm64, isolation.microvm, isolation.container, isolation.gvisor]
     CreateSandboxRequest:
       type: object
       properties:

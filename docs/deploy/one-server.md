@@ -16,8 +16,9 @@ Know what you are getting:
   [one Docker host](docker.md) or a [private pool](../guides/opensandbox-pools.md)
   instead.
 - **Freestyle gives each sandbox a microVM. Daytona's default gives a
-  container.** For code you do not trust, use Freestyle, or a microVM pool of
-  your own ([what each choice gives](../guides/sandbox-choices.md)).
+  container.** For code you do not trust, use Freestyle, or on your own
+  machine [gVisor](docker.md#for-code-you-do-not-trust-gvisor) or a microVM
+  pool ([what each choice gives](../guides/sandbox-choices.md)).
 - **The provider bills you for the machine it runs.** At Freestyle that is at
   least the size of the snapshot it starts from, by default 4 vCPU, 8 GiB of
   memory and 32 GiB of disk, even when you ask for less

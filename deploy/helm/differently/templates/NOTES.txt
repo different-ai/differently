@@ -64,6 +64,10 @@ it and config.policy.externalPools lists "{{ $o.pool.name }}".
 {{- if eq $o.isolation "container" }}
 Containers share the host kernel. Set opensandbox.isolation=microvm only for
 an OpenSandbox server running Fast Sandbox.
+{{- else if eq $o.isolation "gvisor" }}
+gVisor handles sandboxes' system calls in user space. It does not block
+networks, and OpenSandbox's egress rules do not work under it: block
+sandbox-to-sandbox, host and metadata access on the Docker host.
 {{- else }}
 Fast Sandbox has run with Differently only on Azure under nested KVM, and no
 isolation probes have been run inside its sandboxes, so treat microVM

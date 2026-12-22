@@ -90,7 +90,7 @@ Feature names (`pkg/adapter/adapter.go`):
 | `ssh`, `pty`, `gpu` | Reserved names; no adapter offers them, so requests for them are rejected with `unsupported_capability` | declaration only |
 | `network.egress-control` | The backend can restrict sandbox egress (Freestyle's firewall today; not offered by OpenSandbox pools yet) | declaration only |
 | `arch.amd64`, `arch.arm64` | Guest architecture | declaration only |
-| `isolation.microvm`, `isolation.container`, `isolation.none` | Isolation class (`isolation.none` cannot be requested) | declaration only |
+| `isolation.microvm`, `isolation.gvisor`, `isolation.container`, `isolation.none` | Isolation class (`isolation.none` cannot be requested) | declaration only |
 
 Negotiation, end to end:
 

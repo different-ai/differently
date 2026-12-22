@@ -311,7 +311,7 @@ func demoOutput(ctx context.Context, c *client.Client, id string) (demoResult, e
 		out.Runtime = selected.RuntimeClass
 		var isolation []string
 		for _, reported := range []struct{ capability, label string }{
-			{adapter.FeatureContainer, "container"}, {adapter.FeatureMicroVM, "microVM"}, {adapter.FeatureNoIsolation, "unisolated"},
+			{adapter.FeatureContainer, "container"}, {adapter.FeatureGVisor, "gVisor"}, {adapter.FeatureMicroVM, "microVM"}, {adapter.FeatureNoIsolation, "unisolated"},
 		} {
 			if slices.Contains(selected.EffectiveCapabilities, reported.capability) {
 				isolation = append(isolation, reported.label)

@@ -13,13 +13,19 @@ One server needs no database and no Kubernetes.
 |---|---|---|---|
 | Try it | [The CLI](quickstart.md), then `differently run -- echo hello` | One install command | Code you do not trust: dev mode has no isolation |
 | Get isolated sandboxes with nothing to operate but one server | [One server and a provider account](../deploy/one-server.md): a microVM each at Freestyle, a container each at Daytona by default | One process and the provider's key | Code or data that must stay on your infrastructure |
-| Keep sandboxes on a machine of yours | [One Docker host](../deploy/docker.md) | One Linux machine and one Compose file | Code you do not trust: containers share the machine's kernel |
+| Keep sandboxes on a machine of yours | [One Docker host](../deploy/docker.md) | One Linux machine and one Compose file. For code you do not trust, also [gVisor](../deploy/docker.md#for-code-you-do-not-trust-gvisor) | Code you do not trust, until gVisor is on: plain containers share the machine's kernel and can reach each other |
 | Keep sandboxes on your own servers, for a team | [One Linux VM](../deploy/single-vm.md), or [a cluster you have](../deploy/kubernetes.md) | A VM or a cluster, with OpenSandbox beside the server | Surviving the loss of the machine, until you add replicas |
 
-**Running code you do not trust, such as code an AI wrote?** Give each
-sandbox a kernel of its own: a Freestyle pool, or
-[Fast Sandbox microVMs](opensandbox-pools.md#fast-sandbox-runtime-microvms-pause-with-memory-native-idle)
-on machines of yours that have KVM.
+**Running code you do not trust, such as code an AI wrote?** Do not use plain
+containers. From the least to operate to the strongest boundary of your own:
+
+- **A Freestyle pool**: a microVM for each sandbox, in Freestyle's cloud.
+- **[gVisor on one Docker host](../deploy/docker.md#for-code-you-do-not-trust-gvisor)**:
+  your machine, no KVM. gVisor stands between the code and the machine's
+  kernel, and network rules keep sandboxes from each other, the machine and
+  private networks. It is not a microVM, and it has no snapshots or fork.
+- **[Fast Sandbox microVMs](opensandbox-pools.md#fast-sandbox-runtime-microvms-pause-with-memory-native-idle)**:
+  your machines, with KVM and a cluster.
 
 ## 2. Add a piece when you need it
 
@@ -31,6 +37,7 @@ on machines of yours that have KVM.
 | Sessions must come back later, or start from a saved disk | [Stop and start, snapshots and fork](sandbox-choices.md) | A runtime that has them. On Kubernetes, a snapshot registry | Sandboxes are created, used and deleted |
 | Files must outlive a sandbox or change provider | [Portable workspaces](workspaces.md) | A bucket of yours | Files go with the sandbox |
 | A sandbox must answer at a URL | [Port URLs](sandbox-choices.md) | Freestyle or Daytona, or OpenSandbox's ingress gateway with DNS and TLS | Commands and files go through the API |
+| You start running code you do not trust | [gVisor and the network block](../deploy/docker.md#for-code-you-do-not-trust-gvisor) on your Docker host, or microVMs, the next row | The `runsc` package and one setting. No KVM | Plain containers, for code you trust |
 | Each sandbox needs its own kernel | [MicroVMs](sandbox-choices.md) | A Freestyle pool, or machines with KVM | Containers |
 | The API must survive the loss of a machine | [Several replicas](../deploy/kubernetes.md) | Kubernetes and **Postgres. This is the first setup that needs a database** | One server that keeps its records in files or SQLite |
 | You want the setup reviewed in git | [A setup file](setup-file.md) with `differently diff` and `apply` | One file in your repository | The CLI and the API |

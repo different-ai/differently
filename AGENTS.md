@@ -123,7 +123,9 @@ that covers it, and say in the PR what did not run.
   the guide generates; the site serves it as `/compose.yaml`),
   [docs/deploy/docker.md](docs/deploy/docker.md), and
   `test/compose/check.sh`, which starts it and runs a sandbox
-  (`make compose-check-built`, CI's `docker host stack` jobs). It is
+  (`make compose-check-built`, CI's `docker host stack` jobs; with
+  `COMPOSE_CHECK_FLAGS=--gvisor` on a host with `runsc`, the gVisor profile
+  and its network block, probed from inside a sandbox). It is
   separate from `test/e2e/compose.yaml`, which builds from the checkout
   and uses fixed test credentials.
 - Stores: `internal/store` holds the contract, the registry of drivers

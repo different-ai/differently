@@ -20,9 +20,10 @@ choosing.
 | Output as it is produced | `exec.stream` | OpenSandbox pools (others return it at the end) |
 | No way out to the internet, or only to named hosts | `network.egress-control` | OpenSandbox with `egress: none` or `allowlist`; Freestyle with `none` |
 | Keep the disk between sessions, free the machine meanwhile | `lifecycle.stop-start` | OpenSandbox on Kubernetes with a snapshot registry, which `differently cloud apply` sets up on Google Cloud; Daytona; Freestyle |
-| Come back to running processes | `lifecycle.pause-resume` | One Docker host; OpenSandbox Fast Sandbox; Freestyle |
-| Save a disk and start copies of it | `snapshots.disk`, `fork` | One Docker host; OpenSandbox on Kubernetes with a snapshot registry; Fast Sandbox; Daytona; Freestyle |
+| Come back to running processes | `lifecycle.pause-resume` | One Docker host, with or without gVisor; OpenSandbox Fast Sandbox; Freestyle |
+| Save a disk and start copies of it | `snapshots.disk`, `fork` | One Docker host without gVisor; OpenSandbox on Kubernetes with a snapshot registry; Fast Sandbox; Daytona; Freestyle |
 | A URL for a port inside the sandbox | `ports.expose` | OpenSandbox with its ingress gateway and `ports: signed`; Daytona; Freestyle |
+| Code you do not trust, on a machine of yours without KVM | `isolation.gvisor` | [One Docker host with gVisor](../deploy/docker.md#for-code-you-do-not-trust-gvisor) |
 | A kernel of its own for each sandbox | `isolation.microvm` | OpenSandbox Fast Sandbox on nodes with KVM; Freestyle |
 | Code and data that stay in your own account | a `private` pool | Any OpenSandbox pool you run; not Daytona or Freestyle |
 
@@ -33,17 +34,17 @@ running somewhere weaker.
 
 ## What each choice gives
 
-| | Cluster from `differently cloud apply` on AWS or Azure | On Google Cloud, or any cluster with a snapshot registry; port URLs also need the ingress gateway | Fast Sandbox on KVM nodes | One Docker host | Freestyle | Daytona |
-|---|---|---|---|---|---|---|
-| Isolation | Container | Container | microVM | Container | microVM | Container |
-| Commands, streamed output, files | Yes | Yes | Yes | Yes | Yes, output at the end | Yes, output at the end, no stdin |
-| Egress rules | `none`, `allowlist` | `none`, `allowlist` | `none`; per-host rules need a guest kernel that loads them | `none` | `none` or `public` | None |
-| Stop and start, disk kept | No | Yes | Pause instead | No | Yes | Yes |
-| Pause and resume, memory kept | No | No | Yes | Yes | Yes | No |
-| Disk snapshots and fork | No | Yes | Yes | Yes | Yes | Yes |
-| Port URLs | No | Yes | Yes | No | Yes | Yes |
-| Runs in | Your account | Your account | Your account | Your machine | Freestyle's cloud | Daytona's cloud |
-| You operate | The cluster | The cluster, a registry, a gateway with DNS and TLS | The cluster and KVM nodes | One machine | An account | An account |
+| | Cluster from `differently cloud apply` on AWS or Azure | On Google Cloud, or any cluster with a snapshot registry; port URLs also need the ingress gateway | Fast Sandbox on KVM nodes | One Docker host | One Docker host with gVisor | Freestyle | Daytona |
+|---|---|---|---|---|---|---|---|
+| Isolation | Container | Container | microVM | Container | gVisor: a container whose system calls gVisor answers, not a microVM | microVM | Container |
+| Commands, streamed output, files | Yes | Yes | Yes | Yes | Yes | Yes, output at the end | Yes, output at the end, no stdin |
+| Egress rules | `none`, `allowlist` | `none`, `allowlist` | `none`; per-host rules need a guest kernel that loads them | `none` | No rules by host. The host blocks sandboxes, private networks and, unless you allow it, the internet, for the whole pool | `none` or `public` | None |
+| Stop and start, disk kept | No | Yes | Pause instead | No | No | Yes | Yes |
+| Pause and resume, memory kept | No | No | Yes | Yes | Yes | Yes | No |
+| Disk snapshots and fork | No | Yes | Yes | Yes | No | Yes | Yes |
+| Port URLs | No | Yes | Yes | No | No | Yes | Yes |
+| Runs in | Your account | Your account | Your account | Your machine | Your machine | Freestyle's cloud | Daytona's cloud |
+| You operate | The cluster | The cluster, a registry, a gateway with DNS and TLS | The cluster and KVM nodes | One machine | One machine | An account | An account |
 
 The first two columns are the same runtime. `differently cloud apply` with
 `runtime.opensandbox` installs OpenSandbox's Kubernetes runtime. On AWS and

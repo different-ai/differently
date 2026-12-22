@@ -180,6 +180,7 @@ e2e-down:
 #   make compose-lint          the part that needs no Docker (in `make verify`)
 #   make compose-check         with the published image the file names
 #   make compose-check-built   with the server image built from this checkout
+#                              (COMPOSE_CHECK_FLAGS=--gvisor on a host with runsc)
 .PHONY: compose-check compose-check-built ingress-check opensandbox-cluster-check
 
 # Stacks on a real cluster: test/stacks/check.sh creates a kind cluster,
@@ -233,4 +234,4 @@ opensandbox-cluster-check:
 
 compose-check-built:
 	docker build -q -f build/server.Dockerfile -t differently-server:compose-check . >/dev/null
-	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/compose/check.sh
+	DIFFERENTLY_IMAGE=differently-server DIFFERENTLY_VERSION=compose-check test/compose/check.sh $(COMPOSE_CHECK_FLAGS)

@@ -5,8 +5,8 @@
 // trust boundary is whatever the operator declares: private when they run
 // the OpenSandbox server and its runtime, external when someone else does.
 // Its isolation depends on the runtime behind the server (Docker or
-// Kubernetes containers, or Firecracker microVMs with Fast Sandbox), so the
-// pool declares that too.
+// Kubernetes containers, Docker containers under gVisor, or Firecracker
+// microVMs with Fast Sandbox), so the pool declares that too.
 //
 // Two APIs are involved:
 //
@@ -35,6 +35,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"net/textproto"
 	"net/url"
 	"slices"
@@ -70,6 +71,14 @@ var DefaultFeatures = []string{
 	adapter.FeaturePauseResume, adapter.FeatureSnapshotDisk, adapter.FeatureFork,
 }
 
+// GVisorFeatures are the defaults with isolation: gvisor. Snapshots and fork
+// are left out: OpenSandbox refuses them unless runsc runs with
+// --overlay2=none, and even then a copy lacks the files in /tmp, which gVisor
+// keeps in memory. A pool that accepts that lists them in config.features.
+var GVisorFeatures = []string{
+	adapter.FeatureExec, adapter.FeatureExecStream, adapter.FeatureFiles, adapter.FeaturePauseResume,
+}
+
 // KubernetesFeatures are the defaults with runtime: kubernetes. There,
 // OpenSandbox's pause commits the root filesystem to the snapshot registry
 // and releases the pod; memory and processes are not kept. That is stop/start
@@ -92,14 +101,14 @@ var FastSandboxFeatures = []string{
 
 // Options configures the adapter. Pool config keys: apiURL (required, the
 // lifecycle base URL ending in /v1), image (default image URI), templateId,
-// isolation (microvm|container), features (comma list), useServerProxy
+// isolation (container|gvisor|microvm), features (comma list), useServerProxy
 // (true|false, default true), lineEndings (kept|stripped, default stripped),
 // runtime (docker|kubernetes|fastsandbox, default docker), timeoutSeconds
 // (fastsandbox: the expiry sent when a sandbox has no TTL, default 86400),
 // poolCPU and poolMemory (fastsandbox: the SandboxPool's fixed size, e.g. 2
 // and 4Gi, which a restore from a snapshot must send), checkpointTimeoutSeconds
 // (fastsandbox: how long a pause or snapshot may take, default 900),
-// egress (none|public|allowlist,
+// dns (gvisor: a comma list of resolver addresses), egress (none|public|allowlist,
 // with egressAllow a comma list of hosts), ports (signed: tenant URLs
 // through OpenSandbox's ingress gateway), portScheme (https|http: the scheme
 // for gateway endpoints that come back without one, default https with signed
@@ -134,6 +143,10 @@ type Options struct {
 	// its egress sidecar; nil leaves egress open.
 	NetworkPolicy *networkPolicy
 	ReadyTimeout  time.Duration
+	// DNS are the resolvers written to each sandbox's /etc/resolv.conf. On a
+	// Docker network of its own a container is told to ask 127.0.0.11, which
+	// Docker answers outside gVisor's network stack, so names do not resolve.
+	DNS []string
 	// CheckpointTimeout bounds a pause or a snapshot. Fast Sandbox writes a
 	// full checkpoint of disk and memory, about three minutes for a 4 GiB
 	// desktop, so it gets longer than ReadyTimeout.
@@ -151,7 +164,10 @@ type Options struct {
 	PoolCPU, PoolMemory string
 }
 
-const runtimeFastSandbox = "fastsandbox"
+const (
+	runtimeFastSandbox = "fastsandbox"
+	isolationGVisor    = "gvisor"
+)
 
 // backstopGrace keeps OpenSandbox's own timeout behind Differently's audited
 // expiry. The timeout starts at the create request and Differently's TTL only
@@ -268,6 +284,21 @@ func FromConfig(cfg map[string]string, trust, apiKey string) (Options, error) {
 	if o.Image == "" && o.TemplateID == "" {
 		o.Image = "ubuntu:24.04"
 	}
+	if o.Isolation == isolationGVisor {
+		o.Features = slices.Clone(GVisorFeatures)
+	}
+	if dns := cfg["dns"]; dns != "" {
+		if o.Isolation != isolationGVisor {
+			return o, errors.New("opensandbox config.dns is only for isolation gvisor, where Docker's own resolver does not answer")
+		}
+		for _, v := range strings.Split(dns, ",") {
+			addr, err := netip.ParseAddr(strings.TrimSpace(v))
+			if err != nil || addr.Zone() != "" {
+				return o, fmt.Errorf("opensandbox config.dns must be a comma list of resolver IP addresses, not %q", dns)
+			}
+			o.DNS = append(o.DNS, addr.String())
+		}
+	}
 	if f := strings.TrimSpace(cfg["features"]); f != "" {
 		o.Features = nil
 		for _, v := range strings.Split(f, ",") {
@@ -293,8 +324,20 @@ func FromConfig(cfg map[string]string, trust, apiKey string) (Options, error) {
 		o.Features = append(o.Features, adapter.FeatureMicroVM)
 	case "container":
 		o.Features = append(o.Features, adapter.FeatureContainer)
+	case isolationGVisor:
+		if o.Runtime != "docker" {
+			return o, fmt.Errorf("opensandbox config.isolation=gvisor needs runtime docker, not %q", o.Runtime)
+		}
+		// OpenSandbox's egress sidecar needs nftables inside the sandbox's
+		// network, which gVisor does not have. Refuse the setting, "public"
+		// included: what the host's own rules allow is not known here.
+		if cfg["egress"] != "" {
+			return o, errors.New("opensandbox config.egress cannot be set with isolation gvisor: OpenSandbox's egress rules do not work under gVisor. Block networks on the Docker host instead")
+		}
+		o.Features = slices.DeleteFunc(o.Features, func(f string) bool { return strings.HasPrefix(f, "isolation.") })
+		o.Features = append(o.Features, adapter.FeatureGVisor)
 	default:
-		return o, fmt.Errorf("opensandbox config.isolation must be microvm or container, not %q", o.Isolation)
+		return o, fmt.Errorf("opensandbox config.isolation must be container, gvisor or microvm, not %q", o.Isolation)
 	}
 	return o, nil
 }
@@ -384,6 +427,8 @@ func (a *Adapter) Info() adapter.Info {
 		}
 	case "container":
 		iso = "container (OpenSandbox Docker or Kubernetes runtime)"
+	case isolationGVisor:
+		iso = "gVisor container (OpenSandbox Docker runtime with runsc), as declared by the pool"
 	}
 	return adapter.Info{Kind: "opensandbox", Version: "1", Trust: a.opts.Trust, Isolation: iso, Protocol: adapter.ProtocolVersion, Description: "OpenSandbox at " + a.opts.APIURL}
 }
@@ -543,7 +588,28 @@ func (a *Adapter) Create(ctx context.Context, req adapter.CreateRequest) (adapte
 		return adapter.Instance{}, err
 	}
 	a.stepClock(ctx, s.ID)
+	if err := a.setDNS(ctx, s.ID); err != nil {
+		return adapter.Instance{}, err
+	}
 	return a.inst(s), nil
+}
+
+// setDNS points the sandbox at the pool's resolvers. It fails the sandbox
+// when the image's user cannot write the file, instead of handing out one
+// where no name resolves.
+func (a *Adapter) setDNS(ctx context.Context, ref string) error {
+	if len(a.opts.DNS) == 0 {
+		return nil
+	}
+	cmd := "printf 'nameserver %s\\n' " + strings.Join(a.opts.DNS, " ") + " > /etc/resolv.conf"
+	code, err := a.run(ctx, ref, api.ExecRequest{Command: cmd, TimeoutSeconds: 10}, func(api.ExecEvent) error { return nil })
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return adapter.SandboxFailed(errors.New("could not write the pool's config.dns to /etc/resolv.conf: the image must run as root"))
+	}
+	return nil
 }
 
 // stepClock sets a Fast Sandbox microVM's clock to now. Every sandbox is
