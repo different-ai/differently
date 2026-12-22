@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/different-ai/differently/internal/config"
 	"github.com/different-ai/differently/internal/store/lockfile"
+	"github.com/different-ai/differently/pkg/adapter"
 	"github.com/different-ai/differently/pkg/api"
 	"github.com/different-ai/differently/pkg/client"
 )
@@ -54,7 +56,9 @@ type upAnswer struct {
 	Project string  `json:"project,omitempty"`
 	Folder  string  `json:"folder"`
 	// KeyCommand prints the operator key. The key itself is never here.
-	KeyCommand   string          `json:"keyCommand,omitempty"`
+	KeyCommand string `json:"keyCommand,omitempty"`
+	// Isolation is what a sandbox gets in the setup that is here.
+	Isolation    string          `json:"isolation,omitempty"`
 	Pools        []upPool        `json:"pools,omitempty"`
 	FirstSandbox *upFirstSandbox `json:"firstSandbox,omitempty"`
 	Sandboxes    []string        `json:"sandboxes,omitempty"`
@@ -81,11 +85,13 @@ type upPlan struct {
 	Why       string   `json:"why"`
 	Isolation string   `json:"isolation"`
 	Creates   []string `json:"creates"`
-	Cost      string   `json:"cost"`
-	URL       string   `json:"url"`
-	port      string
-	ref       config.CredentialRef
-	docker    upState
+	// Internet is set for sandboxes whose network up blocks.
+	Internet string `json:"internet,omitempty"`
+	Cost     string `json:"cost"`
+	URL      string `json:"url"`
+	port     string
+	ref      config.CredentialRef
+	docker   upState
 }
 
 // upError is a failure with the code a script reads and what to run next.
@@ -123,10 +129,13 @@ cost money, and goes ahead when you say yes.
                     what --credential names. Up writes down where the key is,
                     never the key.
   On this machine   The Docker host stack: Differently and OpenSandbox in
-                    containers. A sandbox is a plain container that shares
-                    this machine's kernel and can reach the other sandboxes,
-                    so this suits one team, and up refuses it for code you do
-                    not trust.
+                    containers. For code you trust, a sandbox is a plain
+                    container that shares this machine's kernel and can reach
+                    the other sandboxes, so this suits one team. For code you
+                    do not trust, every sandbox runs under gVisor and is cut
+                    off from the network. That needs a Linux host whose Docker
+                    has gVisor's runtime, runsc. Without it up refuses, and
+                    says how to install it.
 
 Neither has a database to run. The server listens on 127.0.0.1 only. Its
 config, keys and records are in ~/.differently/up, readable by you alone.
@@ -141,7 +150,8 @@ nothing and exits 3. A provider bills you for the first sandbox, so with
 		Example: `  differently up
   differently up --where provider --code untrusted --yes --accept-cost --json
   differently up --provider daytona --code trusted --credential file:/path/to/key
-  differently up --where here --code trusted --yes`,
+  differently up --where here --code trusted --yes
+  differently up --where here --code untrusted --yes`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runUp(cmd, o) },
 	}
@@ -172,7 +182,9 @@ Sandboxes are not deleted: they run until their lifetime ends.
 
 With --delete-data it also deletes the config, the keys and the records.
 That cannot be undone, so it asks first, or needs --yes. It refuses while
-sandboxes exist, because without the records nothing here could find them.`,
+sandboxes exist, because without the records nothing here could find them.
+The network rules of a gVisor setup stay until the machine restarts; stop
+prints the commands that remove them, which need root.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return upCommand(cmd, o.json, func(ctx context.Context, a *upAnswer) error {
 				return upStop(ctx, cmd, theUpDir(), a, deleteData, yes)
@@ -269,7 +281,7 @@ func runUp(cmd *cobra.Command, o upOptions) error {
 			return err
 		}
 		if s != nil {
-			if err := sameSetup(d, s, o); err != nil {
+			if err := sameSetup(ctx, d, s, o); err != nil {
 				a.Setup = s.Setup
 				return err
 			}
@@ -355,17 +367,26 @@ func checkUpFlags(o *upOptions) error {
 
 // sameSetup refuses answers that ask for another setup than the one that is
 // here. up has one, and changing it is an edit or a new start.
-func sameSetup(d upDir, s *upState, o upOptions) error {
+func sameSetup(ctx context.Context, d upDir, s *upState, o upOptions) error {
 	have := "sandboxes on this machine's Docker"
 	where := "here"
-	ownKernel := dockerHasOwnKernel()
+	apart := s.gvisor()
+	if apart {
+		have += ", under gVisor"
+	}
 	if s.Setup == upProvider {
 		have, where = "sandboxes at "+upProviders[s.Provider].title, "provider"
-		ownKernel = upProviders[s.Provider].ownKernel
+		apart = upProviders[s.Provider].ownKernel
 	}
-	if o.code == "untrusted" && !ownKernel {
-		return upFail("not-isolated", fmt.Sprintf("the setup in %s runs %s, in containers. They are not a boundary for code you do not trust. To start over with Freestyle, stop it and delete its records first", d, have),
-			"differently up stop --delete-data", "differently up --provider freestyle --code untrusted")
+	if o.code == "untrusted" && !apart {
+		with, next := "Freestyle", "differently up --provider freestyle --code untrusted"
+		if s.Setup == upDocker {
+			if _, ok := dockerHasOwnKernel(ctx, s); ok {
+				with, next = "gVisor", "differently up --where here --code untrusted"
+			}
+		}
+		return upFail("not-isolated", fmt.Sprintf("the setup in %s runs %s, in plain containers. They are not a boundary for code you do not trust, and up does not switch a setup, because sandboxes keep the runtime they were created with. To start over with %s, delete its sandboxes, then stop it and delete its records", d, have, with),
+			"differently up stop --delete-data", next)
 	}
 	if (o.where != "" && o.where != where) || (o.provider != "" && o.provider != s.Provider) || o.credential != "" || o.port != 0 {
 		file := d.path(upConfigFile)
@@ -409,16 +430,21 @@ func planUp(ctx context.Context, d upDir, o *upOptions, ask upAsker) (*upPlan, e
 		if o.credential != "" {
 			return nil, upFail("bad-flag", "--credential is for a provider")
 		}
-		if o.code == "untrusted" && !dockerHasOwnKernel() {
-			return nil, upFail("not-isolated", "on this machine a sandbox would be a plain container, which shares the machine's kernel. That is not a boundary for code you do not trust, so up does not set it up. "+
-				"What gives each sandbox its own kernel: a Freestyle microVM, if the code may run there, or microVMs on a machine of yours with KVM (https://different-ai.github.io/differently/docs/guides/opensandbox-pools/)",
-				"differently up --provider freestyle --code untrusted")
-		}
-		p.Setup, p.Isolation = upDocker, upDockerIsolation
-		p.Why = "the code stays on this machine, and you trust it"
+		p.Setup, p.docker.Setup = upDocker, upDocker
 		p.Cost = "nothing: it all runs on this machine"
-		if err := checkDocker(ctx, &p.docker); err != nil {
-			return nil, err
+		again := upAgain(*o, p)
+		if o.code == "untrusted" {
+			p.docker.Isolation, p.Isolation = upGVisor, upGVisorIsolation("")
+			p.Why = "the code stays on this machine, and you do not trust it, so gVisor and network rules keep it apart"
+			if err := planGVisor(ctx, &p.docker, again); err != nil {
+				return nil, err
+			}
+		} else {
+			p.Isolation = upPlainIsolation
+			p.Why = "the code stays on this machine, and you trust it"
+			if err := checkDocker(ctx, &p.docker, again); err != nil {
+				return nil, err
+			}
 		}
 		if err := checkNoOtherStack(ctx, &p.docker); err != nil {
 			return nil, err
@@ -438,11 +464,21 @@ func planUp(ctx context.Context, d upDir, o *upOptions, ask upAsker) (*upPlan, e
 			"one sandbox at " + upProviders[p.Provider].title + ", which runs echo hello and is deleted",
 		}
 	} else {
+		size := "about 1 GB"
+		if p.docker.gvisor() {
+			size = "about 1.5 GB"
+		}
 		p.Creates = []string{
 			"two containers on this machine's Docker, Differently and OpenSandbox, at " + p.URL + ". They start again with Docker. OpenSandbox holds the Docker socket, so it controls this Docker",
-			"about 1 GB of images, the first time",
+			size + " of images, the first time",
 			"its Compose file and keys in " + string(d) + ", and its records in the Docker volume " + upComposeProject + "_differently-data",
 			"one sandbox, which runs echo hello and is deleted",
+		}
+		if p.docker.gvisor() {
+			p.Creates = slices.Insert(p.Creates, 1,
+				"a third container that keeps the network rules in place, as the nftables tables "+strings.Join(upFirewallTables, " and ")+" on this machine. The rules match the sandboxes' network only, and stay until you remove them or the machine restarts",
+				"a check at each start, which runs as a sandbox would. No sandbox can be made unless it finds itself under gVisor and blocked")
+			p.Internet = "off. To let every sandbox reach public addresses, add SANDBOX_INTERNET_DNS=1.1.1.1, or another public resolver, to " + d.path(upEnvFile) + " afterwards, then run differently up stop and differently up. Their images must then run as root"
 		}
 	}
 	return p, nil
@@ -553,7 +589,7 @@ func makeUp(ctx context.Context, d upDir, p *upPlan) (*upState, error) {
 		}
 		return nil, err
 	}
-	s := &upState{Setup: p.Setup, Provider: p.Provider, DockerContext: p.docker.DockerContext, DockerHost: p.docker.DockerHost}
+	s := &upState{Setup: p.Setup, Provider: p.Provider, DockerContext: p.docker.DockerContext, DockerHost: p.docker.DockerHost, Isolation: p.docker.Isolation}
 	var err error
 	if p.Setup == upProvider {
 		err = writeProviderSetup(d, p.Provider, net.JoinHostPort("127.0.0.1", p.port), p.ref)
@@ -573,9 +609,16 @@ func bringUp(ctx context.Context, d upDir, s *upState, a *upAnswer, o upOptions,
 	if err != nil {
 		return err
 	}
-	a.Setup, a.URL, a.KeyCommand, a.State = s.Setup, address, d.keyCommand(s), upStopped
+	a.Setup, a.URL, a.KeyCommand = s.Setup, address, d.keyCommand(s)
+	found := probeUp(ctx, address, key)
+	if a.State = found; found == upForeign {
+		a.State = upStopped
+	}
+	if err := d.isolationKept(s); err != nil {
+		return err
+	}
 	started := false
-	switch probeUp(ctx, address, key) {
+	switch found {
 	case upRunning:
 	case upForeign:
 		if p := upProcess(d, s); s.Setup != upProvider || p == nil {
@@ -598,7 +641,7 @@ func bringUp(ctx context.Context, d upDir, s *upState, a *upAnswer, o upOptions,
 	}
 	a.State = upRunning
 	cl := client.New(address, key)
-	if err := waitUpPools(ctx, cl, a, s.FirstSandboxAt != nil); err != nil {
+	if err := waitUpPools(ctx, cl, s, a, s.FirstSandboxAt != nil); err != nil {
 		// A server holds the key it was started with. Stopped, the next up
 		// starts it with the corrected one.
 		if started && s.Setup == upProvider && s.FirstSandboxAt == nil {
@@ -647,7 +690,13 @@ var upPoolWait = 45 * time.Second
 
 // waitUpPools waits until a pool is healthy. With known, a setup whose first
 // sandbox has run is reported as it is, without waiting for a slow provider.
-func waitUpPools(ctx context.Context, cl *client.Client, a *upAnswer, known bool) error {
+func waitUpPools(ctx context.Context, cl *client.Client, s *upState, a *upAnswer, known bool) error {
+	switch {
+	case s.Setup == upProvider:
+		a.Isolation = upProviders[s.Provider].isolation
+	case !s.gvisor(): // else the pool says, below
+		a.Isolation = upPlainIsolation
+	}
 	deadline := time.Now().Add(upPoolWait)
 	if known {
 		deadline = time.Now().Add(5 * time.Second)
@@ -665,7 +714,17 @@ func waitUpPools(ctx context.Context, cl *client.Client, a *upAnswer, known bool
 					failed, detail = p.Name, p.Health.Message
 				}
 			}
-			healthy = healthy || state == "healthy"
+			ok := state == "healthy"
+			if s.gvisor() {
+				// The running server says what its sandboxes get: .env may
+				// have been edited since it started.
+				if slices.Contains(p.Capabilities, adapter.FeatureGVisor) {
+					a.Isolation = upGVisorIsolation(p.Config["dns"])
+				} else if ok {
+					ok, failed, detail = false, p.Name, "it does not offer "+adapter.FeatureGVisor+", and up made this setup for code you do not trust"
+				}
+			}
+			healthy = healthy || ok
 			a.Pools = append(a.Pools, upPool{Name: p.Name, Trust: p.Trust, Health: state})
 		}
 		if healthy {
@@ -677,7 +736,10 @@ func waitUpPools(ctx context.Context, cl *client.Client, a *upAnswer, known bool
 			}
 			text := "no pool is healthy"
 			if failed != "" {
-				text = fmt.Sprintf("pool %s is not healthy: %s. At a provider, the usual cause is a key it does not accept", failed, detail)
+				text = fmt.Sprintf("pool %s is not healthy: %s", failed, detail)
+				if s.Setup == upProvider {
+					text += ". At a provider, the usual cause is a key it does not accept"
+				}
 			}
 			return upFail("pool-not-healthy", text+". Correct it, then stop and start again", "differently up stop", "differently up")
 		}
@@ -743,6 +805,10 @@ func upFirst(ctx context.Context, cl *client.Client, d upDir, s *upState, a *upA
 	}
 	var out, errOut bytes.Buffer
 	req := api.CreateSandboxRequest{ProjectID: a.Project, TTLSeconds: 600}
+	if s.gvisor() {
+		// Refused, rather than placed on a pool of plain containers.
+		req.Capabilities = []string{adapter.FeatureGVisor}
+	}
 	code, err := runOnce(ctx, cl, req, api.ExecRequest{Args: []string{"echo", "hello"}}, false, &out, io.MultiWriter(&errOut, progress))
 	cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -817,8 +883,12 @@ func upStatus(ctx context.Context, out io.Writer, d upDir, a *upAnswer) error {
 		return foreignServer(d, s, address)
 	}
 	cl := client.New(address, key)
-	if err := waitUpPools(ctx, cl, a, true); err != nil {
+	if err := waitUpPools(ctx, cl, s, a, true); err != nil {
 		return err
+	}
+	var changed *upError
+	if errors.As(d.isolationKept(s), &changed) {
+		a.Reasons = append(a.Reasons, changed.reason)
 	}
 	if a.Sandboxes, _, err = liveSandboxes(ctx, cl); err != nil {
 		return err
@@ -904,6 +974,10 @@ func upStop(ctx context.Context, cmd *cobra.Command, d upDir, a *upAnswer, delet
 		if deleteData {
 			args = []string{"down", "--volumes"}
 		}
+		if s.gvisor() {
+			// Every container goes, even if .env no longer has the profile.
+			args = append([]string{"--profile", upGVisor}, args...)
+		}
 		if err = upCompose(ctx, d, s, cmd.ErrOrStderr(), args...); err != nil {
 			err = upFail("stack-not-stopped", "docker compose could not stop the stack: "+err.Error()+". Is Docker running?", "differently up status")
 		}
@@ -921,6 +995,9 @@ func upStop(ctx context.Context, cmd *cobra.Command, d upDir, a *upAnswer, delet
 			return err
 		}
 		a.State = "none"
+		if s.gvisor() {
+			a.Reasons = append(a.Reasons, agentReason{Code: "network-rules-kept", Text: "this machine keeps the network rules of the sandboxes until it restarts. They match nothing now. To remove them, as root: sudo nft delete table " + strings.Join(upFirewallTables, "; sudo nft delete table ")})
+		}
 		if len(left) > 0 {
 			a.Reasons = append(a.Reasons, agentReason{Code: "files-kept", Text: fmt.Sprintf("%s still holds files up did not make: %s", d, strings.Join(left, ", "))})
 		}
@@ -951,10 +1028,15 @@ func printUpPlan(w io.Writer, p *upPlan, d upDir) {
 	name := "One Docker host: Differently and OpenSandbox on this machine"
 	if p.Setup == upProvider {
 		name = "One server here, and sandboxes at " + upProviders[p.Provider].title
+	} else if p.docker.gvisor() {
+		name += ", every sandbox under gVisor"
 	}
 	fmt.Fprintf(w, "\n%s\n\n  Why          %s\n  A sandbox is %s\n  It creates\n", name, p.Why, p.Isolation)
 	for _, c := range p.Creates {
 		fmt.Fprintf(w, "    - %s\n", c)
+	}
+	if p.Internet != "" {
+		fmt.Fprintf(w, "  Internet     %s\n", p.Internet)
 	}
 	if p.ref.String() != "" {
 		fmt.Fprintf(w, "  Key          read from %s, and not copied\n", p.ref)
@@ -993,11 +1075,11 @@ func printUpFacts(w io.Writer, d upDir, s *upState, a *upAnswer) {
 	for _, p := range a.Pools {
 		fmt.Fprintf(w, "  Pool           %s (%s): %s\n", p.Name, p.Trust, p.Health)
 	}
-	isolation, records := upDockerIsolation, "the Docker volume "+upComposeProject+"_differently-data"
+	records := "the Docker volume " + upComposeProject + "_differently-data"
 	if s.Setup == upProvider {
-		isolation, records = upProviders[s.Provider].isolation, d.path(upDataDir)
+		records = d.path(upDataDir)
 	}
-	fmt.Fprintf(w, "  A sandbox is   %s\n  Records        %s\n  Operator key   %s\n  Dashboard      %s/dashboard/\n", isolation, records, a.KeyCommand, a.URL)
+	fmt.Fprintf(w, "  A sandbox is   %s\n  Records        %s\n  Operator key   %s\n  Dashboard      %s/dashboard/\n", a.Isolation, records, a.KeyCommand, a.URL)
 }
 
 func printUpNotes(w io.Writer, a *upAnswer) {

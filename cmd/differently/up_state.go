@@ -47,8 +47,11 @@ type upState struct {
 	// so that a later command never looks for it on another one.
 	DockerContext string `json:"dockerContext,omitempty"`
 	DockerHost    string `json:"dockerHost,omitempty"`
-	Project       string `json:"project,omitempty"`
-	PID           int    `json:"pid,omitempty"`
+	// Isolation is upGVisor for a stack made for code nobody trusts, and
+	// empty for plain containers. It never changes: see isolationKept.
+	Isolation string `json:"isolation,omitempty"`
+	Project   string `json:"project,omitempty"`
+	PID       int    `json:"pid,omitempty"`
 	// FirstSandboxAt is when a sandbox first ran a command here.
 	FirstSandboxAt *time.Time `json:"firstSandboxAt,omitempty"`
 	// LiveAtStop are the sandboxes that existed when up stop ran.

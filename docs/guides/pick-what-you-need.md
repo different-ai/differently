@@ -10,7 +10,10 @@ One server needs no database and no Kubernetes.
 With the CLI [installed](quickstart.md#1-install), `differently up` makes the
 second or third row below for you. It asks whether your code may run at a
 provider and whether you trust it, shows what it will create and what costs
-money, and runs a first sandbox. There is no config file to write. It is in
+money, and runs a first sandbox. There is no config file to write. For code
+you do not trust it uses Freestyle, or
+[gVisor on your Linux machine](../deploy/docker.md#with-one-command) once you
+have installed that, and never a plain container. It is in
 releases after `v0.1.0-rc.12`, and
 [its page](../deploy/one-server.md#with-one-command) says what it makes.
 
@@ -31,7 +34,8 @@ containers. From the least to operate to the strongest boundary of your own:
   your machine, no KVM. gVisor stands between the code and the machine's
   kernel, and network rules keep sandboxes from each other, the machine and
   private networks. It is not a microVM, and it has no snapshots or fork.
-  In releases after `v0.1.0-rc.12`.
+  `differently up --where here --code untrusted` sets it up once `runsc` is
+  installed. Both are in releases after `v0.1.0-rc.12`.
 - **[Fast Sandbox microVMs](opensandbox-pools.md#fast-sandbox-runtime-microvms-pause-with-memory-native-idle)**:
   your machines, with KVM and a cluster.
 
