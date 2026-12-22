@@ -190,7 +190,7 @@ TypeScript (Node.js 20 or newer). The package is not on npm yet, so install
 it from a checkout:
 
 ```bash
-git clone --depth 1 --branch v0.1.0-rc.12 https://github.com/different-ai/differently.git
+git clone --depth 1 --branch v0.1.0-rc.13 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```
@@ -207,7 +207,7 @@ await sandbox.delete();
 Python (3.9 or newer). Use a fresh virtual environment and the same tag as the server. The distribution is `differently-sdk` and the import is `differently`. The PyPI project named `differently` belongs to another publisher.
 
 ```bash
-python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.12#subdirectory=sdk/python"
+python -m pip install "git+https://github.com/different-ai/differently.git@v0.1.0-rc.13#subdirectory=sdk/python"
 ```
 
 ```python

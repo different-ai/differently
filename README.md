@@ -127,7 +127,7 @@ that made them. New work can go elsewhere, and so can files in a
 
 ## Status
 
-> **Pre-release ([`v0.1.0-rc.12`](https://github.com/different-ai/differently/releases)).**
+> **Pre-release ([`v0.1.0-rc.13`](https://github.com/different-ai/differently/releases)).**
 > The [deployment overview](docs/deploy/README.md) says what has run on which
 > infrastructure, the [provider catalog](docs/providers/README.md) does the
 > same for each provider, and the

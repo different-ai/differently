@@ -1,6 +1,6 @@
 {
   "name": "@differently/sdk",
-  "version": "0.1.0-rc.12",
+  "version": "0.1.0-rc.13",
   "description": "Official TypeScript SDK for Differently, the self-hosted sandbox and microVM platform.",
   "keywords": [
     "agents",

@@ -4,7 +4,7 @@ import { DifferentlyError, errorFromResponse } from "./errors.js";
  * The SDK's version, which is the Differently release it belongs to.
  * scripts/release-prep.sh sets it here, in package.json and in the lockfile.
  */
-export const SDK_VERSION = "0.1.0-rc.12";
+export const SDK_VERSION = "0.1.0-rc.13";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type Query = Record<string, string | number | boolean | string[] | undefined | null>;
