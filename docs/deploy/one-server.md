@@ -35,7 +35,7 @@ Know what you are getting:
 ## With one command
 
 [Install](../guides/quickstart.md#1-install), then give the provider's key
-and run `differently up`. It is in releases after `v0.1.0-rc.12`:
+and run `differently up`:
 
 ```bash
 export FREESTYLE_API_KEY=...        # yours, from the provider's dashboard

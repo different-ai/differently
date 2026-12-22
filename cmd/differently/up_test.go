@@ -855,8 +855,8 @@ func TestServerKnowsGVisor(t *testing.T) {
 	}
 	t.Setenv("DIFFERENTLY_IMAGE", "")
 	t.Setenv("DIFFERENTLY_VERSION", "v9.9.9")
-	if _, version := upServerImage(); !semver.IsValid("v"+version) || version == "9.9.9" {
-		t.Errorf("the Compose file's server version was read as %q", version)
+	if _, version := upServerImage(); !semver.IsValid("v"+version) || version == "9.9.9" || !serverKnowsGVisor(version) {
+		t.Errorf("the Compose file's server version is %q, and gVisor needs a newer one than %s", version, upLastServerWithoutGVisor)
 	}
 }
 

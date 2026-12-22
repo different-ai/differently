@@ -296,7 +296,7 @@ the CLI you can run `differently login` once instead.
 
 Dev mode proves the API. To isolate code, Differently needs a place to run
 sandboxes: a provider account, or a runtime on machines of yours. It does
-not run sandboxes itself. `differently up`, in releases after `v0.1.0-rc.12`,
+not run sandboxes itself. `differently up`
 sets up either of the first two for you and runs a first sandbox there, with
 no config file to write ([what it makes](../deploy/one-server.md#with-one-command)).
 None of these needs a database:

@@ -85,6 +85,7 @@ One server needs no database and no Kubernetes.
 |---|---|---|
 | Isolated sandboxes, with nothing else to operate | [One server and a provider account](docs/deploy/one-server.md) | One process, and a Freestyle or Daytona key |
 | Sandboxes on a machine of yours, for code you trust | [One Docker host](docs/deploy/docker.md) | One Compose file |
+| The same machine, for code you do not trust | [One Docker host with gVisor](docs/deploy/docker.md#for-code-you-do-not-trust-gvisor) | The `runsc` package and one setting. No KVM |
 | Sandboxes on your own servers, for a team | [One Linux VM](docs/deploy/single-vm.md) or [your cluster](docs/deploy/kubernetes.md) | OpenSandbox beside the server |
 
 Then add a piece when a need appears:
@@ -126,7 +127,7 @@ that made them. New work can go elsewhere, and so can files in a
 
 ## Status
 
-> **Pre-release ([`v0.1.0-rc.12`](https://github.com/different-ai/differently/releases)).**
+> **Pre-release ([`v0.1.0-rc.13`](https://github.com/different-ai/differently/releases)).**
 > The [deployment overview](docs/deploy/README.md) says what has run on which
 > infrastructure, the [provider catalog](docs/providers/README.md) does the
 > same for each provider, and the
