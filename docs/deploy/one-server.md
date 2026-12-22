@@ -32,6 +32,59 @@ Know what you are getting:
 > accounts on October 29, 2026 ([Freestyle](../providers/freestyle.md),
 > [Daytona](../providers/daytona.md)).
 
+## With one command
+
+[Install](../guides/quickstart.md#1-install), then give the provider's key
+and run `differently up`. It is in releases after `v0.1.0-rc.12`:
+
+```bash
+export FREESTYLE_API_KEY=...        # yours, from the provider's dashboard
+differently up
+```
+
+It asks two things: may your code run at a provider, and do you trust the
+code. For code you do not trust it picks Freestyle, whatever keys you have.
+Then it shows what it will create, where, and what costs money. When you say
+yes, it writes the config and keys below, starts the server in the
+background, makes an organization and a project, and runs `echo hello` in a
+first sandbox, which the provider bills to your account. The CLI is then set
+up for this server, so `differently run -- echo hello` works in any
+terminal. If you had logged in to another server, that login stays, and `up`
+prints how to use this one.
+
+| | |
+|---|---|
+| Your provider's key | `up` reads it from `FREESTYLE_API_KEY` or `DAYTONA_API_KEY`, or from what `--credential` names: `env:NAME` or `file:/path`. It writes down where the key is, never the key. With `env:`, set the variable again each time you start the server |
+| Its files | `~/.differently/up`, readable by you alone: `config.yaml`, `operator-key`, `secrets-key`, `data` and `server.log` |
+| Its address | `127.0.0.1:8080`, or the next free port. `--port` chooses one |
+| `differently up` again | Starts what is stopped and finishes what was interrupted. It never replaces the config, a key or a record |
+| `differently up status` | Whether it runs, and how its pool is |
+| `differently up stop` | Stops the server and keeps everything. Sandboxes that exist run on at the provider until their lifetime ends |
+| `differently up stop --delete-data` | Also deletes the config, the keys and the records, after a yes. It refuses while sandboxes exist |
+| After the machine restarts | Run `differently up`. For a server that starts by itself, use the steps below and a supervisor |
+
+Give your application a key of its own, not the operator key:
+`differently key create my-app`.
+
+To change a setting, edit `~/.differently/up/config.yaml`, then run
+`differently up stop` and `differently up`.
+
+A script or an agent gives the answers as flags. Nothing is asked without a
+terminal or with `--json`. Without `--yes` it prints the plan, changes
+nothing and exits 3. `--yes` sets everything up and creates no sandbox at
+the provider. The first sandbox there also needs `--accept-cost`:
+
+```bash
+differently up --where provider --code untrusted --yes --accept-cost --json
+```
+
+> **What has run.** Tests in CI run the whole flow with the real server and
+> a stand-in for Freestyle's API: set up, run again, a refused key, a
+> crashed server, stop and delete. `differently up` has not yet run against
+> a live Freestyle or Daytona account.
+
+The rest of this page is the same setup by hand, in a folder of your choice.
+
 ## 1. Install
 
 On the machine that will run the server, macOS or Linux:

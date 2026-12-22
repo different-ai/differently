@@ -246,6 +246,9 @@ jobs:
         run: |
           docker version --format 'engine {{.Server.Version}}'
           docker compose version
+      # First, so that the time it prints includes pulling OpenSandbox's images.
+      - name: set it up with differently up, and run a sandbox
+        run: make up-check-built
       - name: start it with the server image built from this commit, and run a sandbox
         if: ${{ !matrix.gvisor }}
         run: make compose-check-built

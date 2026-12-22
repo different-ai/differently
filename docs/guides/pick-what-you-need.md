@@ -7,6 +7,13 @@ back when a new need appears.
 
 One server needs no database and no Kubernetes.
 
+With the CLI [installed](quickstart.md#1-install), `differently up` makes the
+second or third row below for you. It asks whether your code may run at a
+provider and whether you trust it, shows what it will create and what costs
+money, and runs a first sandbox. There is no config file to write. It is in
+releases after `v0.1.0-rc.12`, and
+[its page](../deploy/one-server.md#with-one-command) says what it makes.
+
 ## 1. Start with one of these
 
 | You want to | Set up | It takes | Not good for |
@@ -56,8 +63,8 @@ does not change the code that calls the sandbox API.
 move later."*
 
 One server and a Freestyle account. Each sandbox is a microVM, with no
-internet access unless you turn it on. [The steps](../deploy/one-server.md)
-are one config file and one process.
+internet access unless you turn it on. [The setup](../deploy/one-server.md)
+is one process, and `differently up` makes it.
 
 They do not need Docker, Kubernetes, Postgres, OpenSandbox, quotas or the
 setup file. The next piece would be a private pool, on the day a customer
@@ -140,6 +147,10 @@ Then answer in this order:
 3. **What they do not need**, by name. Say it about Postgres, Kubernetes
    and application stacks unless a need above calls for them.
 4. **The next piece**, and the event that would call for it.
+
+`differently up` makes the provider setup and the Docker host setup. Run it
+without `--yes` first and show the person its plan. Add `--yes` and, at a
+provider, `--accept-cost` only when they have agreed to it.
 
 Do not list what else Differently can do unless they ask. Before you
 promise a feature, check [what each choice gives](sandbox-choices.md), which

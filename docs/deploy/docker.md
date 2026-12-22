@@ -52,6 +52,18 @@ You need a Linux host with Docker Engine 25 or newer and Docker Compose
 four images it pulls. On macOS or Windows, read
 [Docker in a VM](#docker-in-a-vm-colima-docker-desktop) first.
 
+`differently up --where here --code trusted` does the steps below for you, on
+a machine that has the [CLI](../guides/quickstart.md#1-install). It is in
+releases after `v0.1.0-rc.12`. It writes this page's Compose file and a new
+`.env` to `~/.differently/up`, starts the stack under the Compose project
+`differently-up`, and runs a first sandbox. It leaves a stack you started by
+hand alone, and refuses to make a second one beside it. Run it again to start
+what is stopped. `differently up stop` keeps the records, and
+`differently up stop --delete-data` deletes them. To change a setting on
+this page, edit `~/.differently/up/.env` and run
+`docker compose up -d --force-recreate` in that folder. CI runs `up` on a
+GitHub-hosted Ubuntu runner (`test/up/check.sh`).
+
 ## 1. Download the file
 
 ```bash
