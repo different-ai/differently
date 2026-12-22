@@ -506,6 +506,7 @@ func TestUpKeepsALogin(t *testing.T) {
 	}
 	a := upJSON(t, "--provider", "freestyle", "--code", "trusted", "--yes", "--accept-cost")
 	wantReason(t, a, exitOK, "cli-not-switched")
+	t.Logf("%.1f s from the yes to a deleted first sandbox, with a stand-in for the provider", a.TookSeconds)
 	if got := saved(); got != mine {
 		t.Errorf("the login became %s", got.URL)
 	}
