@@ -24,6 +24,7 @@ containers. From the least to operate to the strongest boundary of your own:
   your machine, no KVM. gVisor stands between the code and the machine's
   kernel, and network rules keep sandboxes from each other, the machine and
   private networks. It is not a microVM, and it has no snapshots or fork.
+  In releases after `v0.1.0-rc.12`.
 - **[Fast Sandbox microVMs](opensandbox-pools.md#fast-sandbox-runtime-microvms-pause-with-memory-native-idle)**:
   your machines, with KVM and a cluster.
 
@@ -37,7 +38,7 @@ containers. From the least to operate to the strongest boundary of your own:
 | Sessions must come back later, or start from a saved disk | [Stop and start, snapshots and fork](sandbox-choices.md) | A runtime that has them. On Kubernetes, a snapshot registry | Sandboxes are created, used and deleted |
 | Files must outlive a sandbox or change provider | [Portable workspaces](workspaces.md) | A bucket of yours | Files go with the sandbox |
 | A sandbox must answer at a URL | [Port URLs](sandbox-choices.md) | Freestyle or Daytona, or OpenSandbox's ingress gateway with DNS and TLS | Commands and files go through the API |
-| You start running code you do not trust | [gVisor and the network block](../deploy/docker.md#for-code-you-do-not-trust-gvisor) on your Docker host, or microVMs, the next row | The `runsc` package and one setting. No KVM | Plain containers, for code you trust |
+| You start running code you do not trust | [gVisor and the network block](../deploy/docker.md#for-code-you-do-not-trust-gvisor) on your Docker host, or microVMs, the next row | The `runsc` package and one setting, in releases after `v0.1.0-rc.12`. No KVM | Plain containers, for code you trust |
 | Each sandbox needs its own kernel | [MicroVMs](sandbox-choices.md) | A Freestyle pool, or machines with KVM | Containers |
 | The API must survive the loss of a machine | [Several replicas](../deploy/kubernetes.md) | Kubernetes and **Postgres. This is the first setup that needs a database** | One server that keeps its records in files or SQLite |
 | You want the setup reviewed in git | [A setup file](setup-file.md) with `differently diff` and `apply` | One file in your repository | The CLI and the API |

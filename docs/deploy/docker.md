@@ -145,7 +145,7 @@ One setting runs every sandbox under [gVisor](https://gvisor.dev/) and cuts
 it off from the network. The machine does not need KVM. It must be a Linux
 host with nftables, and you need root on it once.
 
-> **In the first release after `0.1.0-rc.12`.** The server in that release
+> **In releases after `v0.1.0-rc.12`.** The server in that release
 > does not know the setting and refuses to start with it. Until the next one,
 > build the server image from a checkout of `pre-release` with
 > `docker build -f build/server.Dockerfile -t differently-local:dev .`,
