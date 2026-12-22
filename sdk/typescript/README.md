@@ -8,14 +8,18 @@ picks the pool; the SDK never needs to know which backend runs the sandbox.
 
 ## Install
 
-The SDK is not on npm yet (`npm install @differently/sdk` finds nothing).
-Build it from a checkout of this repository and install that folder:
+Build the SDK from the repository, at the release your server runs, and
+install that folder:
 
 ```sh
 git clone --depth 1 --branch v0.1.0-rc.12 https://github.com/different-ai/differently.git
 (cd differently/sdk/typescript && npm ci && npm run build)
 npm install --install-links ./differently/sdk/typescript
 ```
+
+The npm package will be `@differently/sdk`. Until
+[its page](https://www.npmjs.com/package/@differently/sdk) shows a version,
+`npm install @differently/sdk` finds nothing.
 
 ## Quickstart
 
@@ -150,3 +154,6 @@ timeout. Every waiting method also accepts an `AbortSignal`.
 npm install
 npm test   # builds, then runs node:test against an in-process mock server
 ```
+
+`make sdk-packages` at the repository's root builds the package, installs it
+into an empty project and runs a sandbox with it against a dev server.

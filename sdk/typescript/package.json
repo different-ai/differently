@@ -1,7 +1,22 @@
 {
   "name": "@differently/sdk",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.12",
   "description": "Official TypeScript SDK for Differently, the self-hosted sandbox and microVM platform.",
+  "keywords": [
+    "agents",
+    "differently",
+    "microvm",
+    "sandbox",
+    "self-hosted"
+  ],
+  "homepage": "https://different-ai.github.io/differently/docs/sdks/typescript/",
+  "bugs": "https://github.com/different-ai/differently/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/different-ai/differently.git",
+    "directory": "sdk/typescript"
+  },
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,14 +28,19 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "src",
+    "NOTICE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   },
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepack": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && npm run build",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test build/test/*.test.js"
   },
   "devDependencies": {

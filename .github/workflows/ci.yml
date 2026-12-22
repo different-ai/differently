@@ -225,7 +225,19 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests
 
-  # The one check here that starts Differently: the stack people install
+  # The packages npm and PyPI get, built and then installed into empty
+  # projects on the oldest and newest Node.js and Python the SDKs support.
+  # release.yml runs the same action on the packages it publishes.
+  sdk-packages:
+    name: sdk packages
+    needs: changes
+    if: needs.changes.outputs.sdk_typescript == 'true' || needs.changes.outputs.sdk_python == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/sdk-packages
+
+  # The one check here that starts the stack people install
   # (deploy/compose/compose.yaml), started the way docs/deploy/docker.md
   # says, with the server image built from this commit, then one sandbox
   # created, used and deleted with the CLI in that image
@@ -336,7 +348,7 @@ jobs:
   # again. It approves what CI checked, not what a reviewer read.
   approve:
     name: approve when CI passes
-    needs: [changes, vocabulary, release-versions, go-test, go-vet, postgres, compose, sdk-typescript, console, sdk-python, helm, images, dco, release-source]
+    needs: [changes, vocabulary, release-versions, go-test, go-vet, postgres, compose, sdk-typescript, console, sdk-python, sdk-packages, helm, images, dco, release-source]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
