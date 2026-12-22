@@ -46,7 +46,8 @@ It asks two things: may your code run at a provider, and do you trust the
 code. For code you do not trust it picks Freestyle, whatever keys you have.
 If the code may not run at a provider, `up` makes the
 [Docker host stack](docker.md) on this machine instead, and for code you do
-not trust it does so only [under gVisor](docker.md#with-one-command).
+not trust it does so only [under gVisor](docker.md#with-one-command), in
+releases after `v0.1.0-rc.13`.
 Then it shows what it will create, where, and what costs money. When you say
 yes, it writes the config and keys below, starts the server in the
 background, makes an organization and a project, and runs `echo hello` in a

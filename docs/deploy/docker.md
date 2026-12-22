@@ -54,9 +54,9 @@ four images it pulls. On macOS or Windows, read
 
 `differently up --where here --code trusted` does the steps below for you, on
 a machine that has the [CLI](../guides/quickstart.md#1-install). It is in
-releases after `v0.1.0-rc.12`. With `--code untrusted` it makes the
-[gVisor setup](#with-one-command) instead. It writes this page's Compose file
-and a new `.env` to `~/.differently/up`, starts the stack under the Compose project
+releases after `v0.1.0-rc.12`. With `--code untrusted`, in releases after
+`v0.1.0-rc.13`, it makes the [gVisor setup](#with-one-command) instead. It
+writes this page's Compose file and a new `.env` to `~/.differently/up`, starts the stack under the Compose project
 `differently-up`, and runs a first sandbox. It leaves a stack you started by
 hand alone, and refuses to make a second one beside it. Run it again to start
 what is stopped. `differently up stop` keeps the records, and
@@ -168,8 +168,9 @@ host with nftables, and you need root on it once.
 > `DIFFERENTLY_VERSION=dev` in `.env`, or export both before
 > `differently up`.
 
-Step 1 is yours to do. `differently up` does the rest, as
-[described below](#with-one-command), or do steps 2 and 3 by hand.
+Step 1 is yours to do. In releases after `v0.1.0-rc.13`, `differently up`
+does the rest, as [described below](#with-one-command). Or do steps 2 and 3
+by hand.
 
 **1. Install gVisor's `runsc`** and register it with Docker. This is for
 Debian and Ubuntu; gVisor's guide has
@@ -195,7 +196,8 @@ docker compose up -d --wait
 ```
 
 If `runsc` is missing, or a check container finds that it can reach the host,
-OpenSandbox does not start.
+OpenSandbox does not start. The sandboxes' network and the rules have fixed
+names, so a machine can have one such stack.
 
 **3. See that it is on.** Create a sandbox as in
 [step 4](#4-run-a-first-sandbox) and ask for its kernel:
@@ -216,16 +218,15 @@ After step 1, on a machine that has no Differently stack yet:
 differently up --where here --code untrusted
 ```
 
-It is in releases after `v0.1.0-rc.12`. It shows a plan and waits for your
-yes. Then it writes `COMPOSE_PROFILES=gvisor` to the new
+It is in releases after `v0.1.0-rc.13`; before that, `up` refuses code you do
+not trust on your own machine. It shows a plan and waits for your yes. Then it writes `COMPOSE_PROFILES=gvisor` to the new
 `~/.differently/up/.env`, starts the stack, and creates a first sandbox that
 must have `isolation.gvisor`, so it is refused rather than run in a plain
 container. `up` never runs `sudo`.
 
 - **It refuses** when Docker has no runtime named `runsc`, when this is not a
   Linux host, when the server image is too old, and when the machine already
-  has a gVisor stack: the network's name and the rules are fixed, so a
-  machine can have one. If gVisor or the network block does not work, the
+  has a gVisor stack. If gVisor or the network block does not work, the
   start fails and `up` says which.
 - **A setup made for trusted code stays one.** To change, delete its
   sandboxes, run `differently up stop --delete-data`, then `up` again. That

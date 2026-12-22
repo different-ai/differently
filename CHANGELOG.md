@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **`differently up` for code you do not trust, on your own machine.** With
+  `--where here --code untrusted` it makes the Docker host stack
+  [under gVisor](docs/deploy/docker.md#with-one-command), with the network
+  block, and creates a first sandbox that must have `isolation.gvisor`. It
+  refuses where Docker has no `runsc` or the server image is too old, says
+  why a start failed, and never switches a setup between plain containers
+  and gVisor.
 - **The SDKs are ready for npm and PyPI.** Each release now builds
   `@differently/sdk` and `differently-sdk`, installs both into empty projects,
   runs a sandbox with them and attaches them to the GitHub release. Neither
@@ -20,11 +27,8 @@ All notable changes are recorded here. The format follows
   that keeps its records and runs a command in a sandbox. At a provider
   (Freestyle or Daytona) the setup is one background process, with the
   provider's key read from the environment or a file and never copied. On
-  your own machine it is the Docker host stack. Code you do not trust is
-  never put in a plain container: with `--where here --code untrusted`, `up`
-  makes that stack [under gVisor](docs/deploy/docker.md#with-one-command),
-  and refuses where Docker has no `runsc` or the server image is too old. It
-  never switches a setup from one to the other. `up` again resumes,
+  your own machine it is the Docker host stack, for code you trust. Code you
+  do not trust is never put in a plain container. `up` again resumes,
   `up status` reports, and `up stop` keeps the records unless you add
   `--delete-data`. Scripts use flags and `--json`
   ([guide](docs/deploy/one-server.md#with-one-command)).
